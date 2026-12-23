@@ -124,9 +124,9 @@ impl SpriteReq {
 
     /// Whether equipment can be changed in the current action state (TRAP-G01).
     ///
-    /// False during Attack or Block.
+    /// False during Attack.
     pub fn can_change_equipment(&self) -> bool {
-        !matches!(self.action, ActionState::Attack | ActionState::Block)
+        self.action != ActionState::Attack
     }
 
     /// Collision dimensions for the character based on mount.
@@ -192,15 +192,6 @@ mod tests {
     fn test_can_change_equipment_attack() {
         let req = SpriteReq {
             action: ActionState::Attack,
-            ..Default::default()
-        };
-        assert!(!req.can_change_equipment());
-    }
-
-    #[test]
-    fn test_can_change_equipment_block() {
-        let req = SpriteReq {
-            action: ActionState::Block,
             ..Default::default()
         };
         assert!(!req.can_change_equipment());
