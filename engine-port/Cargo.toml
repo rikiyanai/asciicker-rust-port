@@ -5,6 +5,9 @@ edition = "2024"
 description = "Asciicker game engine port from C++ to Rust using Bevy"
 build = "build.rs"
 
+[workspace]
+members = ["crates/sim"]
+
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
 # Enables Bevy dynamic linking (~10x faster incremental link times on macOS/Linux).
@@ -18,6 +21,7 @@ inspector = ["dep:bevy-inspector-egui"]
 schedule_dump = ["dep:bevy_mod_debugdump"]
 
 [dependencies]
+asciicker-sim = { path = "crates/sim" }
 bevy = { version = "0.18.0", default-features = false, features = [
     "2d_api",
     "bevy_render",

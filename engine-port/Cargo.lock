@@ -247,6 +247,7 @@ name = "asciicker-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "asciicker-sim",
  "bevy",
  "bevy-inspector-egui",
  "bevy_kira_audio",
@@ -261,6 +262,13 @@ dependencies = [
  "noise",
  "serde",
  "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "asciicker-sim"
+version = "0.1.0"
+dependencies = [
  "thiserror 2.0.18",
 ]
 

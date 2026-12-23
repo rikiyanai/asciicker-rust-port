@@ -1,0 +1,8 @@
+[package]
+name = "asciicker-sim"
+version = "0.1.0"
+edition = "2024"
+description = "Rules, movement and network protocol of Asciicker, without a window or an engine"
+
+[dependencies]
+thiserror = "2.0"

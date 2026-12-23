@@ -38,16 +38,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y g++ pkg-config libx11-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: cargo fmt --all -- --check
 
       - name: Build
         run: cargo build
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace -- -D warnings
 
       - name: Fetch meshes
         run: bash scripts/fetch_assets.sh
 
       - name: Test
-        run: cargo test
+        run: cargo test --workspace
