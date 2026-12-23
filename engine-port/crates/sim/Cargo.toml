@@ -6,3 +6,6 @@ description = "Rules, movement and network protocol of Asciicker, without a wind
 
 [dependencies]
 thiserror = "2.0"
+
+[dev-dependencies]
+flate2 = "1.0"
