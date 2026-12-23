@@ -359,7 +359,6 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<SpeechFeed>().0.len(), 1);
         let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
-        time.set_max_delta(Duration::from_secs(60));
         time.advance_by(Duration::from_secs(4));
         app.update();
         assert!(app.world().resource::<SpeechFeed>().0.is_empty());

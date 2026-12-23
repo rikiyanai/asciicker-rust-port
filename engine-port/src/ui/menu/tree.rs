@@ -1,5 +1,7 @@
 //! What the two menus offer.
 
+use asciicker_sim::catalog::{SKINS, requested_skin};
+
 use crate::settings::Settings;
 
 /// An entry of a menu.
@@ -69,15 +71,18 @@ pub struct Facts<'a> {
     pub settings: &'a Settings,
 }
 
-const SKINS: [&str; 5] = ["adventurer", "wallace", "grandma", "dracula", "witch"];
-
 pub fn main_menu(facts: &Facts) -> Vec<Item> {
     let settings = facts.settings;
     let maps = facts.maps.iter().enumerate();
     let maps = maps.map(|(i, title)| switch(title, i == facts.map, Command::ChooseMap(i)));
-    let skins = SKINS.map(|skin| {
-        let is_chosen = settings.skin == skin || settings.skin.is_empty() && skin == SKINS[0];
-        switch(&skin.to_uppercase(), is_chosen, Command::ChooseSkin(skin))
+    let chosen = requested_skin(&settings.skin).profile;
+    let skins = SKINS.iter().map(|skin| {
+        let label = skin.alias.to_uppercase();
+        switch(
+            &label,
+            skin.profile == chosen,
+            Command::ChooseSkin(skin.alias),
+        )
     });
     let mut items = vec![
         action("NEW GAME", Command::NewGame),

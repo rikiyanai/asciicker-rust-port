@@ -837,7 +837,8 @@ fn clear(mapping: &mut Mapping) {
 }
 
 fn reset(mapping: &mut Mapping) {
-    mapping.set_bytes(&mapping.default_bytes().to_vec());
+    let default = mapping.default_bytes().to_vec();
+    mapping.set_bytes(&default);
 }
 
 /// Change the characters, but not the colors.

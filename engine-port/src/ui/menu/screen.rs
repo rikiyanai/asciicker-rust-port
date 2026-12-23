@@ -182,10 +182,10 @@ impl TextEntry {
             plane: self.keyboard.plane,
             ..Default::default()
         };
-        for row in 0..3 {
-            for column in 0..10 {
+        for (row, keys) in look.lit.iter_mut().enumerate() {
+            for (column, is_lit) in keys.iter_mut().enumerate() {
                 let is_shift = self.keyboard.cap(row, column) == Cap::LeftShift;
-                look.lit[row][column] = is_shift && self.shift
+                *is_lit = is_shift && self.shift
                     || self.focus == Some((row, column))
                     || self.held.is_some_and(|(_, key)| key == (row, column));
             }

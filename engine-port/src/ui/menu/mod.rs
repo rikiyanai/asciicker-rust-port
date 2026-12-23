@@ -10,6 +10,7 @@ pub mod tree;
 
 use std::process;
 
+use asciicker_sim::transport::ServerAddress;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowMode};
@@ -37,7 +38,7 @@ pub enum Session {
     Single,
     /// The same, but open to others.
     Host { port: u16, max_players: u8 },
-    /// On the server at `[user@]host[:port][/path]`.
+    /// On the server at this address, see `asciicker_sim::transport::ServerAddress`.
     Join { address: String },
 }
 
@@ -330,12 +331,15 @@ fn accept(field: Field, text: &str, settings: &mut Settings, effects: &mut Effec
     }
     match field {
         Field::Name => settings.name = text.into(),
-        Field::Server => {
-            settings.server = text.into();
-            effects.play(Session::Join {
-                address: text.into(),
-            });
-        }
+        Field::Server => match text.parse::<ServerAddress>() {
+            Ok(_) => {
+                settings.server = text.into();
+                effects.play(Session::Join {
+                    address: text.into(),
+                });
+            }
+            Err(error) => effects.notice.0 = error.to_string(),
+        },
         Field::Port => settings.port = text.parse().unwrap_or(settings.port).max(1),
         Field::MaxPlayers => {
             let count = text.parse().unwrap_or(settings.max_players);
@@ -457,6 +461,146 @@ fn paint(
         GameState::Loading => {
             painters.logo.paint(&mut cells);
             paint_loading(&mut cells, &painters.font, map.progress());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{ScreenInput, ScreenKey};
+    use crate::output::ascii_cell_grid::AsciiCellGrid;
+    use crate::ui::UiPlugin;
+    use ScreenKey::*;
+    use bevy::state::app::StatesPlugin;
+
+    fn app(state: GameState) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .insert_state(state)
+            .insert_resource(AsciiCellGrid::new(106, 60))
+            .add_plugins(UiPlugin);
+        app.update();
+        app
+    }
+
+    fn press(app: &mut App, keys: &[ScreenKey]) {
+        for &key in keys {
+            let input = ScreenInput::Key(key);
+            app.world_mut().write_message(Action::Screen(input));
+        }
+        // The state changes with the next frame.
+        app.update();
+        app.update();
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        let inputs = text.bytes().map(ScreenInput::Char).map(Action::Screen);
+        app.world_mut().write_message_batch(inputs);
+        app.update();
+    }
+
+    fn state(app: &App) -> GameState {
+        *app.world().resource::<State<GameState>>().get()
+    }
+
+    fn go_to(app: &mut App, state: GameState) {
+        let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+        next.set(state);
+        app.update();
+    }
+
+    #[test]
+    fn games_are_started_alone_and_for_others() {
+        let mut app = app(GameState::MainMenu);
+        press(&mut app, &[Enter]);
+        assert_eq!(state(&app), GameState::Loading);
+        assert_eq!(*app.world().resource::<Session>(), Session::Single);
+
+        go_to(&mut app, GameState::MainMenu);
+        // MULTIPLAYER, HOST GAME
+        press(&mut app, &[Down, Down, Enter, Down, Enter]);
+        assert_eq!(state(&app), GameState::Loading);
+        let expected = Session::Host {
+            port: 8080,
+            max_players: 5,
+        };
+        assert_eq!(*app.world().resource::<Session>(), expected);
+    }
+
+    #[test]
+    fn a_server_is_joined_by_its_address() {
+        let mut app = app(GameState::MainMenu);
+        press(&mut app, &[Down, Down, Enter, Enter]);
+        type_text(&mut app, "wss://secret");
+        press(&mut app, &[Enter]);
+        assert_eq!(state(&app), GameState::MainMenu);
+        let notice = &app.world().resource::<MenuNotice>().0;
+        assert!(notice.contains("wss"), "{notice}");
+
+        press(&mut app, &[Enter]);
+        type_text(&mut app, "me@example.com");
+        press(&mut app, &[Enter]);
+        assert_eq!(state(&app), GameState::Loading);
+        let expected = Session::Join {
+            address: "me@example.com".into(),
+        };
+        assert_eq!(*app.world().resource::<Session>(), expected);
+        assert_eq!(app.world().resource::<Settings>().server, "me@example.com");
+        assert_eq!(app.world().resource::<MenuNotice>().0, "");
+    }
+
+    #[test]
+    fn numbers_are_kept_within_their_limits() {
+        let mut app = app(GameState::MainMenu);
+        // MULTIPLAYER, PLAYERS 5
+        press(&mut app, &[Down, Down, Enter, Down, Down, Down, Enter]);
+        press(&mut app, &[Backspace]);
+        type_text(&mut app, "99");
+        press(&mut app, &[Enter]);
+        assert_eq!(app.world().resource::<Settings>().max_players, 50);
+        press(&mut app, &[Up, Enter]);
+        type_text(&mut app, "x");
+        press(&mut app, &[Enter]);
+        assert_eq!(app.world().resource::<Settings>().port, 8080);
+    }
+
+    #[test]
+    fn the_game_goes_on_after_the_main_menu() {
+        let mut app = app(GameState::MainMenu);
+        press(&mut app, &[Enter]);
+        assert!(!app.world().resource::<HasGame>().0);
+        go_to(&mut app, GameState::Playing);
+        app.world_mut().resource_mut::<UiState>().open_menu();
+        let opened = Action::MenuOpened { highlight: true };
+        app.world_mut().write_message(opened);
+        // MAIN MENU
+        press(&mut app, &[Down, Down, Down, Enter]);
+        assert_eq!(state(&app), GameState::MainMenu);
+        assert!(!app.world().resource::<UiState>().menu);
+        // CONTINUE
+        press(&mut app, &[Enter]);
+        assert_eq!(state(&app), GameState::Playing);
+        assert!(app.world().resource::<HasGame>().0);
+    }
+
+    #[test]
+    fn the_gamepad_screen_returns_to_where_it_was_opened() {
+        for from in [GameState::MainMenu, GameState::Playing] {
+            let mut app = app(from);
+            let mut keys = vec![Down, Down, Down, Down, Down];
+            if from == GameState::Playing {
+                app.world_mut().resource_mut::<UiState>().open_menu();
+                keys = vec![Down, Down];
+            }
+            keys.extend([Enter, Down, Down, Down, Enter]);
+            press(&mut app, &keys);
+            let ui = app.world().resource::<UiState>();
+            assert!(ui.gamepad_screen && !ui.menu, "{from:?}");
+            press(&mut app, &[Escape]);
+            let ui = app.world().resource::<UiState>();
+            assert!(!ui.gamepad_screen && !ui.menu, "{from:?}");
+            assert_eq!(state(&app), from);
         }
     }
 }
