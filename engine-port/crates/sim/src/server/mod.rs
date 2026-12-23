@@ -21,7 +21,9 @@ mod tests;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use crate::map_data::MapData;
 use crate::movement::spherical::Sphere;

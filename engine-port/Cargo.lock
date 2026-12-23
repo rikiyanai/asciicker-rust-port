@@ -273,8 +273,12 @@ version = "0.1.0"
 dependencies = [
  "data-encoding",
  "flate2",
+ "js-sys",
  "sha1_smol",
  "thiserror 2.0.18",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]

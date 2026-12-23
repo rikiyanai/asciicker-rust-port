@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+
+use web_time::Instant;
 
 use super::{
     ClientEvent, ClientTransport, Clock, Closed, Delivery, Health, INBOUND_LIMIT, MESSAGE_LIMIT,
