@@ -571,8 +571,15 @@ mod tests {
     #[test]
     fn a_program_that_hangs_is_stopped() {
         let log = tempfile::NamedTempFile::new().unwrap();
-        let mut command = Command::new("ping");
-        command.args([if cfg!(windows) { "-n" } else { "-c" }, "30", "127.0.0.1"]);
+        let mut command = if cfg!(windows) {
+            let mut ping = Command::new("ping");
+            ping.args(["-n", "30", "127.0.0.1"]);
+            ping
+        } else {
+            let mut sleep = Command::new("sleep");
+            sleep.arg("30");
+            sleep
+        };
         let error = run(&mut command, log.path(), 0).unwrap_err();
         assert_eq!(error.0, "Blender did not finish in 0 seconds");
     }
