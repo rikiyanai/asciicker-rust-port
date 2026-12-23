@@ -165,10 +165,7 @@ impl Menu {
         use ScreenKey::*;
         match key {
             Escape => return self.leave(),
-            Left | Backspace => {
-                self.follow = true;
-                return self.back();
-            }
+            Left | Backspace => return self.back(),
             _ => {}
         }
         let Level::Items(items) = self.level(root).1 else {

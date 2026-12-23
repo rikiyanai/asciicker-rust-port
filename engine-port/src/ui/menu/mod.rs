@@ -469,17 +469,10 @@ fn paint(
 mod tests {
     use super::*;
     use crate::input::{ScreenInput, ScreenKey};
-    use crate::output::ascii_cell_grid::AsciiCellGrid;
-    use crate::ui::UiPlugin;
     use ScreenKey::*;
-    use bevy::state::app::StatesPlugin;
 
     fn app(state: GameState) -> App {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin))
-            .insert_state(state)
-            .insert_resource(AsciiCellGrid::new(106, 60))
-            .add_plugins(UiPlugin);
+        let mut app = crate::ui::tests::app(state);
         app.update();
         app
     }
@@ -526,6 +519,27 @@ mod tests {
             max_players: 5,
         };
         assert_eq!(*app.world().resource::<Session>(), expected);
+    }
+
+    #[test]
+    fn a_chosen_map_is_loaded_with_the_next_game() {
+        let mut app = app(GameState::MainMenu);
+        let entry = |title: &str, map: Option<&str>| MapEntry {
+            title: title.into(),
+            map: map.map(String::from),
+        };
+        app.insert_resource(Maps {
+            entries: vec![entry("ONE", None), entry("TWO", Some("two.a3d"))],
+            titles: vec!["ONE".into(), "TWO".into()],
+            chosen: None,
+        });
+        // MAP, TWO
+        press(&mut app, &[Down, Enter, Down, Enter]);
+        assert_eq!(app.world().resource::<MapChoice>().map, None);
+        press(&mut app, &[Escape, Up, Enter]);
+        assert_eq!(state(&app), GameState::Loading);
+        let map = app.world().resource::<MapChoice>().map.as_deref();
+        assert_eq!(map, Some("two.a3d"));
     }
 
     #[test]
