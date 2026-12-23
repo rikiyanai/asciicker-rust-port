@@ -11,7 +11,7 @@ name = "asciicker"
 path = "src/main.rs"
 
 [workspace]
-members = ["crates/sim", "crates/viewer"]
+members = ["crates/assetgen", "crates/sim", "crates/viewer"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
