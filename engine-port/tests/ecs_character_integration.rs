@@ -59,7 +59,7 @@ fn test_spawn_player_produces_sprite_entry() {
 
     let queue = app.world().get_resource::<SpriteQueue>().unwrap();
     assert!(
-        queue.len() >= 1,
+        !queue.is_empty(),
         "SpriteQueue should have at least 1 entry after character spawned, got {}",
         queue.len()
     );
