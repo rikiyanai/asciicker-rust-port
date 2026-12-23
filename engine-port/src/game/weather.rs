@@ -4,19 +4,17 @@ use bevy::prelude::*;
 
 use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::input::Action;
-use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::physics::PhysicsIO;
 use crate::render::camera::GameCamera;
 use crate::render::perlin::noise;
 use crate::render::pipeline::project_world_to_screen;
-use crate::render::resolve_bridge::XTERM_256_PALETTE;
+use crate::ui::{UiCells, color};
 
 /// The oldest flakes make room for new ones.
 const CAPACITY: usize = 512;
 /// How fast the intensity changes, per second.
 const TRANSITION: f32 = 0.1;
 
-const WHITE: u8 = 231;
 const LIGHT_BLUE: u8 = 16 + 36 * 3 + 6 * 4 + 5;
 
 /// How much it snows.
@@ -169,7 +167,7 @@ impl Weather {
         let (glyph, fall) =
             [(b'*', 15.0), (b'+', 12.0), (b'.', 9.0), (b',', 6.0)][random.next() as usize & 3];
         let color = if random.next() & 1 != 0 {
-            WHITE
+            color::WHITE
         } else {
             LIGHT_BLUE
         };
@@ -212,28 +210,21 @@ pub fn update_weather(mut weather: ResMut<Weather>, time: Res<Time>, player: Res
 }
 
 /// Draws the flakes over everything in the world.
-pub fn draw_weather(
-    weather: Res<Weather>,
-    mut grid: ResMut<AsciiCellGrid>,
-    camera: Res<GameCamera>,
-) {
+pub fn draw_weather(weather: Res<Weather>, mut cells: ResMut<UiCells>, camera: Res<GameCamera>) {
     for flake in weather.visible_flakes() {
-        let Some((x, y)) = project_world_to_screen(&flake.pos, &camera) else {
-            continue;
-        };
-        if x < 0 || y < 0 || x >= grid.width as i32 || y >= grid.height as i32 {
-            continue;
+        if let Some((x, y)) = project_world_to_screen(&flake.pos, &camera)
+            && let Some(cell) = cells.cell_mut(x, y)
+        {
+            cell.gl = flake.glyph;
+            cell.fg = flake.color;
         }
-        let (x, y) = (x as u32, y as u32);
-        let (_, _, background) = grid.cell_at(x, y);
-        let [r, g, b] = XTERM_256_PALETTE[flake.color as usize];
-        grid.set_cell(x, y, flake.glyph as u16, [r, g, b, 255], background);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::types::AnsiCell;
 
     #[test]
     fn the_key_goes_through_all_levels() {
@@ -295,7 +286,7 @@ mod tests {
                     assert_eq!(times, expected[7..9], "{line}");
                     assert_eq!(flake.glyph as f64, expected[9]);
                     let color = if expected[10] == 255.0 {
-                        WHITE
+                        color::WHITE
                     } else {
                         LIGHT_BLUE
                     };
@@ -322,21 +313,21 @@ mod tests {
             glyph: b'*',
             color: LIGHT_BLUE,
         });
-        let mut grid = AsciiCellGrid::new(240, 135);
-        for cell in 0..240 * 135 {
-            grid.set_cell(cell % 240, cell / 240, 1, [0; 4], [7, 8, 9, 255]);
-        }
+        let ground = AnsiCell {
+            fg: 20,
+            bk: 40,
+            gl: 1,
+            spare: 0,
+        };
         let mut app = App::new();
         app.insert_resource(weather)
-            .insert_resource(grid)
+            .insert_resource(UiCells::from_cells(240, vec![ground; 240 * 135]))
             .insert_resource(camera)
             .add_systems(Update, draw_weather);
         app.update();
-        let grid = app.world().resource::<AsciiCellGrid>();
-        let flakes: Vec<_> = (0..240 * 135)
-            .map(|cell| grid.cell_at(cell % 240, cell / 240))
-            .filter(|cell| cell.0 != 1)
-            .collect();
-        assert_eq!(flakes, [(0x2A, [153, 204, 255, 255], [7, 8, 9, 255])]);
+        let cells = app.world().resource::<UiCells>().cells();
+        let snow: Vec<_> = cells.iter().filter(|cell| cell.gl != 1).collect();
+        assert_eq!(snow.len(), 1);
+        assert_eq!((snow[0].gl, snow[0].fg, snow[0].bk), (b'*', LIGHT_BLUE, 40));
     }
 }

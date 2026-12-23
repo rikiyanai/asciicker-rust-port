@@ -14,6 +14,7 @@ use asciicker_engine::render::assembly::register_repo_asset_source;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorFrameStats};
 use asciicker_engine::terrain::TerrainPlugin;
+use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::world::WorldPlugin;
 
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -44,6 +45,7 @@ fn main() {
             GamePlugin,
             InputPlugin,
             LocalPlayerPlugin,
+            UiPlugin,
         ))
         .add_systems(Update, fps_title_system);
 

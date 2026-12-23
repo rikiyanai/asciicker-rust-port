@@ -32,6 +32,7 @@ pub use state::{InputSettings, Layer, Pickup, Situation, UiAreas, UiState, UiTar
 use crate::output::gpu_types::AsciiRenderConfig;
 use crate::render::config::RenderConfig;
 use crate::system_sets::CharacterSet;
+use crate::ui;
 use gamepad::DeviceInput;
 use mapping::PadOutput;
 
@@ -56,7 +57,7 @@ impl Plugin for InputPlugin {
             .init_resource::<Screen>()
             .add_systems(
                 PreUpdate,
-                (update_screen, read_devices, capture_mouse)
+                (update_screen, read_devices, show_switches, capture_mouse)
                     .chain()
                     .in_set(CharacterSet::PreUpdateInput)
                     .after(bevy::input::InputSystems),
@@ -239,6 +240,30 @@ fn read_pad(
 /// Whether the mouse turns the view instead of moving a cursor.
 fn looks_around(ui: &UiState) -> bool {
     ui.first_person && ui.layer() == Layer::World
+}
+
+/// Hands what is open on to the widgets, and where they are back to the contacts.
+fn show_switches(
+    state: Res<UiState>,
+    shown: Option<ResMut<ui::UiState>>,
+    mut areas: ResMut<UiAreas>,
+) {
+    let Some(mut shown) = shown else {
+        return;
+    };
+    areas.scene_shift = shown.scene_shift;
+    let is_menu_open = state.layer() != Layer::World;
+    *shown = ui::UiState {
+        show_inventory: state.inventory,
+        show_minimap: state.minimap,
+        clean_view: state.clean_view,
+        show_player_list: state.player_list,
+        show_buttons: !is_menu_open,
+        is_menu_open,
+        is_talking: state.talk,
+        pickup_focus: state.pickup_highlight,
+        ..shown.clone()
+    };
 }
 
 fn capture_mouse(ui: Res<UiState>, mut cursors: Query<&mut CursorOptions>) {

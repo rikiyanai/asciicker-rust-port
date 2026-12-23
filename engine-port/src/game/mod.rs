@@ -5,7 +5,7 @@
 //! independently. Bevy panics on duplicate plugin registration.
 //!
 //! GamePlugin adds game-level resources, cross-plugin sync systems, and the
-//! game state machine (GameState with MainMenu/Loading/Playing/Paused).
+//! game state machine (GameState with MainMenu/Loading/Playing).
 //!
 //! P7-014 FIX: All Phase 6 gameplay systems are gated on in_state(GameState::Playing)
 //! so they do not run during MainMenu or Loading states.
@@ -21,9 +21,9 @@ use crate::character::state_machine::Character;
 use crate::physics::{PhysicsIO, PhysicsState};
 use crate::render::WaterConfig;
 use crate::render::camera::GameCamera;
-use crate::render::pipeline::render_pipeline_system;
 use crate::system_sets::{CharacterSet, RenderSet};
 use crate::terrain::RuntimeTerrain;
+use crate::ui::UiSet;
 
 pub mod spatial_grid;
 
@@ -207,35 +207,29 @@ impl Plugin for GamePlugin {
             (
                 state::advance_loading_progress_system,
                 state::check_loading_complete,
-                state::render_loading_screen,
             )
                 .chain()
                 .run_if(in_state(GameState::Loading)),
         );
+        app.add_systems(
+            PostUpdate,
+            (
+                state::render_loading_screen.run_if(in_state(GameState::Loading)),
+                menu::render_menu.run_if(in_state(GameState::MainMenu)),
+            )
+                .in_set(UiSet::Menu),
+        );
 
-        // MainMenu state systems: navigation, activation, rendering
+        // MainMenu state systems: navigation, activation
         app.add_systems(
             Update,
-            (
-                menu::menu_navigation,
-                menu::menu_activate,
-                menu::render_menu,
-            )
+            (menu::menu_navigation, menu::menu_activate)
                 .chain()
                 .run_if(in_state(GameState::MainMenu)),
         );
 
-        // Pause toggle: runs in both Playing and Paused states
-        app.add_systems(
-            Update,
-            state::toggle_pause
-                .run_if(in_state(GameState::Playing).or(in_state(GameState::Paused))),
-        );
-
         // ---------------------------------------------------------------
         // P7-038 FIX: Gate RenderSet::Pipeline on GameState::Playing.
-        // This prevents render_pipeline_system from clearing AsciiCellGrid
-        // during MainMenu (which would overwrite render_menu output).
         // RenderSet::Pipeline is labeled by CpuRasterizerPlugin; we configure
         // its run condition from GamePlugin without modifying CpuRasterizerPlugin.
         // ---------------------------------------------------------------
@@ -303,8 +297,7 @@ impl Plugin for GamePlugin {
         app.add_systems(
             PostUpdate,
             weather::draw_weather
-                .in_set(RenderSet::Weather)
-                .after(render_pipeline_system)
+                .in_set(UiSet::Weather)
                 .run_if(in_state(GameState::Playing)),
         );
 
@@ -424,14 +417,8 @@ mod tests {
     }
 
     #[test]
-    fn test_game_state_all_four_variants_exist() {
-        // Verify all 4 GameState variants compile and are distinct
-        let states = [
-            GameState::MainMenu,
-            GameState::Loading,
-            GameState::Playing,
-            GameState::Paused,
-        ];
+    fn test_game_state_variants_are_distinct() {
+        let states = [GameState::MainMenu, GameState::Loading, GameState::Playing];
         for i in 0..states.len() {
             for j in (i + 1)..states.len() {
                 assert_ne!(states[i], states[j]);
