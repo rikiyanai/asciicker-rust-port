@@ -11,7 +11,7 @@ name = "asciicker"
 path = "src/main.rs"
 
 [workspace]
-members = ["crates/sim"]
+members = ["crates/sim", "crates/script"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
@@ -26,6 +26,7 @@ inspector = ["dep:bevy-inspector-egui"]
 schedule_dump = ["dep:bevy_mod_debugdump"]
 
 [dependencies]
+asciicker-script = { path = "crates/script" }
 asciicker-sim = { path = "crates/sim" }
 bevy = { version = "0.18.0", default-features = false, features = [
     "2d_api",
@@ -71,6 +72,10 @@ harness = false
 
 [profile.dev]
 opt-level = 0
+
+# Otherwise scripts are too slow to test.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
 
 [profile.release]
 opt-level = 3
