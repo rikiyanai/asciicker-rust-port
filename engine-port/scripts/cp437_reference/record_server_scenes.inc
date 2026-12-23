@@ -249,18 +249,18 @@ static void limits()
     s.tick(5);
 }
 
-// Three players who do anything at any time.
-static void anything(const char* name, uint32_t seed, int ticks)
+// Three players who do anything at any time around a place.
+static void anything(const char* name, uint32_t seed, int ticks, float x = 10, float y = 20)
 {
     Scene s(name);
     s.script_random = seed;
     const uint16_t kinds[] = { SWORD, CROSSBOW, WOLF, BEE, BLOCK, TALL_BLOCK, SHIELD, HELMET, ARMOUR, BLOCK };
     const int item_count = 24;
     for (int i = 0; i < item_count; i++)
-        s.item(kinds[i % 10], (float)(s.random(50) - 15), (float)(s.random(50) - 5), i + 1);
-    s.enemies(45, 30, 3, 2, 4, 5, 5, 2, 1);
-    s.enemies(-30, 10, 3, 1, 3, 2, 8, 1, 2);
-    s.start(10, 20, seed);
+        s.item(kinds[i % 10], x + s.random(50) - 25, y + s.random(50) - 25, i + 1);
+    s.enemies(x + 35, y + 10, 3, 2, 4, 5, 5, 2, 1);
+    s.enemies(x - 40, y - 10, 3, 1, 3, 2, 8, 1, 2);
+    s.start(x, y, seed);
     const char* names[] = { "ann", "bob", "cat" };
     bool present[3] = {};
     float yaw[3] = {};
@@ -299,6 +299,33 @@ static void anything(const char* name, uint32_t seed, int ticks)
     }
 }
 
+// Two players cross the port's map: on foot, on a wolf and on a bee, over hills and roofs and into the water.
+static void journey(const char* name, uint32_t seed, float x, float y)
+{
+    Scene s(name);
+    s.script_random = seed;
+    s.item(WOLF, x + 1, y, 1);
+    s.item(BEE, x, y + 1, 2);
+    s.start(x, y, seed);
+    s.join(0, "one", "wallace");
+    s.join(1, "two", "grandma");
+    s.tick(2);
+    float yaw[2] = {};
+    for (int t = 0; t < 3000; t++)
+    {
+        if (t == 1000) s.act(0, PICKUP, 1), s.act(1, PICKUP, 2);
+        if (t == 1010) s.act(0, USE, 1), s.act(1, USE, 2);
+        for (int i = 0; i < 2; i++)
+        {
+            // Mostly straight on, so that they get far; home again for the mounts.
+            if (s.random(60) == 0) yaw[i] = s.random(360) - 180;
+            if (t > 700 && t < 1000) yaw[i] = s.yaw_to(i, x, y);
+            s.move(i, s.random(3) - 1, 1, yaw[i], s.random(40) ? 0 : JUMP);
+        }
+        s.tick();
+    }
+}
+
 static void play_scenes()
 {
     session();
@@ -309,4 +336,7 @@ static void play_scenes()
     limits();
     anything("anything_1", 11, 1500);
     anything("anything_2", 12, 1500);
+    anything("map_anything", 13, 1500, 0, 0);
+    journey("map_journey_1", 14, 0, 0);
+    journey("map_journey_2", 15, 100, 60);
 }

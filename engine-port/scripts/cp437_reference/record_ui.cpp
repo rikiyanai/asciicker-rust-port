@@ -1,98 +1,40 @@
 // Records what the interface of the C++ CP437 runtime draws, for the tests that compare
 // the port with it. Run by record_ui.sh, which also builds it.
 //
-// Usage: record_ui ASSETS_DIR OUTPUT_DIR
+// Usage: record_ui ASSETS_DIR OUTPUT_DIR MAP
 //
 // Every case draws on the same pattern and is written as a line with its name, the size
 // of the grid and the number of cells that differ from the pattern, followed by those
 // cells: x and y as two bytes each, fg, bk, gl, spare.
 
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <fstream>
-#include <string>
-#include <vector>
+#include "record_ui.h"
 
-#include "render.h"
 #include "font1.h"
-#include "sprite.h"
+#include "inventory.h"
+#include "terrain.h"
+#include "world.h"
 
+// ---- What the engine expects from the rest of the game ----
+
+uint64_t a3dGetTime() { return 0; }
+Terrain* terrain = nullptr;
+World* world = nullptr;
 char base_path[1024] = "./";
+Material mat[256];
+void* GetMaterialArr() { return mat; }
+Sprite* keyb_sprite[5] = {};
+Sprite* caps_sprite[3] = {};
+void LoadGamePad() {}
+void FreeGamePad() {}
+int LoadMainMenuSprites(const char*) { return 0; }
+void FreeMainMenuSprites() {}
+Item* CreateItem() { return (Item*)calloc(1, sizeof(Item)); }
+void DestroyItem(Item* item) { free(item); }
 
 #ifdef _WIN32
 extern "C" int no_printf_count(int) { return 0; }
 extern "C" { int (*__imp__set_printf_count_output)(int) = no_printf_count; }
 #endif
-
-static std::string assets;
-static std::string output;
-
-[[noreturn]] static void fail(const std::string& message)
-{
-    fprintf(stderr, "record_ui: %s\n", message.c_str());
-    exit(1);
-}
-
-static AnsiCell pattern(int x, int y)
-{
-    return {
-        (uint8_t)(16 + (x * 7 + y * 13) % 216),
-        (uint8_t)(16 + (x * 5 + y * 11 + 100) % 216),
-        (uint8_t)(x * 3 + y * 17),
-        0,
-    };
-}
-
-struct Grid
-{
-    int width, height;
-    std::vector<AnsiCell> cells;
-
-    Grid(int width, int height) : width(width), height(height)
-    {
-        for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
-                cells.push_back(pattern(x, y));
-    }
-};
-
-struct Recording
-{
-    std::ofstream file;
-
-    explicit Recording(const char* name) : file(output + "/" + name + ".cells", std::ios::binary)
-    {
-        if (!file) fail(std::string("cannot write ") + name);
-    }
-
-    void add(const std::string& name, const Grid& grid)
-    {
-        std::string changes;
-        int count = 0;
-        for (int y = 0; y < grid.height; y++)
-            for (int x = 0; x < grid.width; x++)
-            {
-                AnsiCell now = grid.cells[y * grid.width + x], before = pattern(x, y);
-                if (memcmp(&now, &before, 4) == 0) continue;
-                const uint8_t bytes[8] = { (uint8_t)x, (uint8_t)(x >> 8), (uint8_t)y, (uint8_t)(y >> 8),
-                    now.fg, now.bk, now.gl, now.spare };
-                changes.append((const char*)bytes, 8);
-                count++;
-            }
-        file << name << ' ' << grid.width << ' ' << grid.height << ' ' << count << '\n' << changes;
-    }
-};
-
-static Sprite* load_sprite(const std::string& name)
-{
-    Sprite* sprite = LoadSprite((assets + "/sprites/" + name).c_str(), name.c_str());
-    if (!sprite) fail("cannot load " + name);
-    return sprite;
-}
-
-static const int SIZES[4][2] = { { 45, 36 }, { 106, 76 }, { 160, 90 }, { 240, 135 } };
 
 static void record_blits()
 {
@@ -156,11 +98,14 @@ static void record_font()
 
 int main(int argc, char** argv)
 {
-    if (argc != 3) fail("usage: record_ui ASSETS_DIR OUTPUT_DIR");
+    if (argc != 4) fail("usage: record_ui ASSETS_DIR OUTPUT_DIR MAP");
     assets = argv[1];
     output = argv[2];
     // LoadFont1 looks in assets/sprites below base_path.
     snprintf(base_path, sizeof base_path, "%s/../", argv[1]);
     record_blits();
     record_font();
+    record_hud();
+    record_items();
+    record_minimap(argv[3]);
 }

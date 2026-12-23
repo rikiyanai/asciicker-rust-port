@@ -31,3 +31,7 @@ artifacts/session_snapshots/
 artifacts/video_inspect/
 artifacts/worktrees/
 venv/
+
+# Screenshots of the game
+engine-port/shot.xp
+engine-port/shot.json

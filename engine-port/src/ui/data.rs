@@ -62,10 +62,10 @@ pub enum ActorKind {
 }
 
 /// The items of the local player, in the order of the server.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct OwnedItems(pub Vec<OwnedItem>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OwnedItem {
     pub id: u16,
     /// Short name from the catalog, `UNMAPPED` or `UNKNOWN`.
@@ -77,10 +77,10 @@ pub struct OwnedItem {
 }
 
 /// The items within reach, nearest first.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct PickupItems(pub Vec<PickupItem>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PickupItem {
     pub id: u16,
     /// Name of the picture in the `SpriteRegistry`.

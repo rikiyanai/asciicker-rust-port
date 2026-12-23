@@ -12,6 +12,7 @@ mod npc;
 mod player;
 mod rng;
 mod snapshot;
+pub mod testing;
 
 #[cfg(all(test, windows, target_env = "gnu"))]
 mod replay;

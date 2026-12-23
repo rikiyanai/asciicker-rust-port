@@ -32,6 +32,7 @@ use bevy::shader::Shader;
 
 use super::ascii_cell_grid::AsciiCellGrid;
 use super::gpu_types::{AsciiRenderConfig, AsciiUniforms, ExtractedAsciiGrid, extract_grid_data};
+use crate::render::extended_cells::ExtendedCells;
 
 /// Render graph label for the ASCII output node.
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
@@ -156,10 +157,11 @@ fn init_ascii_pipeline(
 /// Runs unconditionally every frame (GPU-04 requirement).
 fn extract_ascii_grid(
     grid: Extract<Res<AsciiCellGrid>>,
+    extended: Extract<Res<ExtendedCells>>,
     config: Extract<Res<AsciiRenderConfig>>,
     mut commands: Commands,
 ) {
-    let extracted = extract_grid_data(&grid, &config);
+    let extracted = extract_grid_data(&grid, &extended, &config);
     commands.insert_resource(extracted);
     // Also pass the font atlas handle so prepare can look it up.
     commands.insert_resource(ExtractedFontAtlasHandle(config.font_atlas_handle.clone()));
@@ -309,7 +311,7 @@ fn prepare_ascii_textures(
     let uniforms = AsciiUniforms {
         font_width: extracted.font_width,
         font_height: extracted.font_height,
-        _padding: [0; 2],
+        origin: extracted.origin,
     };
     let uniform_bytes = bytemuck::bytes_of(&uniforms);
     let uniform_buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {

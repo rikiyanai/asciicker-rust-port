@@ -1,11 +1,13 @@
 // Plays scenes on the authoritative server of the C++ runtime (numabe) and writes down what goes in and
 // what comes out, for tests/replay.rs of the crate asciicker-sim.
 //
-// Usage: record_server OUTPUT_DIR, in the folder numabe of the runtime. See record_server.sh.
+// Usage: record_server OUTPUT_DIR MAP, in the folder numabe of the runtime. See record_server.sh.
+// Scenes whose names begin with map_ take place on the MAP, all others on level ground.
 //
 // A recording is a list of entries: kind (1 byte), player (1 byte), length (2 bytes), data.
 // What the world is made of, first of all:
-//   'H' ground height (float)      'G' enemy generator (44 bytes as in the map file)
+//   'H' height of level ground (float)
+//   'G' enemy generator (44 bytes as in the map file)
 //   'I' item on the map: definition, style (uint16), position (3 floats), story id (int32)
 //   'P' player start: position, yaw, direction (5 floats)
 //   'Z' seed of the random numbers (uint32); the world is set up here
@@ -30,6 +32,7 @@
 #include "engine/world.h"
 #include "engine/terrain.h"
 #include "engine/enemygen.h"
+#include "engine/sprite_registry.h"
 #include "engine/inventory.h"
 
 static uint32_t random_state;
@@ -113,11 +116,36 @@ uint64_t a3dGetTime() { return now_us; }
 }
 
 static const char* output_dir;
+static const char* map_path;
+
+#include "copy_without_items.h"
+
+static void load_map(Terrain** terrain, World** world)
+{
+    const std::string copy = std::string(output_dir) + "/map.a3d";
+    copy_without_items(map_path, copy);
+    FILE* file = fopen(copy.c_str(), "rb");
+    *terrain = LoadTerrain(file);
+    fseek(file, 256 * sizeof(MatCell) * 4 * 16, SEEK_CUR);
+    *world = LoadWorldRuntime(file);
+    fclose(file);
+    if (!*terrain || !*world) fail(std::string("cannot load the map: ") + WorldLoadRejectReason());
+    for (Mesh* mesh = GetFirstMesh(*world); mesh; mesh = GetNextMesh(mesh))
+    {
+        char name[256], path[4096];
+        GetMeshName(mesh, name, sizeof name);
+        ResolveMeshAssetPath(path, sizeof path, base_path, name);
+        if (!UpdateMesh(mesh, path)) fail(std::string("cannot load mesh ") + path);
+    }
+    RebuildWorld(*world, true);
+}
 
 struct Scene
 {
     FILE* file;
     ServerState* state;
+    Terrain* terrain = 0;
+    World* world = 0;
     std::vector<EnemyGen> generators;
     float height;
     uint16_t seq[SVR_MAX_CLIENTS] = {};
@@ -139,9 +167,18 @@ struct Scene
         file = fopen(path.c_str(), "wb");
         if (!file) fail("cannot write " + path);
         height = ground;
+        if (strncmp(name, "map_", 4) == 0) load_map(&terrain, &world);
         entry('H', 0, &height, 4);
         scene_items.clear();
         enemygen_head = 0;
+    }
+
+    float ground_at(float x, float y) const
+    {
+        if (!terrain) return height;
+        double from[3] = { x, y, 1e6 }, down[3] = { 0, 0, -1 }, hit[3];
+        if (!HitTerrain(terrain, from, down, hit, nullptr)) fail("a place is not on the map");
+        return (float)hit[2];
     }
 
     void item(uint16_t definition, float x, float y, int32_t story_id = -1, uint16_t style = 0)
@@ -160,7 +197,7 @@ struct Scene
                  int armor, int helmet, int sword, int crossbow)
     {
         EnemyGen g = {};
-        g.pos[0] = x; g.pos[1] = y; g.pos[2] = height;
+        g.pos[0] = x; g.pos[1] = y; g.pos[2] = ground_at(x, y);
         g.alive_max = count; g.revive_min = revive_min; g.revive_max = revive_max;
         g.armor = armor; g.helmet = helmet; g.sword = sword; g.crossbow = crossbow;
         generators.push_back(g);
@@ -169,13 +206,16 @@ struct Scene
 
     void start(float x, float y, uint32_t seed)
     {
-        World* world = CreateWorld();
-        Terrain* terrain = CreateTerrain();
-        for (int py = -40; py < 40; py++)
-            for (int px = -40; px < 40; px++)
-                AddTerrainPatch(terrain, px, py, (int)height);
+        if (!terrain)
+        {
+            world = CreateWorld();
+            terrain = CreateTerrain();
+            for (int py = -40; py < 40; py++)
+                for (int px = -40; px < 40; px++)
+                    AddTerrainPatch(terrain, px, py, (int)height);
+        }
 
-        const float pose[5] = { x, y, height, 45, 0 };
+        const float pose[5] = { x, y, ground_at(x, y), 45, 0 };
         entry('P', 0, pose, sizeof pose);
         WorldSetPlayerStart(world, pose, pose[3], pose[4]);
         for (size_t i = 0; i < generators.size(); i++)
@@ -377,7 +417,11 @@ struct Scene
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) fail("usage: record_server OUTPUT_DIR");
+    if (argc != 3) fail("usage: record_server OUTPUT_DIR MAP");
     output_dir = argv[1];
+    map_path = argv[2];
+    // Sprites and meshes are beside the folder numabe, the profiles of the actors in it.
+    strcpy(base_path, "../");
+    LoadSprites();
     play_scenes();
 }

@@ -8,14 +8,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::frame::{self, close_payload, write_frame};
-use super::link::{Link, Side};
+use super::link::{Limits, Link, Side};
 use super::{
     Clock, Delivery, Health, INBOUND_LIMIT, MESSAGE_LIMIT, ServerEvent, ServerTransport,
     close_code, http,
 };
 use crate::protocol::{ClientMessage, MAX_PLAYERS};
 
-const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
 /// Connections that may be in their handshake at once.
 const MAX_HANDSHAKES: usize = 64;
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(10);
@@ -39,6 +38,7 @@ pub struct WsServerConfig {
     pub max_players: usize,
     /// Ping clients, and end connections without traffic.
     pub keepalive: bool,
+    pub limits: Limits,
 }
 
 /// Accepts C++ and Rust clients at `/ws/y8/`.
@@ -50,6 +50,7 @@ pub struct WsServer {
 
 struct Shared {
     keepalive: bool,
+    limits: Limits,
     stopping: AtomicBool,
     clock: Clock,
     started: Instant,
@@ -88,6 +89,7 @@ impl WsServer {
         let slots = config.max_players.clamp(1, MAX_PLAYERS);
         let shared = Arc::new(Shared {
             keepalive: config.keepalive,
+            limits: config.limits,
             stopping: AtomicBool::new(false),
             clock: Clock::new(),
             started: Instant::now(),
@@ -268,9 +270,9 @@ fn open_connection(
 ) -> io::Result<Option<Opened>> {
     stream.set_nonblocking(false)?;
     stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(HANDSHAKE_LIMIT))?;
-    stream.set_write_timeout(Some(HANDSHAKE_LIMIT))?;
-    let deadline = Instant::now() + HANDSHAKE_LIMIT;
+    stream.set_read_timeout(Some(shared.limits.handshake))?;
+    stream.set_write_timeout(Some(shared.limits.handshake))?;
+    let deadline = Instant::now() + shared.limits.handshake;
     let (lines, rest) = match http::read_head(&mut stream, deadline, Vec::new()) {
         Ok(head) => head,
         Err(error) => {
@@ -283,22 +285,22 @@ fn open_connection(
             } else {
                 "recv_error"
             };
-            return finish(stream, http::refused(reason).as_bytes());
+            return finish(shared, stream, http::refused(reason).as_bytes());
         }
     };
     if http::is_health_request(&lines) {
-        return finish(stream, shared.health_answer().as_bytes());
+        return finish(shared, stream, shared.health_answer().as_bytes());
     }
     let upgrade = match http::parse_upgrade(&lines, &rest) {
         Ok(upgrade) => upgrade,
-        Err(reason) => return finish(stream, http::refused(reason).as_bytes()),
+        Err(reason) => return finish(shared, stream, http::refused(reason).as_bytes()),
     };
     let Some(slot) = shared.lock().claim_slot() else {
         // As C++ does, without a handshake: clients recognise the bytes.
         let mut bytes = Vec::new();
         let payload = close_payload(close_code::TRY_AGAIN, FULL);
         write_frame(&mut bytes, frame::CLOSE, &payload, None);
-        return finish(stream, &bytes);
+        return finish(shared, stream, &bytes);
     };
     let opened = greet(shared, stream, peer, &upgrade);
     let mut connections = shared.lock();
@@ -345,7 +347,7 @@ fn greet(
     } else {
         MESSAGE_LIMIT
     };
-    match Link::new(stream, Side::Server, shared.keepalive) {
+    match Link::new(stream, Side::Server, shared.keepalive, shared.limits) {
         Ok(link) => Ok(Some((address, Arc::new(link), message_limit))),
         Err(error) => {
             shared.lock().leave(address);
@@ -355,12 +357,12 @@ fn greet(
 }
 
 /// Sends a last answer and waits until the client has read it.
-fn finish(mut stream: TcpStream, bytes: &[u8]) -> io::Result<Option<Opened>> {
+fn finish(shared: &Shared, mut stream: TcpStream, bytes: &[u8]) -> io::Result<Option<Opened>> {
     stream.write_all(bytes)?;
     stream.shutdown(Shutdown::Write)?;
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     let mut ignored = [0; 1024];
-    let deadline = Instant::now() + HANDSHAKE_LIMIT;
+    let deadline = Instant::now() + shared.limits.handshake;
     while Instant::now() < deadline && matches!(stream.read(&mut ignored), Ok(1..)) {}
     Ok(None)
 }

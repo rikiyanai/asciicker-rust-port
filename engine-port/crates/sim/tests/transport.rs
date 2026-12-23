@@ -15,6 +15,24 @@ fn server(max_players: usize) -> WsServer {
         addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         max_players,
         keepalive: true,
+        limits: Limits::default(),
+    })
+    .unwrap()
+}
+
+/// With one short limit; the others stay longer than the patience of these tests.
+fn hasty_server(keepalive: bool, shorten: impl FnOnce(&mut Limits)) -> WsServer {
+    let mut limits = Limits {
+        handshake: 2 * PATIENCE,
+        stall: 2 * PATIENCE,
+        ..Limits::default()
+    };
+    shorten(&mut limits);
+    WsServer::bind(WsServerConfig {
+        addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        max_players: 2,
+        keepalive,
+        limits,
     })
     .unwrap()
 }
@@ -336,4 +354,101 @@ fn an_address_gets_two_connections_and_four_behind_a_proxy() {
         expect_disconnected(&mut server);
     }
     assert!(server.poll().is_none());
+}
+
+const SHORT: Duration = Duration::from_millis(200);
+
+fn open_raw(server: &mut WsServer) -> TcpStream {
+    let mut stream = raw(server);
+    stream.write_all(native_request("").as_bytes()).unwrap();
+    read_answer(&mut stream);
+    expect_connected(server);
+    stream
+}
+
+#[test]
+fn silent_clients_are_pinged_and_dropped() {
+    let mut server = hasty_server(true, |limits| {
+        limits.ping = SHORT;
+        limits.idle = 5 * SHORT;
+    });
+    let mut stream = open_raw(&mut server);
+    let start = Instant::now();
+    let received = read_all(&mut stream);
+    let waited = start.elapsed();
+    assert!((4 * SHORT..12 * SHORT).contains(&waited), "{waited:?}");
+    assert!(received.len() >= 4 && received.starts_with(&[0x89, 0, 0x89, 0]));
+    assert_eq!(expect_disconnected(&mut server), 0);
+}
+
+#[test]
+fn clients_that_answer_pings_stay() {
+    let mut server = hasty_server(true, |limits| {
+        limits.ping = SHORT;
+        limits.idle = 5 * SHORT;
+    });
+    let mut client = client(&server);
+    assert_eq!(wait_for(|| client.poll()), ClientEvent::Connected);
+    expect_connected(&mut server);
+    std::thread::sleep(15 * SHORT);
+    assert_eq!(client.poll(), None);
+    assert!(server.poll().is_none());
+}
+
+#[test]
+fn without_keepalive_nobody_is_pinged_or_dropped() {
+    let mut server = hasty_server(false, |limits| {
+        limits.ping = SHORT;
+        limits.idle = SHORT;
+    });
+    let mut stream = open_raw(&mut server);
+    stream.set_read_timeout(Some(5 * SHORT)).unwrap();
+    assert!(stream.read(&mut [0; 8]).is_err());
+    assert!(server.poll().is_none());
+}
+
+#[test]
+fn clients_that_take_no_data_are_dropped() {
+    let mut server = hasty_server(false, |limits| limits.stall = 2 * SHORT);
+    // It never reads, so the buffers of the system fill first and then those of the server.
+    let _stream = open_raw(&mut server);
+    let message = vec![b'b'; 60_000];
+    let event = wait_for(|| {
+        server.send(0, message.clone(), Delivery::Event);
+        server.poll()
+    });
+    assert!(matches!(event, ServerEvent::Disconnected { slot: 0 }));
+}
+
+#[test]
+fn slow_requests_are_refused() {
+    let server = hasty_server(true, |limits| limits.handshake = 2 * SHORT);
+    // Nothing at all, and a request that comes in small pieces but never ends.
+    let mut silent = raw(&server);
+    let mut slow = raw(&server);
+    let start = Instant::now();
+    slow.write_all(b"GET /ws/y8/ HTTP/1.1\r\n").unwrap();
+    for _ in 0..3 {
+        std::thread::sleep(SHORT / 2);
+        slow.write_all(b"A: b\r\n").unwrap();
+    }
+    for stream in [&mut silent, &mut slow] {
+        let answer = String::from_utf8(read_all(stream)).unwrap();
+        assert!(answer.contains("recv_timeout"), "{answer}");
+    }
+    let waited = start.elapsed();
+    assert!((2 * SHORT..10 * SHORT).contains(&waited), "{waited:?}");
+}
+
+/// A client that never ends its half does not keep its slot.
+#[test]
+fn closing_does_not_wait_forever() {
+    let mut server = hasty_server(false, |limits| limits.close = 2 * SHORT);
+    let mut stream = open_raw(&mut server);
+    let start = Instant::now();
+    server.close(0, close_code::NORMAL, "bye");
+    assert_eq!(expect_disconnected(&mut server), 0);
+    let waited = start.elapsed();
+    assert!((SHORT..10 * SHORT).contains(&waited), "{waited:?}");
+    assert_eq!(read_all(&mut stream), b"\x88\x05\x03\xe8bye");
 }

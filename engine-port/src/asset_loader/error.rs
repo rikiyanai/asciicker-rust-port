@@ -14,14 +14,8 @@ pub enum AssetError {
     #[error("invalid dimensions: {0}x{1}")]
     InvalidDimensions(usize, usize),
 
-    #[error("bad magic number: 0x{0:08X}")]
-    BadMagic(u32),
-
-    #[error("bad header size: {0}")]
-    BadHeaderSize(u32),
-
-    #[error("unknown instance type: {0}")]
-    UnknownInstanceType(i32),
+    #[error(transparent)]
+    A3d(#[from] asciicker_sim::a3d::A3dError),
 
     #[error("not a PLY file")]
     NotPly,
@@ -34,9 +28,6 @@ pub enum AssetError {
 
     #[error("unexpected end of file at offset {0}")]
     UnexpectedEof(usize),
-
-    #[error("invalid transform matrix at instance {0} (NaN or Inf)")]
-    InvalidTransform(usize),
 
     #[error("parse error: {0}")]
     Parse(String),

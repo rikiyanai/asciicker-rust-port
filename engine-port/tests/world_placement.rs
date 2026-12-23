@@ -37,12 +37,9 @@ fn load() -> (RuntimeTerrain, RuntimeWorld, MeshRegistry) {
             (name.to_string(), parse_akm(&text).expect("parse mesh"))
         })
         .collect();
-    let mut world = RuntimeWorld::build_from_parsed(&world, None);
+    let mut world = RuntimeWorld::build_from_parsed(&world);
     world.fit_mesh_bounds(&loaded);
-    let registry = MeshRegistry {
-        loaded,
-        ..Default::default()
-    };
+    let registry = MeshRegistry { loaded };
     (RuntimeTerrain::build_from_parsed(&terrain), world, registry)
 }
 
@@ -162,7 +159,15 @@ fn water_mirrors_the_land_and_leaves_the_land_alone() {
             "the lake bed must not be drawn"
         );
         let mut after = render_terrain(&terrain, &camera);
-        render_water_reflections(&mut after, &terrain, &world, &registry, &camera, WATER_Z);
+        render_water_reflections(
+            &mut after,
+            &terrain,
+            &world,
+            &registry,
+            &[],
+            &camera,
+            WATER_Z,
+        );
         for (a, b) in after.samples.iter().zip(&before.samples) {
             if b.height >= WATER_Z + HEIGHT_SCALE as f32 / 8.0 {
                 assert_eq!(bytemuck::bytes_of(a), bytemuck::bytes_of(b), "land changed");

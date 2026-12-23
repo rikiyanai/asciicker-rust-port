@@ -142,7 +142,11 @@ fn input_leaves_at_the_pace_of_the_server() {
     }
     let expected: Vec<ClientMessage> = (1..=25)
         .map(|seq| {
-            let flags = if seq == 3 { move_flags::JUMP } else { 0 };
+            let flags = if seq == 3 || seq == 4 {
+                move_flags::JUMP
+            } else {
+                0
+            };
             ClientMessage::Move(MoveInput::new([0.0, 1.0, 0.0], 90.0, flags, seq))
         })
         .collect();
@@ -415,6 +419,7 @@ fn a_restarted_server_is_joined_again() {
             addr: ([127, 0, 0, 1], port).into(),
             max_players: 5,
             keepalive: true,
+            limits: Limits::default(),
         })
         .unwrap()
     };
