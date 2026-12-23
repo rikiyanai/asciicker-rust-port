@@ -46,5 +46,8 @@ jobs:
       - name: Clippy
         run: cargo clippy -- -D warnings
 
+      - name: Fetch meshes
+        run: bash scripts/fetch_assets.sh
+
       - name: Test
         run: cargo test

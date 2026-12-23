@@ -123,7 +123,9 @@ pub fn lacks_meshes(world: &World) -> bool {
         .filter(|mesh_id| !loaded.contains_key(*mesh_id))
         .collect();
     if !missing.is_empty() {
-        eprintln!("NOT COMPARED with the runtime: assets/meshes lacks {missing:?}");
+        eprintln!(
+            "NOT COMPARED with the runtime: assets/meshes lacks {missing:?}, see scripts/fetch_assets.sh"
+        );
     }
     !missing.is_empty()
 }
