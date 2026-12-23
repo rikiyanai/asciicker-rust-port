@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use asciicker_sim::a3d::{A3dError, Geometry, ItemId, Map, MaterialCells};
 use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
+use asciicker_sim::movement::{Mount, height, standing_height};
 use bevy::log::warn;
 use thiserror::Error;
 
@@ -17,11 +18,12 @@ use crate::asset_loader::AssetError;
 use crate::asset_loader::a3d_terrain::{A3dTerrain, MatCell};
 use crate::asset_loader::a3d_world::{A3dWorld, WorldInstance};
 use crate::asset_loader::akm_mesh::{AkmMesh, parse_akm};
-use crate::asset_loader::constants::VISUAL_CELLS;
+use crate::asset_loader::constants::{HEIGHT_SCALE, VISUAL_CELLS};
 use crate::asset_loader::glyph_profile::{
     GlyphProfileError, admit_sprite_glyphs, load_glyph_profile,
 };
 use crate::asset_loader::xp_sprite::parse_xp;
+use crate::physics::environment::MapSurroundings;
 use crate::render::assembly::MeshRegistry;
 use crate::render::material::Material;
 use crate::render::parallel::par_fill_cells;
@@ -30,12 +32,9 @@ use crate::terrain::RuntimeTerrain;
 use crate::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use crate::world::RuntimeWorld;
 
-/// C++ `GetDefaultGameStart`.
-const DEFAULT_START: PlayerStart = PlayerStart {
-    pos: [-2.8, -73.6, 40960.0],
-    yaw: -57.4,
-    dir: 0.0,
-};
+/// Place and view of players on maps that do not say where to start. C++ `GetDefaultGameStart`.
+const DEFAULT_START: [f32; 2] = [-2.8, -73.6];
+const DEFAULT_YAW: f32 = -57.4;
 const DEFAULT_WATER: f32 = 55.0;
 
 /// The material of snow does not come from the map.
@@ -159,11 +158,13 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
     let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
 
     let known = known::find(&path);
-    let start = map
-        .start
-        .unwrap_or_else(|| start_without_map(&choice.start, &terrain, known));
+    let meshes = MeshRegistry { loaded: meshes };
+    let start = find_start(&choice.start, map.start, &terrain, known, |at| {
+        let surroundings = MapSurroundings::new(&terrain, &world, &meshes);
+        standing_height(&surroundings, at, height(Mount::None))
+    });
     let mut items = map_items(&world, &instances.instances);
-    items.extend(known.into_iter().flat_map(|known| known.items()));
+    items.extend(known.into_iter().flat_map(|known| known.items(&terrain)));
     Ok(LoadedMap {
         materials,
         map: CurrentMap {
@@ -180,7 +181,7 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         },
         terrain,
         world,
-        meshes: MeshRegistry { loaded: meshes },
+        meshes,
         sprites,
         trains,
     })
@@ -287,48 +288,65 @@ fn map_items(world: &RuntimeWorld, instances: &[WorldInstance]) -> Vec<MapItem> 
         .collect()
 }
 
-/// The start of a map that has none: from the options, else the one of C++. On maps that
-/// end before it, one that is on the land.
-fn start_without_map(
+/// Where players start: at the place of the options, else that of the map, else that of C++ or
+/// the nearest to the middle of the map that is above the water. They begin on the `ground` there,
+/// unless the options or the map say how high.
+fn find_start(
     options: &StartOptions,
+    own: Option<PlayerStart>,
     terrain: &RuntimeTerrain,
     known: Option<&known::KnownMap>,
+    ground: impl FnOnce([f32; 2]) -> Option<f32>,
 ) -> PlayerStart {
-    let is_land = |[x, y]: [f32; 2]| terrain.interpolate_height(x as f64, y as f64).is_some();
     let [x, y, z] = options.pos;
-    let [default_x, default_y, default_z] = DEFAULT_START.pos;
-    let mut at = [x.unwrap_or(default_x), y.unwrap_or(default_y)];
-    if x.is_none() && y.is_none() && !is_land(at) {
+    let is_moved = x.is_some() || y.is_some();
+    let place = own.map_or(DEFAULT_START, |start| [start.pos[0], start.pos[1]]);
+    let mut at = [x.unwrap_or(place[0]), y.unwrap_or(place[1])];
+    if own.is_none() && !is_moved {
         let known = known.and_then(|known| known.start);
-        let on_land = known.into_iter().chain([[0.0; 2]]).find(|&at| is_land(at));
-        at = on_land.unwrap_or_else(|| middle(terrain));
+        let mut places = vec![at];
+        places.extend(
+            known
+                .into_iter()
+                .chain([[0.0; 2]])
+                .chain(from_middle(terrain)),
+        );
+        let height = |[x, y]: [f32; 2]| terrain.interpolate_height(x as f64, y as f64);
+        let water = options.water.unwrap_or(DEFAULT_WATER) as f64 / HEIGHT_SCALE as f64;
+        let is_dry = |&at: &[f32; 2]| height(at).is_some_and(|height| height > water);
+        let is_on_map = |&at: &[f32; 2]| height(at).is_some();
+        let mut found = places.iter().copied().find(is_dry);
+        found = found.or_else(|| places.iter().copied().find(is_on_map));
+        at = found.unwrap_or(at);
     }
+    let own_z = own.filter(|_| !is_moved).map(|start| start.pos[2]);
+    let z = z.or(own_z).or_else(|| ground(at));
     PlayerStart {
-        pos: [at[0], at[1], z.unwrap_or(default_z)],
-        yaw: options.yaw.unwrap_or(DEFAULT_START.yaw),
-        dir: options.dir.unwrap_or(DEFAULT_START.dir),
+        pos: [at[0], at[1], z.unwrap_or(DEFAULT_WATER)],
+        yaw: options
+            .yaw
+            .unwrap_or(own.map_or(DEFAULT_YAW, |start| start.yaw)),
+        dir: options.dir.unwrap_or(own.map_or(0.0, |start| start.dir)),
     }
 }
 
-/// Middle of the patch that is nearest to the middle of the map.
-fn middle(terrain: &RuntimeTerrain) -> [f32; 2] {
-    let mut patches = Vec::new();
+/// The middles of all patches, those near the middle of the map first.
+fn from_middle(terrain: &RuntimeTerrain) -> Vec<[f32; 2]> {
+    let mut patches = Vec::with_capacity(terrain.patch_count);
     terrain.for_each_patch(|patch| patches.push([patch.x as i64, patch.y as i64]));
     let ends = [0, 1].map(|axis| {
         let along = patches.iter().map(|patch| patch[axis]);
         along.clone().min().unwrap_or(0) + along.max().unwrap_or(0)
     });
-    let nearest = patches
-        .iter()
-        .min_by_key(|patch| (0..2).map(|i| (2 * patch[i] - ends[i]).pow(2)).sum::<i64>());
-    nearest.map_or([0.0; 2], |patch| {
-        patch.map(|p| (p as f32 + 0.5) * VISUAL_CELLS as f32)
-    })
+    patches.sort_by_key(|patch| (0..2).map(|i| (2 * patch[i] - ends[i]).pow(2)).sum::<i64>());
+    let middle = |p: i64| (p as f32 + 0.5) * VISUAL_CELLS as f32;
+    patches.into_iter().map(|patch| patch.map(middle)).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asset_loader::a3d_terrain::TerrainPatch as A3dPatch;
 
     fn load(map: Option<&str>, start: StartOptions) -> LoadedMap {
         let choice = MapChoice {
@@ -351,7 +369,7 @@ mod tests {
             ..
         } = load(None, StartOptions::default());
         assert!(meshes.loaded.contains_key("legacy_yy_block_mesh.akm"));
-        assert_eq!(map.start.pos[..2], [0.0, 0.0]);
+        assert_eq!(map.start.pos[..2], [0.0, 15.0]);
         assert_eq!(map.data.player_start, Some(map.start));
         assert_eq!(map.data.enemy_generators.len(), 26);
 
@@ -359,17 +377,17 @@ mod tests {
             let height = terrain.interpolate_height(pos[0] as f64, pos[1] as f64);
             height.expect("on land") * 16.0
         };
-        assert!(height(map.start.pos) > map.water as f64);
+        let ground = height(map.start.pos);
+        assert!(ground > map.water as f64);
+        assert!((map.start.pos[2] as f64 - ground).abs() < 0.01, "not on it");
         let count = |id| map.data.items.iter().filter(|i| i.definition == id).count();
         for id in [402, 409, 410, 411, 412, 413, 417, 420, 421] {
             assert!(count(id) > 0, "no item {id}");
         }
         for item in &map.data.items {
             if matches!(item.definition, 412 | 413 | 420 | 421) {
-                assert!(
-                    height(item.pos) > map.water as f64,
-                    "{item:?} is in the water"
-                );
+                assert!((height(item.pos) - item.pos[2] as f64).abs() < 0.01);
+                assert!(item.pos[2] > map.water, "{item:?} is in the water");
             }
         }
     }
@@ -384,16 +402,61 @@ mod tests {
         };
         let map = "tests/golden/a3d/minimal_1x1.a3d";
         let loaded = load(Some(map), options).map;
-        assert_eq!(loaded.start.pos, [1.0, -73.6, 40960.0]);
+        assert_eq!(loaded.start.pos, [1.0, -73.6, DEFAULT_WATER], "off the map");
         assert_eq!((loaded.start.yaw, loaded.start.dir), (10.0, 0.0));
         assert_eq!(loaded.water, 20.0);
 
-        let loaded = load(Some(map), StartOptions::default()).map;
-        assert_eq!(
-            loaded.start.pos,
-            [0.0, 0.0, 40960.0],
-            "the default is off the map"
-        );
+        let LoadedMap { terrain, map, .. } = load(Some(map), StartOptions::default());
+        let ground = terrain.interpolate_height(0.0, 0.0).expect("land") as f32 * 16.0;
+        let default = "the default is off the map";
+        assert_eq!(map.start.pos, [0.0, 0.0, ground], "{default}");
+    }
+
+    #[test]
+    fn players_start_above_the_water() {
+        // An island of one patch in the north-east.
+        let patches = (0..9).map(|i| A3dPatch {
+            x: i % 3,
+            y: i / 3,
+            height: [[if i == 8 { 90 } else { 20 }; 5]; 5],
+            visual: [[0; 8]; 8],
+            diag: 0,
+        });
+        let terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
+            patches: patches.collect(),
+        });
+        let start = |water| {
+            let options = StartOptions {
+                water: Some(water),
+                ..StartOptions::default()
+            };
+            find_start(&options, None, &terrain, None, |_| None).pos
+        };
+        assert_eq!(start(55.0)[..2], [20.0, 20.0]);
+        assert_eq!(start(10.0)[..2], [0.0, 0.0]);
+        assert_eq!(start(99.0)[..2], [0.0, 0.0], "swimming");
+    }
+
+    #[test]
+    fn options_move_the_start_of_the_map() {
+        let own = PlayerStart {
+            pos: [1.0, 2.0, 300.0],
+            yaw: 40.0,
+            dir: 50.0,
+        };
+        let terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
+            patches: Vec::new(),
+        });
+        let start = |pos| {
+            let options = StartOptions {
+                pos,
+                ..StartOptions::default()
+            };
+            find_start(&options, Some(own), &terrain, None, |_| Some(70.0))
+        };
+        assert_eq!(start([None; 3]), own);
+        assert_eq!(start([None, Some(5.0), None]).pos, [1.0, 5.0, 70.0]);
+        assert_eq!(start([None, None, Some(9.0)]).pos, [1.0, 2.0, 9.0]);
     }
 
     #[test]

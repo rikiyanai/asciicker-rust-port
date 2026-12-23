@@ -513,7 +513,7 @@ mod tests {
         assert!(drawn);
         assert_eq!((dst.gl, dst.bk), (LOWER_HALF, 50));
         assert_eq!(heights, [10.0, 10.0, 20.0, 20.0]);
-        assert_eq!(draw(src, SPRITE_MASK_FULL).0, false);
+        assert!(!draw(src, SPRITE_MASK_FULL).0);
     }
 
     #[test]

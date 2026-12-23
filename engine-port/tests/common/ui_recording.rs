@@ -45,7 +45,7 @@ pub fn compare(recording: &str, mut draw: impl FnMut(&str, &mut UiCells)) {
         rest = after;
 
         let mut expected = pattern_cells(width, height).cells().to_vec();
-        for change in changed.chunks_exact(8) {
+        for change in changed.as_chunks::<8>().0 {
             let at = |i: usize| u16::from_le_bytes([change[i], change[i + 1]]) as usize;
             expected[at(2) * width + at(0)] = AnsiCell {
                 fg: change[4],

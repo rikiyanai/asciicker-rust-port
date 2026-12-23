@@ -1,0 +1,56 @@
+Usage: asciiid [OPTIONS] [MAP_FILE]
+
+Options:
+  --map FILE       Load FILE after startup.
+  --sprite FILE    Activate FILE in sprite mode after startup.
+  --viewer         Print nothing at the start.
+  --sprite-browser Start directly in the native sprite browser UI.
+
+  --batch          Batch/headless mode (recommended for scripting).
+                   Reads MCP commands from stdin, one per line.
+                   Processes each synchronously; exits on EOF.
+  --fl4131-material-proof
+                   Run the FL-4131 material GlyphId roundtrip proof without a window.
+                   Example for --batch:
+                     printf 'LOAD_MAP map.a3d\nPROBE_TERRAIN 100 100\n' \
+                       | asciiid --batch 2>/dev/null | grep '^\[MCP\]'
+
+  --mcp            Interactive MCP mode (for persistent daemon).
+                   Keeps process alive; reads commands each render frame.
+
+  --cdp PORT       CDP-style TCP server on localhost:PORT, with a window.
+                   JSON request/response over TCP (no pipes needed).
+                   Send: {"id":1,"method":"LOAD_MAP","params":"map.a3d"}\n
+                   Recv: {"id":1,"result":"..."}\n
+
+  --test-script F  Run legacy test script F and exit.
+
+MCP commands (available in --batch and --mcp modes):
+  ECHO <msg>                 Echo msg back (test)
+  LOAD_MAP <path>            Load A3D file
+  SAVE / SAVE_MAP <path>     Save current map to A3D
+  PROBE_TERRAIN <x> <y>      Height+mat_id at world coord
+  QUERY_TERRAIN_GRID <cx> <cy> <w> <h> <scale>
+                             Grid of height,mat_id cells
+  QUERY_TERRAIN_HEIGHT <x> <y>   Bilinear height at world pos (use as z for PLACE_MESH)
+  QUERY_WATER_LEVEL          Returns game water level (55)
+  LIST_INSTANCES             Dump all mesh instances
+  LIST_MESHES                Dump loaded mesh names
+  PLACE_MESH <f> <x> <y> <z> <scale>  Place mesh instance
+  BAKE_MESH_TO_TERRAIN [h m vc oh om solid ray_top mat]
+                             Bake visible meshes into terrain
+  DELETE_ALL_MESHES          Delete all mesh instances
+  RENDER                     Capture viewport as ANSI text
+  SET_CAMERA <x> <y> <z> <yaw> <pitch>
+  GET_CAMERA
+  SET_TOPDOWN_VIEW FULL|BBOX x0 y0 x1 y1  Top-down camera
+  SET_TERRAIN_OVERVIEW 0|1 Disable/enable overview LOD
+  CAPTURE_FRAME <path.ppm>   Capture frame as PPM (after UI)
+  CAPTURE_CLEAN_FRAME <dir>  Capture clean frame PNG + camera.json
+  CAPTURE_CLEAN_FRAME_AND_QUIT <dir>  Capture clean frame then exit
+  CAPTURE_UI_FRAME <dir>     Capture full composited frame (map + panels) as PNG
+  OPEN_TERMPP                Open the game on the map in a panel
+  DUMP_MATERIAL_TABLE [ids]  Dump material palette as JSON
+  RUN_MOUSE_DRAG_PROBE x0 y0 x1 y1 steps  Drag the mouse, in pixels
+  RUN_SDL_MOUSE_DRAG_PROBE x0 y0 x1 y1 steps  The same
+  QUIT                       Exit process

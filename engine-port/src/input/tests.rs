@@ -9,6 +9,7 @@ use super::controls::{Contact, Controls, Input, KeyEvent, Role, Screen};
 use super::keyboard::OnScreenKeyboard;
 use super::mapping::{AXES, BUTTONS, DEVICE_BUTTONS, Mapping, PadOutput, standard_mapping};
 use super::state::*;
+use crate::window::CellLayout;
 
 const FRAME_US: u64 = 16_000;
 const FINGER: usize = 1;
@@ -245,17 +246,67 @@ fn space_jumps_until_somebody_takes_the_jump() {
 }
 
 #[test]
-fn enter_attacks_only_with_a_weapon_and_after_the_cooldown() {
+fn r_attacks_only_with_a_weapon() {
     let mut game = Game::new();
-    game.type_text(KeyCode::Enter, "\r");
+    game.type_text(KeyCode::KeyR, "r");
     assert_eq!(game.actions, []);
     game.situation.weapon = Some(7);
     game.type_text(KeyCode::Enter, "\r");
-    game.type_text(KeyCode::Enter, "\r");
+    assert_eq!(game.actions, []);
+    game.type_text(KeyCode::KeyR, "r");
+    assert_eq!(game.actions, [Action::Attack]);
+}
+
+#[test]
+fn an_attack_during_the_cooldown_follows_once() {
+    let mut game = Game::new();
+    game.situation.weapon = Some(7);
+    game.type_text(KeyCode::KeyR, "r");
+    game.type_text(KeyCode::KeyR, "r");
+    game.type_text(KeyCode::KeyR, "r");
+    game.frame();
     assert_eq!(game.take(), [Action::Attack]);
     game.wait(500_000);
-    game.type_text(KeyCode::Enter, "\r");
-    assert_eq!(game.actions, [Action::Attack]);
+    game.frame();
+    game.wait(500_000);
+    game.frame();
+    assert_eq!(game.take(), [Action::Attack]);
+}
+
+#[test]
+fn a_waiting_attack_ends_with_the_talk_box() {
+    let mut game = Game::new();
+    game.situation.weapon = Some(7);
+    game.type_text(KeyCode::KeyR, "r");
+    game.type_text(KeyCode::KeyR, "r");
+    game.ui.talk = true;
+    game.frame();
+    game.ui.talk = false;
+    game.take();
+    game.wait(500_000);
+    game.frame();
+    assert_eq!(game.actions, []);
+}
+
+#[test]
+fn the_weapon_swings_by_itself_only_at_somebody_in_reach() {
+    let mut game = Game::new();
+    game.settings.auto_attack = true;
+    game.situation.weapon = Some(7);
+    game.frame();
+    assert_eq!(game.take(), []);
+    // So the player never waits for a swing at nobody.
+    game.type_text(KeyCode::KeyR, "r");
+    assert_eq!(game.take(), [Action::Attack]);
+    game.situation.target_in_reach = true;
+    game.wait(500_000);
+    game.frame();
+    game.frame();
+    assert_eq!(game.take(), [Action::Attack]);
+    game.situation.target_in_reach = false;
+    game.wait(500_000);
+    game.frame();
+    assert_eq!(game.actions, []);
 }
 
 #[test]
@@ -641,6 +692,7 @@ fn the_pad_types() {
 fn attacks_and_picks_up_by_itself_if_wanted() {
     let mut game = Game::new();
     game.situation.weapon = Some(1);
+    game.situation.target_in_reach = true;
     game.situation.pickups = vec![Pickup {
         item: 4,
         explicit_only: false,
@@ -849,4 +901,13 @@ fn gamepad_mapping_matches_the_cp437_runtime() {
         compared += 1;
     }
     assert_eq!(compared, 120 * 61);
+}
+
+#[test]
+fn margins_are_outside_of_the_grid() {
+    let screen = Screen::from(CellLayout::new(4, [2000, 1100]));
+    assert_eq!(screen.cell([39, 10]), [-1, 269]);
+    assert_eq!(screen.cell([40, 9]), [0, 270]);
+    assert_eq!(screen.cell([40, 1089]), [0, 0]);
+    assert_eq!(screen.cell([1959, 1090]), [479, -1]);
 }

@@ -1,0 +1,53 @@
+DUMP_MATERIAL_TABLE 0 1 77 256
+# material, row, foreground, percent
+!row peak 1 0 1 100
+!row peak 1 1 0 35.5
+!row peak 40 2 1 60
+!row left 2 0
+!row right 3 3
+SAVE $OUT/rows.a3d
+!theme 0
+SAVE $OUT/gruvbox.a3d
+!undo 0
+!theme 1
+SAVE $OUT/nord.a3d
+!undo 0
+!theme 2
+SAVE $OUT/dracula.a3d
+!undo 0
+!theme 3
+SAVE $OUT/monokai.a3d
+!undo 0
+!theme 4
+SAVE $OUT/tokyo.a3d
+!undo 0
+!theme 5
+SAVE $OUT/catppuccin.a3d
+!undo 0
+!theme 6
+SAVE $OUT/solarized.a3d
+!undo 0
+!theme 7
+SAVE $OUT/one_dark.a3d
+!undo 0
+!theme 8
+SAVE $OUT/picocad.a3d
+!undo_all
+SAVE $OUT/undone.a3d
+FL4131_LIST_EXTENDED_PRESETS
+FL4131_DUMP_EXTENDED_PRESET_TOOLTIP 0
+FL4131_DUMP_EXTENDED_PRESET_TOOLTIP 99
+FL4131_APPLY_EXTENDED_PRESET 5 3
+FL4131_APPLY_EXTENDED_PRESET 5 99
+FL4131_APPLY_EXTENDED_PRESET 5
+FL4131_DUMP_MATERIAL_GLYPHS 5
+FL4131_DUMP_MATERIAL_GLYPHS 500
+FL4131_DUMP_MATERIAL_PREVIEW_RESOLVE 5
+!glyph 6 1 2 540
+!glyph 6 1 3 65
+!glyph 6 1 4 630
+FL4131_DUMP_MATERIAL_GLYPHS 6
+FL4131_DUMP_MATERIAL_PREVIEW_RESOLVE 6
+SAVE $OUT/extended.a3d
+FL4131_DUMP_PRESET_UI_RECTS
+FL4131_DUMP_EXTENDED_PICKER_UI_RECTS

@@ -1,0 +1,11 @@
+STAMP 60 60 30 0.4 0
+!test_script
+# What is exported is named like a map to be compared.
+PLACE_MESH $ASSETS/meshes/BigCube.akm 60 50 41000
+PLACE_MESH $ASSETS/meshes/Cube.akm 40.3 44.2 40900
+PLACE_MESH nowhere.akm 1 2 3
+BAKE_MESH_TO_TERRAIN
+EXPORT_TERRAIN_DATA $OUT/visuals.a3d
+EXPORT_HEIGHT_SAMPLES $OUT/heights.a3d
+SET_TERRAIN_HEIGHT 300
+EXPORT_HEIGHT_SAMPLES $OUT/level.a3d

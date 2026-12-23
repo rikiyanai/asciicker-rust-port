@@ -26,6 +26,8 @@
 [env]
 # Bevy uses multi-threaded asset loading; this is the default but explicit
 CARGO_INCREMENTAL = "1"
+# Programs of every crate find `assets` here
+BEVY_ASSET_ROOT = { value = "", relative = true }
 
 # Build configuration
 [build]

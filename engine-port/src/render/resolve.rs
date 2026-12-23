@@ -194,9 +194,13 @@ fn resolve_rows(
                 .then(|| extended_glyph(s00, elevation, shade_idx, materials))
                 .flatten();
             if let Some(glyph) = extended {
-                match glyph.cp437() {
-                    Some(gl) => cell.gl = gl,
-                    None => (cell.fg, cell.bk, cell.gl) = (16, 16 + 36 * 5, b'!'),
+                let known = glyph.cp437();
+                if known.is_none() {
+                    (cell.fg, cell.bk) = (16, 16 + 36 * 5);
+                }
+                // Lines are drawn over it.
+                if !overlay.linecase {
+                    cell.gl = known.unwrap_or(b'!');
                 }
             }
 
@@ -719,15 +723,15 @@ mod tests {
             spare: 0,
             height: 10.0,
         };
-        let sx = 2 + 2 * 1;
-        let sy = 2 + 2 * 1;
+        let sx = 2 + 2;
+        let sy = 2 + 2;
         let above_idx = ((sy - 1) * dw + sx) as usize;
         samples[above_idx] = above_sample;
 
         let mut output = vec![AnsiCell::default(); (ascii_w * ascii_h) as usize];
         resolve(&samples, dw, dh, ascii_w, ascii_h, &materials, &mut output);
 
-        let cell = &output[(1 * ascii_w + 1) as usize];
+        let cell = &output[(ascii_w + 1) as usize];
         // Grass material uses '.' glyph
         assert_eq!(cell.gl, b'.', "Grass material should use '.' glyph");
         assert_eq!(cell.spare, 0xFF, "Rendered cell should have spare=0xFF");
@@ -877,9 +881,9 @@ mod tests {
         let mut output = vec![AnsiCell::default(); (ascii_w * ascii_h) as usize];
         resolve(&samples, dw, dh, ascii_w, ascii_h, &materials, &mut output);
 
-        let cell = &output[(1 * ascii_w + 1) as usize];
+        let cell = &output[(ascii_w + 1) as usize];
         // Low-elevation grid linecases in the C++ path use punctuation glyphs.
-        let grid_glyphs = [b',', b';', b'`'];
+        let grid_glyphs = *b",;`";
         assert!(
             grid_glyphs.contains(&cell.gl),
             "Grid overlay should produce grid glyph, got {}",
@@ -895,8 +899,8 @@ mod tests {
         let materials = test_materials();
 
         // Place mixed terrain/mesh in a 2x2 block at cell (1, 1)
-        let sx = 2 + 2 * 1;
-        let sy = 2 + 2 * 1;
+        let sx = 2 + 2;
+        let sy = 2 + 2;
 
         // Two terrain samples
         let terrain = Sample {
@@ -926,7 +930,7 @@ mod tests {
         let mut output = vec![AnsiCell::default(); (ascii_w * ascii_h) as usize];
         resolve(&samples, dw, dh, ascii_w, ascii_h, &materials, &mut output);
 
-        let cell = &output[(1 * ascii_w + 1) as usize];
+        let cell = &output[(ascii_w + 1) as usize];
         // Mesh flag in combined spare means mesh path is taken
         assert_ne!(cell.spare, 0, "Mixed block should be rendered");
         // Mixed mesh/terrain cells now use the C++-style auto-mat compositor,
@@ -1066,7 +1070,7 @@ mod tests {
             height: 10.0,
         };
         // Set the actual row above in sample space
-        let sx = 2 + 2 * 1;
+        let sx = 2 + 2;
         let sy = 2 + 2 * 2;
         let above_idx = ((sy - 1) * dw + sx) as usize;
         samples[above_idx] = low_sample;
@@ -1153,8 +1157,8 @@ mod tests {
         };
         set_block(&mut normal_samples, dw, 1, 1, normal_sample);
         // Set row above for elevation computation
-        let sx = 2 + 2 * 1;
-        let sy = 2 + 2 * 1;
+        let sx = 2 + 2;
+        let sy = 2 + 2;
         let above_idx = ((sy - 1) * dw + sx) as usize;
         normal_samples[above_idx] = normal_sample;
 
@@ -1192,8 +1196,8 @@ mod tests {
             &mut refl_output,
         );
 
-        let normal_cell = &normal_output[(1 * ascii_w + 1) as usize];
-        let refl_cell = &refl_output[(1 * ascii_w + 1) as usize];
+        let normal_cell = &normal_output[(ascii_w + 1) as usize];
+        let refl_cell = &refl_output[(ascii_w + 1) as usize];
 
         // Both cells should be rendered (spare = 0xFF)
         assert_eq!(normal_cell.spare, 0xFF, "Normal cell should be rendered");
@@ -1276,7 +1280,7 @@ mod tests {
         // path only applies to terrain samples. This is correct per C++ behavior.
         //
         // Verify normal mesh cell has valid output.
-        let normal_cell = &normal_output[(1 * ascii_w + 1) as usize];
+        let normal_cell = &normal_output[(ascii_w + 1) as usize];
         assert_eq!(normal_cell.spare, 0xFF, "Mesh cell should be rendered");
         assert!(
             normal_cell.fg >= 16 && normal_cell.fg <= 231,

@@ -11,7 +11,7 @@ use asciicker_engine::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::{InputPlugin, Intent};
+use asciicker_engine::input::{InputPlugin, Intent, Situation};
 use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
@@ -21,7 +21,7 @@ use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::session::{Game, SessionPlugin};
-use asciicker_engine::settings::Settings;
+use asciicker_engine::settings::{Settings, SettingsPlugin};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::ui::data::{
@@ -42,6 +42,7 @@ use bevy::window::WindowEvent;
 
 const GROUND: f32 = 100.0;
 const SWORD: u16 = 409;
+const CROSSBOW: u16 = 417;
 const BLOCK: u16 = 420;
 
 /// A player at the keyboard.
@@ -132,6 +133,7 @@ impl Player {
                 ActorsPlugin,
                 GamePlugin,
                 SessionPlugin,
+                SettingsPlugin { is_saved: false },
             ));
         let mut player = Self(app);
         player.0.update();
@@ -316,10 +318,13 @@ fn the_camera_follows_a_player_around_a_sphere() {
     assert!(planet.first_person);
 }
 
-#[test]
-fn a_sword_is_picked_up_and_kills_an_enemy() {
-    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 80.0)]);
+/// Picks up a sword, stands still, and tells whether the player beats the enemy that comes.
+/// `defends` is called before each frame with the place of the enemy. As in the recorded duels of
+/// the C++ server the enemy is 40 away. It would not notice somebody at more than 50.
+fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> bool {
+    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 60.0)]);
     let mut player = Player::new(Session::Single, map);
+    player.0.world_mut().resource_mut::<Settings>().auto_attack = auto_attack;
     player.begin();
     player.wait("see the enemy", 5, |player| {
         !player.get::<RemoteActors>().0.is_empty()
@@ -329,35 +334,60 @@ fn a_sword_is_picked_up_and_kills_an_enemy() {
     player.hold(KeyCode::KeyW);
     player.wait("find the sword", 10, |player| player.owns("sword", true));
     assert!(player.get::<WorldItems>().0.is_empty());
+    player.release(KeyCode::KeyW);
 
-    let enemy = |player: &Player| {
+    for _ in 0..60 * 30 {
         let all = &player.get::<RemoteActors>().0;
         let mut all = all.iter().filter(|actor| actor.kind == ActorKind::Enemy);
-        let [x, y, _] = all.next().expect("an enemy").pos;
-        let is_alive = |player: &Player| {
-            let all = &player.get::<RemoteActors>().0;
-            all.iter()
-                .any(|actor| actor.kind == ActorKind::Enemy && actor.is_alive)
-        };
-        ([x, y], is_alive(player))
-    };
-    // The server measures the time between two swings itself. The automatic attack needs no
-    // key, but whoever runs past the enemy does not hit it.
-    player.0.insert_resource(TimeUpdateStrategy::Automatic);
-    let mut players = [player];
-    wait_together(&mut players, "win", |players| {
-        let player = &mut players[0];
-        let (place, is_alive) = enemy(player);
-        player.face(place);
-        if player.distance(place) < 3.0 {
-            player.release(KeyCode::KeyW);
-        } else {
-            player.hold(KeyCode::KeyW);
+        let enemy = all.next().expect("an enemy");
+        let place = [enemy.pos[0], enemy.pos[1]];
+        if !enemy.is_alive {
+            return true;
         }
-        !is_alive
+        if player.get::<LocalVitals>().hp == 0 {
+            return false;
+        }
+        defends(&mut player, place);
+        player.0.update();
+        // The server measures the time between two swings with its own clock.
+        std::thread::sleep(Duration::from_micros(TICK_US));
+    }
+    panic!("nobody won");
+}
+
+/// So do all recorded duels of the C++ server that are fought like this (`duel_contact`).
+#[test]
+fn a_player_wins_who_swings_when_an_enemy_comes_near() {
+    assert!(wins_a_fight(false, |player, enemy| {
+        player.face(enemy);
+        if player.distance(enemy) < 3.4 {
+            player.key(KeyCode::KeyR, Some("r"), ButtonState::Pressed);
+            player.release(KeyCode::KeyR);
+        }
+    }));
+}
+
+/// Nobody hits companions, and swinging at them would leave no time for enemies.
+#[test]
+fn the_companion_is_no_target() {
+    let map = meadow(vec![item(CROSSBOW, 0.0, 5.0)], Vec::new());
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.wait("take the crossbow", 10, |player| {
+        player.owns("crossbow", true)
     });
-    let [player] = players;
-    assert!(player.get::<LocalVitals>().hp > 0);
+    player.play(30);
+    let near = &player.get::<RemoteActors>().0;
+    let companion = near.iter().find(|actor| actor.kind == ActorKind::Creature);
+    let [x, y, _] = companion.expect("a companion").pos;
+    assert!(player.distance([x, y]) < 14.0, "the crossbow reaches it");
+    assert!(!player.get::<Situation>().target_in_reach);
+}
+
+#[test]
+fn a_player_with_a_sword_wins_without_a_key() {
+    assert!(Settings::default().auto_attack);
+    assert!(wins_a_fight(true, |_, _| ()));
 }
 
 #[test]
@@ -462,7 +492,7 @@ fn wait_together(
     what: &str,
     mut is_true: impl FnMut(&mut [Player]) -> bool,
 ) {
-    for _ in 0..3000 {
+    for _ in 0..1000 {
         if is_true(players) {
             return;
         }
@@ -490,7 +520,7 @@ fn two_players_meet_over_the_network() {
     let host = named(
         "ann",
         Session::Host {
-            port,
+            address: (Ipv4Addr::LOCALHOST, port).into(),
             max_players: 2,
         },
     );
@@ -511,8 +541,11 @@ fn two_players_meet_over_the_network() {
             .find(|actor| actor.kind == ActorKind::Player && actor.name == name.as_bytes())
             .map(|actor| actor.pos)
     };
+    // Keys count only once the loading screen is gone.
     wait_together(&mut players, "see each other", |players| {
-        sees(&players[0], "bob").is_some() && sees(&players[1], "ann").is_some()
+        players[1].state() == GameState::Playing
+            && sees(&players[0], "bob").is_some()
+            && sees(&players[1], "ann").is_some()
     });
 
     players[1].hold(KeyCode::KeyW);

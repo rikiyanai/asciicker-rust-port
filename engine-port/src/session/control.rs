@@ -3,6 +3,7 @@
 use asciicker_sim::catalog::{self, slot};
 use asciicker_sim::client::{ClientSession, Control};
 use asciicker_sim::protocol::{ItemChange, NOBODY, item_state, mount, snapshot_state};
+use asciicker_sim::server::is_in_reach;
 use bevy::prelude::*;
 
 use super::Game;
@@ -136,8 +137,17 @@ pub(super) fn describe_situation(
 
         let mut worn = client.owned_items();
         let weapon = worn.find(|item| item.equip_slot == slot::WEAPON);
+        let swung = weapon.and_then(|item| catalog::item(item.definition));
+        let target_in_reach = client.world().actors().any(|actor| {
+            let state = &actor.state;
+            actor.id != me.id
+                && !client.world().is_companion(actor.id)
+                && state.state_flags & snapshot_state::ALIVE != 0
+                && is_in_reach(swung, me.state.pos, actor.id, state.pos)
+        });
         *situation = Situation {
             weapon: weapon.map(|item| item.item_id),
+            target_in_reach,
             placeable: held_block(client).is_some(),
             pickups: near
                 .iter()

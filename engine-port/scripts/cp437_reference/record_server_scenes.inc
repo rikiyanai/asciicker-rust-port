@@ -326,6 +326,68 @@ static void journey(const char* name, uint32_t seed, float x, float y)
     }
 }
 
+// How a player with a sword fights an enemy that has only its fists.
+enum Tactics
+{
+    AUTOMATIC, // run at it with the automatic attack, which swings every half second
+    CONTACT,   // stand and swing whenever it is within reach
+    RECIPE,    // of the watchdog of the runtime: walk up, stop, wait 300 ms, seven times Enter for 120 ms
+               // with 700 ms between them; again if both are still alive
+    RECIPE_AUTOMATIC, // the same while the automatic attack is on, which the runtime cannot turn off
+};
+static const char* const TACTICS[] = { "automatic", "contact", "recipe", "recipe_automatic" };
+
+// The enemy waits in one of eight directions, 0 is east, 2 is north.
+static void duel(Tactics tactics, int direction, uint32_t seed)
+{
+    const std::string name = std::string("duel_") + TACTICS[tactics] + "_" + std::to_string(direction) + "_" +
+        std::to_string(seed);
+    Scene s(name.c_str());
+    s.item(SWORD, 10, 20, 1);
+    s.enemies(10 + 40 * (float)cos(direction * M_PI / 4), 20 + 40 * (float)sin(direction * M_PI / 4), 1, 20, 20, 0, 0, 0, 0);
+    s.start(10, 20, seed);
+    s.join(0, "one", "wallace");
+    s.tick(2);
+    s.arm(0);
+    s.act(0, PICKUP, 1);
+    s.tick();
+    if (s.state->items[0].owner_id != 0 || !s.state->items[0].equip_slot_kind_id) fail("the player has no sword");
+    int last_swing = -15, stopped = -1, hits[2] = {}, hp[2] = { s.player(0).hp, s.npc(0).hp }, near_ticks = 0;
+    const int first_tick = s.state->tick;
+    for (int i = 0; i < 1800 && !s.player(0).death_tick && !s.npc(0).death_tick; i++)
+    {
+        const float x = s.npc(0).pos[0], y = s.npc(0).pos[1];
+        const float distance = hypotf(x - s.player(0).pos[0], y - s.player(0).pos[1]);
+        bool walks = tactics == AUTOMATIC && distance >= 3, swings = tactics != RECIPE;
+        if (tactics == CONTACT)
+            swings = distance < 3.4f;
+        if (tactics == RECIPE || tactics == RECIPE_AUTOMATIC)
+        {
+            const int waited = i - stopped;
+            if (stopped >= 0 && waited > 9 + 7 * 25)
+                stopped = -1;
+            else if (stopped < 0 && distance < 3)
+                stopped = i;
+            walks = stopped < 0;
+            swings |= stopped >= 0 && waited >= 9 && (waited - 9) % 25 == 0;
+        }
+        s.move(0, 0, walks, s.yaw_to(0, x, y));
+        if (swings && i - last_swing >= 15)
+        {
+            s.swing(0);
+            last_swing = i;
+        }
+        s.tick();
+        near_ticks += distance < 3.5f;
+        const int now[2] = { s.player(0).hp, s.npc(0).hp };
+        for (int k = 0; k < 2; k++)
+            if (now[k] < hp[k]) hits[k]++, hp[k] = now[k];
+    }
+    printf("%s: %s, taken %d hits %d damage, given %d hits %d damage, %d ticks within reach of ", name.c_str(),
+        s.npc(0).death_tick ? "won" : s.player(0).death_tick ? "lost" : "open",
+        hits[0], 100 - hp[0], hits[1], 50 - hp[1], near_ticks);
+}
+
 static void play_scenes()
 {
     session();
@@ -339,4 +401,7 @@ static void play_scenes()
     anything("map_anything", 13, 1500, 0, 0);
     journey("map_journey_1", 14, 0, 0);
     journey("map_journey_2", 15, 100, 60);
+    for (int tactics = AUTOMATIC; tactics <= RECIPE_AUTOMATIC; tactics++)
+        for (int direction = 0; direction < 8; direction += 3)
+            duel((Tactics)tactics, direction, direction + 1);
 }

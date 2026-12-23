@@ -30,6 +30,7 @@ use crate::protocol::{ClientMessage, Contract, MAX_PLAYERS, TICK_US, move_flags}
 use crate::rapture::timeline;
 use crate::transport::{Health, ServerEvent, ServerTransport, close_code};
 
+pub use combat::is_in_reach;
 use combat::{Projectile, SwingOrder};
 use events::Events;
 use items::WorldItem;

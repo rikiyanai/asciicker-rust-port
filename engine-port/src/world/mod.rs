@@ -346,7 +346,7 @@ mod tests {
 
         // Instance at origin (bbox [-1,1]^3) should be inside the area
         assert!(
-            results.len() >= 1,
+            !results.is_empty(),
             "At least the near instance should be found"
         );
 

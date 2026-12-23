@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, fail};
 
+/// The status of the layers that only the engine reads.
+const ENGINE_METADATA: &str = "not_applicable_engine_metadata";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contract {
     /// Who stands behind the cell roles.
@@ -238,6 +241,20 @@ impl Contract {
 
     pub fn unit(&self, layer: &Layer) -> Option<&Unit> {
         self.units.get(layer.unit?)
+    }
+
+    /// The layers of a sheet that tell the engine about it and are not drawn; none without a
+    /// contract for the sheet.
+    pub fn metadata_layers(&self, sheet: &str) -> Vec<usize> {
+        let layers = self.layers.iter().filter(|layer| {
+            layer.sheet == sheet && layer.hand_status.as_deref() == Some(ENGINE_METADATA)
+        });
+        let custom = self.custom.sheets.iter();
+        let custom = custom.filter(|custom| custom.contract.source_xp_id == sheet);
+        layers
+            .map(|layer| layer.index)
+            .chain(custom.flat_map(|custom| 0..custom.contract.visual_layer_index))
+            .collect()
     }
 
     /// The roles somebody confirmed for the cells of the layer.

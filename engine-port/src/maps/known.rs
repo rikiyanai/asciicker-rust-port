@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use asciicker_sim::map_data::MapItem;
 
 use super::base_path;
+use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::terrain::RuntimeTerrain;
 
 const LOCAL_MAP: &str = "assets/original_game_map_y8.a3d";
 const TRACKED_MAP: &str = "../ORIGINALGAMEgame_map_y8.a3d";
@@ -16,17 +18,20 @@ pub(super) struct KnownMap {
     title: &'static str,
     /// For maps without a start that do not reach the default one.
     pub start: Option<[f32; 2]>,
-    /// Definition and place of items that are missing in the map.
+    /// Definition and place on the ground of items that are missing in the map.
     items: &'static [(u16, [f32; 2])],
 }
 
 impl KnownMap {
-    pub fn items(&self) -> impl Iterator<Item = MapItem> {
-        self.items.iter().map(|&(definition, [x, y])| MapItem {
-            definition,
-            style: 0,
-            pos: [x, y, 0.0],
-            story_id: -1,
+    pub fn items(&self, terrain: &RuntimeTerrain) -> impl Iterator<Item = MapItem> {
+        self.items.iter().map(|&(definition, [x, y])| {
+            let ground = terrain.interpolate_height(x as f64, y as f64);
+            MapItem {
+                definition,
+                style: 0,
+                pos: [x, y, ground.unwrap_or(0.0) as f32 * HEIGHT_SCALE as f32],
+                story_id: -1,
+            }
         })
     }
 }
@@ -47,17 +52,19 @@ const CAMPUS_START: Option<[f32; 2]> = Some([978.86, 986.82]);
 const NEW_ITEMS: &[(u16, [f32; 2])] = &[
     (412, [14.0, 6.0]),
     (413, [-14.0, 6.0]),
-    (420, [8.0, -10.0]),
-    (420, [10.0, -10.0]),
-    (420, [12.0, -10.0]),
-    (420, [14.0, -10.0]),
-    (421, [8.0, -13.0]),
-    (421, [11.0, -13.0]),
+    (420, [8.0, 22.0]),
+    (420, [10.0, 22.0]),
+    (420, [12.0, 22.0]),
+    (420, [14.0, 22.0]),
+    (421, [8.0, 18.0]),
+    (421, [11.0, 18.0]),
 ];
 
 /// In the order of the menu.
 const KNOWN_MAPS: &[KnownMap] = &[
     KnownMap {
+        // Its middle is under water.
+        start: Some([0.0, 15.0]),
         items: NEW_ITEMS,
         ..known("ORIGINALGAMEgame_map_y8.a3d", "ORIGINAL MAP")
     },
