@@ -1330,7 +1330,7 @@ mod tests {
         // A uniform cell must fit to its own color, whatever the glyph.
         buf.samples.fill(mesh(0b00000_11111_00000));
         let frame = FrameSamples::new(&buf, &materials);
-        for glyph in [b'#', b'/', b'.'] {
+        for glyph in *b"#/." {
             let (fg, bk) = optimize_glyph_colors(&frame, 1, 1, glyph).unwrap();
             assert_eq!((fg, bk), ([0, 255, 0], [0, 255, 0]), "{}", glyph as char);
         }
@@ -1467,7 +1467,7 @@ mod tests {
         }
         let v = sample_cell_vector(&buf, &materials, 0, 0);
         assert_eq!(v.len(), 6);
-        assert!(v.iter().all(|&c| c >= 0.0 && c <= 1.0));
+        assert!(v.iter().all(|&c| (0.0..=1.0).contains(&c)));
     }
 
     fn select_first_cell(

@@ -305,8 +305,8 @@ mod tests {
         let materials = test_materials();
 
         // Write a mesh sample at cell (1, 1)
-        let sx = 2 + 2 * 1;
-        let sy = 2 + 2 * 1;
+        let sx = 2 + 2;
+        let sy = 2 + 2;
         let mesh_sample = Sample {
             visual: 31, // pure red RGB555
             diffuse: 255,
@@ -327,7 +327,7 @@ mod tests {
         resolve_to_grid(&buf, &materials, &mut grid, &mut selector, &mut resolve_buf);
 
         // Cell (1, 1) should have RGBA colors, not palette indices
-        let idx = 1 * 4 + 1;
+        let idx = 4 + 1;
         let fg = grid.fg_colors[idx];
         let bg = grid.bg_colors[idx];
 
@@ -369,8 +369,8 @@ mod tests {
         let materials = test_materials();
 
         // Write a mesh sample at cell (1, 1)
-        let sx = 2 + 2 * 1;
-        let sy = 2 + 2 * 1;
+        let sx = 2 + 2;
+        let sy = 2 + 2;
         let mesh_sample = Sample {
             visual: 31,
             diffuse: 255,
@@ -390,7 +390,7 @@ mod tests {
         resolve_to_grid(&buf, &materials, &mut grid, &mut selector, &mut resolve_buf);
 
         // Cell (1, 1) should have the overridden glyph 'X'
-        let idx = 1 * 4 + 1;
+        let idx = 4 + 1;
         assert_eq!(
             grid.char_indices[idx], b'X' as u16,
             "GlyphSelector override should set glyph to 'X'"
