@@ -94,7 +94,10 @@ fn client_messages(contract: &Contract) -> Vec<(&'static str, ClientMessage)> {
                 client_send_us: long(5),
             }),
         ),
-        ("STRUCT_REQ_TALK", ClientMessage::Talk(b"Hello there".into())),
+        (
+            "STRUCT_REQ_TALK",
+            ClientMessage::Talk(b"Hello there".into()),
+        ),
     ]
 }
 
@@ -330,12 +333,20 @@ fn messages_have_the_bytes_of_the_cpp_structs() {
         for (name, message) in client_messages(&contract) {
             let expected = samples.remove(name).unwrap();
             assert_eq!(message.encode(), expected, "{product} {name}");
-            assert_eq!(ClientMessage::decode(&expected), Ok(message), "{product} {name}");
+            assert_eq!(
+                ClientMessage::decode(&expected),
+                Ok(message),
+                "{product} {name}"
+            );
         }
         for (name, message) in server_messages(&contract) {
             let expected = samples.remove(name).unwrap();
             assert_eq!(message.encode(), expected, "{product} {name}");
-            assert_eq!(ServerMessage::decode(&expected), Ok(message), "{product} {name}");
+            assert_eq!(
+                ServerMessage::decode(&expected),
+                Ok(message),
+                "{product} {name}"
+            );
         }
         assert!(samples.is_empty(), "not compared: {:?}", samples.keys());
     }
@@ -414,18 +425,27 @@ fn damaged_messages_are_refused() {
             for size in 0..bytes.len() {
                 // A shorter numabe answer to a join is a root answer.
                 if !(name == "STRUCT_RSP_JOIN" && size == WireLayout::Root.joined_size()) {
-                    assert!(ServerMessage::decode(&bytes[..size]).is_err(), "{name} {size}");
+                    assert!(
+                        ServerMessage::decode(&bytes[..size]).is_err(),
+                        "{name} {size}"
+                    );
                 }
             }
         }
         for (name, message) in client_messages(&contract) {
             let bytes = message.encode();
             for size in 0..bytes.len() {
-                assert!(ClientMessage::decode(&bytes[..size]).is_err(), "{name} {size}");
+                assert!(
+                    ClientMessage::decode(&bytes[..size]).is_err(),
+                    "{name} {size}"
+                );
             }
         }
     }
-    assert_eq!(ServerMessage::decode(b"?"), Err(DecodeError::UnknownToken(b'?')));
+    assert_eq!(
+        ServerMessage::decode(b"?"),
+        Err(DecodeError::UnknownToken(b'?'))
+    );
 }
 
 #[test]
@@ -438,10 +458,22 @@ fn a_join_is_checked_in_the_order_of_the_cpp_server() {
         change(&mut join);
         contract.check(&join).unwrap_err()
     };
-    assert_eq!(reason(|join| join.version = 3), RefuseReason::ContractVersion);
-    assert_eq!(reason(|join| join.bundle_hash.clear()), RefuseReason::BundleHash);
-    assert_eq!(reason(|join| join.ids_lock_hash.clear()), RefuseReason::IdsLockHash);
-    assert_eq!(reason(|join| join.lut_hash.clear()), RefuseReason::GlyphManifest);
+    assert_eq!(
+        reason(|join| join.version = 3),
+        RefuseReason::ContractVersion
+    );
+    assert_eq!(
+        reason(|join| join.bundle_hash.clear()),
+        RefuseReason::BundleHash
+    );
+    assert_eq!(
+        reason(|join| join.ids_lock_hash.clear()),
+        RefuseReason::IdsLockHash
+    );
+    assert_eq!(
+        reason(|join| join.lut_hash.clear()),
+        RefuseReason::GlyphManifest
+    );
     assert_eq!(
         reason(|join| {
             join.bundle_hash.clear();
