@@ -230,7 +230,7 @@ pub fn set_weather_state(weather: &mut Weather, state: WeatherState) {
 
 /// Debug keybind -- not a gameplay feature. Remove or gate behind cfg(debug_assertions) for release.
 ///
-/// Cycles WeatherState on F5 press: Clear -> LightSnow -> HeavySnow -> Blizzard -> Clear.
+/// Cycles WeatherState on Ctrl+Alt+F5: Clear -> LightSnow -> HeavySnow -> Blizzard -> Clear.
 /// Calls set_weather_state to update target_intensity accordingly.
 pub fn cycle_weather_debug_system(keys: Res<ButtonInput<KeyCode>>, mut weather: ResMut<Weather>) {
     if keys.just_pressed(KeyCode::F5) {

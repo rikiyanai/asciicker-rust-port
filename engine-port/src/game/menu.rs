@@ -1,13 +1,11 @@
 //! Main menu: title screen, item navigation, and menu rendering.
 //!
 //! Maps to C++ mainmenu.cpp: MainMenu struct, Paint/Scale.
-//! Uses AsciiCellGrid for direct ASCII rendering during MainMenu state.
 
 use bevy::prelude::*;
 
 use crate::game::state::GameState;
-use crate::output::ascii_cell_grid::AsciiCellGrid;
-use crate::render::font::{Font1, FontSkin};
+use crate::ui::{Font1, FontSkin, UiCells};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -112,55 +110,23 @@ pub fn menu_activate(
     }
 }
 
-/// Render menu to AsciiCellGrid.
-///
-/// R19-007 FIX: Selection indicator via `>` prefix and gold color.
-/// P7-046 FIX: Uses Option<ResMut<AsciiCellGrid>> for test environments.
-/// P7-064 FIX: Import from crate::output::ascii_cell_grid::AsciiCellGrid.
-pub fn render_menu(
-    grid: Option<ResMut<AsciiCellGrid>>,
-    menu: Res<MainMenu>,
-    font: Option<Res<Font1>>,
-) {
-    let Some(mut grid) = grid else { return };
-    let fallback_font = Font1::default();
-    let font = font.as_deref().unwrap_or(&fallback_font);
-
-    let w = grid.width as usize;
-    let h = grid.height as usize;
-
-    // Clear the entire grid (prevents stale data from Playing state leaking through)
-    for i in 0..(w * h) {
-        grid.char_indices[i] = b' ' as u16;
-        grid.fg_colors[i] = [0, 0, 0, 255];
-        grid.bg_colors[i] = [0, 0, 0, 255];
-    }
-
-    // Title: centered, rendered through Font1 so overlay text uses the real text path.
-    let title = "ASCIICKER";
-    let title_row = h / 3;
-    font.paint_centered(&mut grid, title_row as u32, title, FontSkin::Grey);
-
-    // Menu items below title
-    let items_start_row = title_row + 3;
-
+/// Draw the title and below it the items, the selected one in gold.
+pub fn render_menu(mut cells: ResMut<UiCells>, menu: Res<MainMenu>, font: Res<Font1>) {
+    let mut y = cells.height() * 2 / 3;
+    let mut paint = |text: &str, y, skin| {
+        let x = (cells.width() - Font1::size(text)[0]) / 2;
+        font.paint(&mut cells, x, y, text, skin);
+    };
+    paint("ASCIICKER", y, FontSkin::Pink);
+    y -= 3;
     for (i, item) in menu.items.iter().enumerate() {
-        let row = items_start_row + i * 2; // spacing between items
-        if row >= h {
-            break;
-        }
-
-        let is_selected = i == menu.selected_index;
-
-        // Build display text: "> Label" for selected, "  Label" for unselected
-        let prefix = if is_selected { "> " } else { "  " };
-        let display = format!("{}{}", prefix, item.label);
-        let skin = if is_selected {
+        y -= 6;
+        let skin = if i == menu.selected_index {
             FontSkin::Gold
         } else {
             FontSkin::Grey
         };
-        font.paint_centered(&mut grid, row as u32, &display, skin);
+        paint(&item.label.to_uppercase(), y, skin);
     }
 }
 
@@ -208,100 +174,5 @@ mod tests {
             menu.selected_index - 1
         };
         assert_eq!(menu.selected_index, 1); // wrapped to last
-    }
-
-    #[test]
-    fn test_render_menu_highlights_selected() {
-        let mut grid = AsciiCellGrid::new(80, 24);
-        let mut menu = MainMenu::default();
-
-        // Select item 1 (Quit)
-        menu.selected_index = 1;
-
-        let w = grid.width as usize;
-        let h = grid.height as usize;
-
-        // Clear
-        for i in 0..(w * h) {
-            grid.char_indices[i] = b' ' as u16;
-            grid.fg_colors[i] = [0, 0, 0, 255];
-        }
-
-        // Render menu items (simulating render_menu logic)
-        let title_row = h / 3;
-        let items_start_row = title_row + 3;
-        let unselected_fg: [u8; 4] = [255, 255, 255, 255];
-        let selected_fg: [u8; 4] = [255, 200, 0, 255];
-
-        for (i, item) in menu.items.iter().enumerate() {
-            let row = items_start_row + i * 2;
-            let is_selected = i == menu.selected_index;
-            let prefix = if is_selected { "> " } else { "  " };
-            let display = format!("{}{}", prefix, item.label);
-            let fg = if is_selected {
-                selected_fg
-            } else {
-                unselected_fg
-            };
-            let col_start = w.saturating_sub(display.len()) / 2;
-            for (j, ch) in display.bytes().enumerate() {
-                let idx = row * w + col_start + j;
-                if idx < w * h {
-                    grid.char_indices[idx] = ch as u16;
-                    grid.fg_colors[idx] = fg;
-                }
-            }
-        }
-
-        // Verify item 0 (Start Game, unselected) uses white
-        let row0 = items_start_row;
-        let display0 = "  Start Game";
-        let col0 = w.saturating_sub(display0.len()) / 2;
-        let idx0 = row0 * w + col0;
-        assert_eq!(
-            grid.fg_colors[idx0], unselected_fg,
-            "Unselected item should be white"
-        );
-
-        // Verify item 1 (Quit, selected) uses gold and has '>' prefix
-        let row1 = items_start_row + 2;
-        let display1 = "> Quit";
-        let col1 = w.saturating_sub(display1.len()) / 2;
-        let idx1 = row1 * w + col1;
-        assert_eq!(
-            grid.fg_colors[idx1], selected_fg,
-            "Selected item should be gold"
-        );
-        assert_eq!(
-            grid.char_indices[idx1], b'>' as u16,
-            "Selected item should have '>' prefix"
-        );
-    }
-
-    #[test]
-    fn test_render_menu_title_centered() {
-        let mut grid = AsciiCellGrid::new(80, 24);
-        let w = grid.width as usize;
-        let h = grid.height as usize;
-
-        // Clear
-        for i in 0..(w * h) {
-            grid.char_indices[i] = b' ' as u16;
-        }
-
-        // Render title
-        let title = b"ASCIICKER";
-        let title_row = h / 3;
-        let title_start = w.saturating_sub(title.len()) / 2;
-        for (i, &ch) in title.iter().enumerate() {
-            let idx = title_row * w + title_start + i;
-            grid.char_indices[idx] = ch as u16;
-        }
-
-        // Verify title is centered
-        let expected_start = (80 - 9) / 2; // "ASCIICKER" = 9 chars, width = 80
-        let idx = title_row * w + expected_start;
-        assert_eq!(grid.char_indices[idx], b'A' as u16);
-        assert_eq!(grid.char_indices[idx + 8], b'R' as u16);
     }
 }
