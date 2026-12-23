@@ -35,7 +35,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **REND-07**: RESOLVE stage produces correct AnsiCell output (2x2 downsample, per-cell glyph/color selection)
 - [x] **REND-08**: Deferred sprite blit post-RESOLVE (painter's algorithm, far-to-near sort)
 - [x] **REND-09**: Terrain shadow computation (64-bit bitmask per patch)
-- [x] **REND-10**: Rendering pipeline achieves 60fps at 240x135 ASCII resolution (1080p window)
+- [ ] **REND-10**: Rendering pipeline achieves 60fps at 240x135 ASCII resolution (1080p window) -- PARTIAL: measured 2026-12-22 with `cargo bench --bench render_bench`; `original_only` is about 14 ms/frame, the default `combined` mode about 27-30 ms
 
 ### GPU Output
 
@@ -233,7 +233,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | REND-05 | Phase 4 | Complete |
 | REND-06 | Phase 4 | Complete |
 | REND-07 | Phase 4 | Complete |
-| REND-10 | Phase 4 | Complete |
+| REND-10 | Phase 4 | Partial (default shape-vector mode misses 16.7 ms) |
 | TERR-01 | Phase 5 | Complete |
 | TERR-02 | Phase 5 | Complete |
 | TERR-03 | Phase 5 | Complete |

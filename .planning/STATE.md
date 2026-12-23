@@ -171,7 +171,9 @@ Recent decisions affecting current work:
 
 - [ ] Phase 3 plan 03-03 Task 2: Human visual verification checkpoint (run `cargo run` from engine-port/, verify checkerboard renders, test window resize)
 - [ ] Commit uncommitted Msaa::Off fix on Camera2d in `engine-port/src/output/mod.rs` (F005 resolution)
-- [ ] Phase 4 REND-10: Release-mode performance benchmark not yet executed (human-verification item from 04-VERIFICATION.md)
+- [ ] Phase 4 REND-10: benchmark now exists (`cargo bench --bench render_bench`) and the default `combined` mode still misses 60fps; remaining cost is mostly shape-vector resolve
+- [ ] Visual sign-off for the terrain patch spacing fix (F250), which changes the picture relative to the `3a621b8` baseline
+- [ ] World meshes are never registered in the running app (F251)
 - [ ] Continue contrast-aware threshold tuning for shape-vector occupancy against `artifacts/baselines/orbit-2026-03-11-current`
 - [ ] Do a manual visual validation pass for the semantic-gated path
 - [ ] Continue porting the remaining original mixed reflection/non-reflection resolve branch in `engine-port/src/render/resolve.rs`
