@@ -17,13 +17,14 @@ pub mod weather;
 use bevy::prelude::*;
 
 use crate::character::equipment::{Mount, SpriteReq};
-use crate::character::state_machine::Character;
+use crate::character::state_machine::{ActionState, Character};
 use crate::physics::{PhysicsIO, PhysicsState};
 use crate::render::WaterConfig;
 use crate::render::camera::GameCamera;
 use crate::system_sets::{CharacterSet, RenderSet, debug_keys_enabled};
 use crate::terrain::RuntimeTerrain;
-use crate::ui::UiSet;
+use crate::ui::data::LocalVitals;
+use crate::ui::{UiSet, UiState};
 
 pub mod spatial_grid;
 
@@ -63,17 +64,55 @@ fn sync_camera_to_player(
     physics_io: Res<PhysicsIO>,
     mut camera: ResMut<GameCamera>,
     config: Res<crate::render::config::RenderConfig>,
+    ui: Res<UiState>,
+    mut smooth_z: Local<Option<f32>>,
 ) {
     camera.pos[0] = physics_io.pos[0];
     camera.pos[1] = physics_io.pos[1];
     camera.yaw = physics_io.yaw;
     // Camera Z = raw height units. Physics Z = world units (raw / HEIGHT_SCALE).
-    camera.pos[2] = physics_io.pos[2] * crate::asset_loader::constants::HEIGHT_SCALE as f32;
+    let z = physics_io.pos[2] * crate::asset_loader::constants::HEIGHT_SCALE as f32;
+    camera.pos[2] = follow_height(*smooth_z, z);
+    *smooth_z = Some(camera.pos[2]);
+    // The open inventory pushes the scene to the right.
+    camera.scene_shift = [ui.scene_shift / 2, 0];
     // Recompute view matrix after position change so render pipeline uses correct view
     let dw = config.sample_width() as f64;
     let dh = config.sample_height() as f64;
     camera.update(dw, dh);
     camera.extract_frustum_planes(dw, dh);
+}
+
+/// Next raw height of the camera on its way from `previous` to that of the player. It
+/// evens out the steps of the ground, but follows a teleport at once.
+fn follow_height(previous: Option<f32>, target: f32) -> f32 {
+    match previous {
+        Some(z) if (target - z).abs() <= 5.0 => z + (target - z) * 0.5,
+        _ => target,
+    }
+}
+
+/// Fill in what the interface shows of the local player.
+fn sync_player_to_ui(
+    physics_io: Res<PhysicsIO>,
+    q: Query<(&SpriteReq, &ActionState), With<Character>>,
+    mut vitals: ResMut<LocalVitals>,
+) {
+    let [x, y, z] = physics_io.pos;
+    vitals.pos = [
+        x,
+        y,
+        z * crate::asset_loader::constants::HEIGHT_SCALE as f32,
+    ];
+    vitals.dir = physics_io.player_dir;
+    vitals.yaw = physics_io.yaw;
+    if let Some((req, action)) = q.iter().next() {
+        let req = SpriteReq {
+            action: *action,
+            ..req.clone()
+        };
+        vitals.sprite = req.sprite_name().unwrap_or_default();
+    }
 }
 
 /// Sync WaterLevel to PhysicsIO.water for buoyancy calculations.
@@ -322,6 +361,7 @@ impl Plugin for GamePlugin {
                 sync_physics_to_character
                     .before(CharacterSet::SpritePush)
                     .in_set(CharacterSet::PhysicsSync),
+                sync_player_to_ui.before(UiSet::Begin),
                 sync_spatial_grid.after(CharacterSet::PhysicsSync),
                 cleanup_spatial_grid,
             )
@@ -364,6 +404,15 @@ mod tests {
 
         water_config.water_z = water_level.0 * HEIGHT_SCALE as f32;
         assert_eq!(water_config.water_z, 10.0 * HEIGHT_SCALE as f32);
+    }
+
+    #[test]
+    fn camera_height_is_smooth_except_for_teleports() {
+        assert_eq!(follow_height(None, 40.0), 40.0);
+        assert_eq!(follow_height(Some(40.0), 45.0), 42.5);
+        assert_eq!(follow_height(Some(40.0), 35.0), 37.5);
+        assert_eq!(follow_height(Some(40.0), 45.5), 45.5);
+        assert_eq!(follow_height(Some(40.0), 34.5), 34.5);
     }
 
     #[test]

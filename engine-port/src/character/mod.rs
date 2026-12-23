@@ -22,6 +22,7 @@ use crate::physics::PhysicsIO;
 use crate::render::sprite_blit::SpriteQueue;
 use crate::system_sets::CharacterSet;
 use crate::terrain::RuntimeTerrain;
+use crate::ui::UiState;
 
 use input::accumulate_player_input;
 use sprite_query::{load_character_sprites, query_character_sprites};
@@ -116,7 +117,9 @@ impl Plugin for CharacterPlugin {
             (
                 update_character_state,
                 advance_animation_system,
-                query_character_sprites.in_set(CharacterSet::SpritePush),
+                query_character_sprites
+                    .in_set(CharacterSet::SpritePush)
+                    .run_if(|ui: Option<Res<UiState>>| ui.is_none_or(|ui| !ui.clean_view)),
             )
                 .chain(),
         );

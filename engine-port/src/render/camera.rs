@@ -292,6 +292,14 @@ impl GameCamera {
         })
     }
 
+    /// Cell of a position with a raw height (C++ `ProjectCoords`). `None` if it is
+    /// behind a perspective camera; the cell may lie outside the picture.
+    pub fn project_to_cell(&self, [x, y, z]: [f32; 3]) -> Option<[i32; 2]> {
+        let cells = HEIGHT_CELLS as f32;
+        let sample = self.project_to_sample([x * cells, y * cells, z].map(f64::from))?;
+        Some(sample.map(|v| (v - 1) >> 1))
+    }
+
     /// The height at which water is drawn: `water_z` rounded down so that its
     /// mirror image always moves by whole samples. Port of the C++ "water
     /// integerificator".

@@ -335,6 +335,14 @@ What it does:
 What it changes visually:
 - Returns the frame to the current default tuning baseline.
 
+### Camera Text
+
+- `C`
+
+What it does:
+- Shows or hides the position, yaw and zoom of the camera, the light and the water level
+  in the lower left corner.
+
 ## Capture / Regression Harness
 
 These are for deterministic comparison captures.
