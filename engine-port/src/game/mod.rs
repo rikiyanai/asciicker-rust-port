@@ -64,9 +64,7 @@ impl Plugin for GamePlugin {
         );
         app.add_systems(
             PostUpdate,
-            weather::draw_weather
-                .in_set(UiSet::Weather)
-                .run_if(playing),
+            weather::draw_weather.in_set(UiSet::Weather).run_if(playing),
         );
     }
 }
