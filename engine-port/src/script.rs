@@ -10,9 +10,9 @@ use bevy::ecs::system::SystemParam;
 use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
 
+use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::game::WaterLevel;
 use crate::game::state::GameState;
-use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::input::Intent;
 use crate::render::camera::GameCamera;
 use crate::screenshot::inverse_length;
@@ -36,7 +36,10 @@ impl Plugin for ScriptPlugin {
             .init_resource::<Printed>()
             .add_systems(OnEnter(GameState::Loading), forget_requests)
             .add_systems(Update, enter.after(talk).before(SessionSet))
-            .add_systems(PostUpdate, (call_on_frame, show).chain().in_set(UiSet::Script));
+            .add_systems(
+                PostUpdate,
+                (call_on_frame, show).chain().in_set(UiSet::Script),
+            );
     }
 }
 
@@ -192,9 +195,15 @@ fn show(mut cells: ResMut<UiCells>, mut printed: ResMut<Printed>, time: Res<Time
         return;
     }
     let now = time.elapsed();
-    printed.0.retain(|(_, _, at)| now.saturating_sub(*at) < SHOWN);
+    printed
+        .0
+        .retain(|(_, _, at)| now.saturating_sub(*at) < SHOWN);
     for (y, (line, is_error, _)) in (FIRST_ROW..).zip(printed.0.iter().rev()) {
-        let fg = if *is_error { color::YELLOW } else { color::WHITE };
+        let fg = if *is_error {
+            color::YELLOW
+        } else {
+            color::WHITE
+        };
         cells.label(1, y, line, fg, color::BLACK);
     }
 }

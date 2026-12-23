@@ -231,7 +231,7 @@ fn prepare_ascii_textures(
 
     // Check if font atlas GpuImage is ready (Pitfall 4: async loading).
     let Some(font_gpu_image) = gpu_images.get(&font_handle.0) else {
-        warn!("ASCII GPU: font atlas not ready, skipping frame");
+        debug!("ASCII GPU: font atlas not ready, skipping frame");
         return;
     };
 

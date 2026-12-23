@@ -11,5 +11,3 @@ sandbox numabe/assets/a3d/sandbox_20x20.a3d -60 -60 0 0 0
 extended_sandbox numabe/assets/a3d/game_map_y8_extended_sandbox.a3d 64 64 45 0 0
 original_v4 numabe/assets/a3d/game_map_y8_original_game_map.a3d 0 15 165 0 0
 big_map numabe/assets/a3d/big_map.a3d -32 -32 0 0 0
-town numabe/.run/fl4876_builds/live_numabe/output.a3d 1787 1559 45 0 0
-town_perspective numabe/.run/fl4876_builds/live_numabe/output.a3d 1787 1559 200 1 0

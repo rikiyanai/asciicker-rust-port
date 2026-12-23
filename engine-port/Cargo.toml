@@ -11,7 +11,7 @@ name = "asciicker"
 path = "src/main.rs"
 
 [workspace]
-members = ["crates/sim", "crates/script"]
+members = ["crates/sim", "crates/script", "crates/viewer"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
@@ -54,6 +54,10 @@ crossterm = "0.29"
 # the terminal is closed or the process is told to stop, not only on Ctrl+C.
 winit = { version = "0.30", default-features = false }
 ctrlc = { version = "3.5", features = ["termination"] }
+
+# The version that `winit` uses.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

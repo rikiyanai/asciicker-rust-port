@@ -1,0 +1,63 @@
+{
+ "authority": false,
+ "group_name": "armor test group",
+ "cards": [
+  {
+   "source_key": "player-1100-L3",
+   "all_atlas_visible_count": 1458,
+   "visible_glyph_set": [
+    32,
+    177,
+    220
+   ],
+   "frame_dump": {
+    "angle": 0,
+    "angle_count": 8,
+    "frame": 0,
+    "frame_count": 18,
+    "fw": 7,
+    "fh": 10,
+    "visible_cells": [
+     1,
+     2,
+     3
+    ]
+   },
+   "cell_type_histogram": {
+    "overlay_pixel": 12,
+    "transparent": 58,
+    "body_pixel": 0
+   },
+   "coordinate_index": {
+    "0,0": {
+     "cell_type": "transparent"
+    },
+    "0,1": {
+     "cell_type": "overlay_pixel"
+    }
+   }
+  },
+  {
+   "source_key": "wolack-1111-L5"
+  }
+ ],
+ "engine_refs": {
+  "upstream_engine_ref": {
+   "merge": {
+    "ranges": [
+     "354-360",
+     "529"
+    ],
+    "summary": "folds"
+   }
+  },
+  "local_engine_correspondence": {
+   "merge": {
+    "ranges": [
+     "1029"
+    ],
+    "summary": "folds"
+   }
+  }
+ }
+}

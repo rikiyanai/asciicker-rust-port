@@ -171,7 +171,7 @@ pub fn default_map_file() -> PathBuf {
 }
 
 /// Folder that contains `assets`, as Bevy has it.
-pub(crate) fn base_path() -> PathBuf {
+pub fn base_path() -> PathBuf {
     bevy::asset::io::file::FileAssetReader::get_base_path()
 }
 

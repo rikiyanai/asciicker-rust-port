@@ -194,9 +194,13 @@ fn resolve_rows(
                 .then(|| extended_glyph(s00, elevation, shade_idx, materials))
                 .flatten();
             if let Some(glyph) = extended {
-                match glyph.cp437() {
-                    Some(gl) => cell.gl = gl,
-                    None => (cell.fg, cell.bk, cell.gl) = (16, 16 + 36 * 5, b'!'),
+                let known = glyph.cp437();
+                if known.is_none() {
+                    (cell.fg, cell.bk) = (16, 16 + 36 * 5);
+                }
+                // Lines are drawn over it.
+                if !overlay.linecase {
+                    cell.gl = known.unwrap_or(b'!');
                 }
             }
 
