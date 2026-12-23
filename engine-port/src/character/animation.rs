@@ -18,9 +18,6 @@ pub const FALL_US_PER_FRAME: u64 = 30_000;
 /// Microseconds per frame for Attack animation.
 pub const ATTACK_US_PER_FRAME: u64 = 20_000;
 
-/// Microseconds per frame for Block animation.
-pub const BLOCK_US_PER_FRAME: u64 = 30_000;
-
 // --- Step animation constants ---
 
 /// Divisor for converting player_stp to walk frame index.
@@ -84,7 +81,6 @@ impl AnimationState {
             }
             ActionState::Dead => return,
             ActionState::Attack => ATTACK_US_PER_FRAME,
-            ActionState::Block => BLOCK_US_PER_FRAME,
             ActionState::Fall => FALL_US_PER_FRAME,
             ActionState::Stand => STAND_US_PER_FRAME,
         };
@@ -142,7 +138,7 @@ mod tests {
     fn a_new_action_starts_over_but_standing_up_continues_a_fall() {
         let mut anim = AnimationState::default();
         anim.advance(ActionState::Attack, -1, 100_000);
-        anim.advance(ActionState::Block, -1, 0);
+        anim.advance(ActionState::Fall, -1, 0);
         assert_eq!(anim.elapsed_frames, 0);
 
         anim.advance(ActionState::Fall, -1, 60_000);
@@ -170,13 +166,6 @@ mod tests {
         // Feed enough for 12 frames (240_000us at 20_000/frame)
         anim.advance(ActionState::Attack, -1, 240_000);
         assert_eq!(anim.frame_index, ATTACK_FRAME_COUNT - 1);
-    }
-
-    #[test]
-    fn test_block_frame_advance() {
-        let mut anim = AnimationState::default();
-        anim.advance(ActionState::Block, -1, 90_000);
-        assert_eq!(anim.frame_index, 3);
     }
 
     #[test]

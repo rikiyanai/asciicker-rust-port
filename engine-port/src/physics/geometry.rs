@@ -2,6 +2,7 @@
 
 use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::asset_loader::constants::{HEIGHT_CELLS, VISUAL_CELLS};
+use crate::audio::Surface;
 use crate::render::assembly::MeshRegistry;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
@@ -83,7 +84,7 @@ pub fn collect_terrain_triangles(terrain: &RuntimeTerrain, area: &Area, soup: &m
                 let v01 = [x0, y1, z(1, 0)];
                 let v11 = [x1, y1, z(1, 1)];
 
-                let material = patch.visual[2 * row][2 * col] as i32;
+                let surface = Surface::of_terrain(patch.visual[2 * row][2 * col]);
                 let is_flipped = (patch.diag >> (row * HEIGHT_CELLS + col)) & 1 != 0;
                 let triangles = if is_flipped {
                     [[v01, v00, v10], [v01, v10, v11]]
@@ -91,7 +92,7 @@ pub fn collect_terrain_triangles(terrain: &RuntimeTerrain, area: &Area, soup: &m
                     [[v00, v11, v01], [v00, v10, v11]]
                 };
                 for tri in triangles {
-                    soup.push(tri, material);
+                    soup.push(tri, surface);
                 }
             }
         }
@@ -129,7 +130,8 @@ fn collect_mesh_triangles(mesh: &AkmMesh, tm: &[f64; 16], soup: &mut Soup) {
             soup.max_height = soup.max_height.max(z);
             [x * soup.mul_xy, y * soup.mul_xy, z * soup.mul_z]
         });
-        soup.push(tri, 0);
+        let surface = Surface::of_face([a, b, c].map(|v| [v.r, v.g, v.b]));
+        soup.push(tri, surface);
     }
 }
 
@@ -227,9 +229,9 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_terrain_triangles_has_material() {
+    fn test_collect_terrain_triangles_has_surface() {
         let mut patch = make_flat_patch(0, 0, 160);
-        patch.visual[0][0] = 42;
+        patch.visual[0][0] = 4;
         let terrain_data = A3dTerrain {
             patches: vec![patch],
         };
@@ -242,9 +244,8 @@ mod tests {
             &mut soup,
         );
 
-        // At least some triangles should have material 42
-        let has_mat_42 = soup.items.iter().any(|s| s.material == 42);
-        assert!(has_mat_42, "Some triangles should have material from vmap");
+        let rocks = soup.items.iter().filter(|s| s.surface == Surface::Rock);
+        assert_eq!(rocks.count(), 2, "one cell of two triangles is rock");
     }
 
     #[test]

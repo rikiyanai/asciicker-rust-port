@@ -1,4 +1,4 @@
-//! Character module: state machine, equipment, animation, input, sprite query.
+//! Character module: state machine, equipment, animation, sprite query.
 //!
 //! Port of C++ game.cpp/game.h character subsystem. Provides CharacterPlugin
 //! that registers all character systems and components.
@@ -8,7 +8,6 @@
 
 pub mod animation;
 pub mod equipment;
-pub mod input;
 pub mod sprite_query;
 pub mod state_machine;
 
@@ -23,7 +22,6 @@ use crate::render::sprite_blit::SpriteQueue;
 use crate::system_sets::CharacterSet;
 use crate::terrain::RuntimeTerrain;
 
-use input::accumulate_player_input;
 use sprite_query::{load_character_sprites, query_character_sprites};
 
 /// Clear the sprite queue each frame before new entries are pushed.
@@ -102,12 +100,9 @@ impl Plugin for CharacterPlugin {
         // Startup: spawn player
         app.add_systems(Startup, (spawn_player, load_character_sprites));
 
-        // PreUpdate (input consumed by FixedUpdate in same frame)
         app.add_systems(
             PreUpdate,
-            (clear_sprite_queue_system, accumulate_player_input)
-                .chain()
-                .in_set(CharacterSet::PreUpdateInput),
+            clear_sprite_queue_system.in_set(CharacterSet::PreUpdateInput),
         );
 
         // PostUpdate (after physics, before render)

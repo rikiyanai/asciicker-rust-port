@@ -3,6 +3,7 @@
 //! Port of C++ physics.cpp: a character is a sphere that walks, jumps, swims and slides
 //! along whatever it hits, in fixed steps of 15 ms. See [`step`].
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub mod collision;
@@ -13,6 +14,7 @@ pub mod soup;
 pub mod step;
 
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
+use crate::audio::{SoundCue, Surface, step_sounds};
 use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::terrain::RuntimeTerrain;
@@ -36,6 +38,8 @@ pub struct PhysicsState {
     pub(crate) yaw_vel: f32,
     /// Angle of the climb in radians.
     pub(crate) slope: f32,
+    /// What it walks on.
+    pub(crate) surface: Surface,
 }
 
 impl PhysicsState {
@@ -159,6 +163,7 @@ impl Plugin for PhysicsPlugin {
             ..Default::default()
         });
         app.insert_resource(PhysicsState::standing());
+        app.add_message::<SoundCue>();
         app.insert_resource(Time::<Fixed>::from_hz(PHYSICS_HZ));
 
         app.add_systems(FixedUpdate, move_player);
@@ -175,21 +180,37 @@ impl Plugin for PhysicsPlugin {
 // Systems
 // ---------------------------------------------------------------------------
 
+/// The map as far as it is loaded.
+#[derive(SystemParam)]
+pub struct LoadedMap<'w> {
+    terrain: Option<Res<'w, RuntimeTerrain>>,
+    world: Option<Res<'w, RuntimeWorld>>,
+    meshes: Option<Res<'w, MeshRegistry>>,
+}
+
+impl LoadedMap<'_> {
+    pub fn surroundings(&self) -> Option<Surroundings<'_>> {
+        Some(Surroundings {
+            terrain: self.terrain.as_deref()?,
+            world: self.world.as_deref()?,
+            meshes: self.meshes.as_deref()?,
+        })
+    }
+}
+
 fn move_player(
     mut state: ResMut<PhysicsState>,
     mut io: ResMut<PhysicsIO>,
-    terrain: Res<RuntimeTerrain>,
-    world: Res<RuntimeWorld>,
-    meshes: Res<MeshRegistry>,
+    map: LoadedMap,
     time: Res<Time<Fixed>>,
+    mut cues: MessageWriter<SoundCue>,
 ) {
-    let surroundings = Surroundings {
-        terrain: &terrain,
-        world: &world,
-        meshes: &meshes,
+    let Some(surroundings) = map.surroundings() else {
+        return;
     };
     let time_us = time.elapsed().as_micros() as u64;
-    step(&mut state, &mut io, &surroundings, time_us);
+    let outcome = step(&mut state, &mut io, &surroundings, time_us);
+    cues.write_batch(step_sounds(&outcome));
 }
 
 /// Forget a jump that was not possible in the steps of this frame.

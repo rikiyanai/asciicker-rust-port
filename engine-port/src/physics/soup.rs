@@ -1,13 +1,13 @@
 //! The triangles around a character.
 
 use super::geometry::compute_plane;
+use crate::audio::Surface;
 
 /// A triangle a character can collide with.
 #[derive(Debug, Clone)]
 pub struct SoupItem {
     pub tri: [[f32; 3]; 3],
-    /// Material index of the terrain, 0 for meshes.
-    pub material: i32,
+    pub surface: Surface,
     /// Plane equation: `dot(nrm, p) + w = 0`.
     pub nrm: [f32; 4],
 }
@@ -33,10 +33,10 @@ impl Soup {
     }
 
     /// Add a triangle that is already scaled.
-    pub fn push(&mut self, tri: [[f32; 3]; 3], material: i32) {
+    pub fn push(&mut self, tri: [[f32; 3]; 3], surface: Surface) {
         self.items.push(SoupItem {
             tri,
-            material,
+            surface,
             nrm: compute_plane(&tri[0], &tri[1], &tri[2]),
         });
     }
