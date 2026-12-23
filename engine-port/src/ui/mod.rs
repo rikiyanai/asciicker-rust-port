@@ -3,11 +3,15 @@
 //! The render pipeline leaves its cells in [`UiCells`]. Then the systems in [`UiSet`]
 //! draw on them in the order of C++ `Game::Render`; later ones cover earlier ones.
 
+pub mod background;
 pub mod cells;
 pub mod data;
 pub mod font;
+pub mod keyboard;
+pub mod lexer;
 pub mod sprites;
 pub mod state;
+pub mod talkbox;
 
 use bevy::prelude::*;
 
