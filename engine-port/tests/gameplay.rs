@@ -282,14 +282,13 @@ fn a_player_walks_with_the_keys() {
     assert_eq!(player.get::<GameCamera>().yaw, player.get::<Intent>().yaw);
 }
 
-/// Swings whenever an enemy comes within reach and tells whether the player wins. So do all
-/// recorded duels of the C++ server that are fought like this (`duel_contact`), while the automatic
-/// attack alone mostly loses there: it swings every half second, whether anybody is near or not.
-/// As there the enemy is 40 away. It would not notice somebody at more than 50.
-fn wins_a_fight() -> bool {
+/// Picks up a sword, stands still, and tells whether the player beats the enemy that comes.
+/// `defends` is called before each frame with the place of the enemy. As in the recorded duels of
+/// the C++ server the enemy is 40 away. It would not notice somebody at more than 50.
+fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> bool {
     let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 60.0)]);
     let mut player = Player::new(Session::Single, map);
-    player.0.world_mut().resource_mut::<Settings>().auto_attack = false;
+    player.0.world_mut().resource_mut::<Settings>().auto_attack = auto_attack;
     player.begin();
     player.wait("see the enemy", 5, |player| {
         !player.get::<RemoteActors>().0.is_empty()
@@ -312,11 +311,7 @@ fn wins_a_fight() -> bool {
         if player.get::<LocalVitals>().hp == 0 {
             return false;
         }
-        player.face(place);
-        if player.distance(place) < 3.4 {
-            player.hold(KeyCode::Enter);
-            player.release(KeyCode::Enter);
-        }
+        defends(&mut player, place);
         player.0.update();
         // The server measures the time between two swings with its own clock.
         std::thread::sleep(Duration::from_micros(TICK_US));
@@ -324,9 +319,22 @@ fn wins_a_fight() -> bool {
     panic!("nobody won");
 }
 
+/// So do all recorded duels of the C++ server that are fought like this (`duel_contact`).
 #[test]
-fn a_sword_is_picked_up_and_kills_an_enemy() {
-    assert!(wins_a_fight());
+fn a_player_wins_who_swings_when_an_enemy_comes_near() {
+    assert!(wins_a_fight(false, |player, enemy| {
+        player.face(enemy);
+        if player.distance(enemy) < 3.4 {
+            player.key(KeyCode::KeyR, Some("r"), ButtonState::Pressed);
+            player.release(KeyCode::KeyR);
+        }
+    }));
+}
+
+#[test]
+fn a_player_with_a_sword_wins_without_a_key() {
+    assert!(Settings::default().auto_attack);
+    assert!(wins_a_fight(true, |_, _| ()));
 }
 
 #[test]
