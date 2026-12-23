@@ -522,6 +522,27 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_map_is_loaded_with_the_next_game() {
+        let mut app = app(GameState::MainMenu);
+        let entry = |title: &str, map: Option<&str>| MapEntry {
+            title: title.into(),
+            map: map.map(String::from),
+        };
+        app.insert_resource(Maps {
+            entries: vec![entry("ONE", None), entry("TWO", Some("two.a3d"))],
+            titles: vec!["ONE".into(), "TWO".into()],
+            chosen: None,
+        });
+        // MAP, TWO
+        press(&mut app, &[Down, Enter, Down, Enter]);
+        assert_eq!(app.world().resource::<MapChoice>().map, None);
+        press(&mut app, &[Escape, Up, Enter]);
+        assert_eq!(state(&app), GameState::Loading);
+        let map = app.world().resource::<MapChoice>().map.as_deref();
+        assert_eq!(map, Some("two.a3d"));
+    }
+
+    #[test]
     fn a_server_is_joined_by_its_address() {
         let mut app = app(GameState::MainMenu);
         press(&mut app, &[Down, Down, Enter, Enter]);
