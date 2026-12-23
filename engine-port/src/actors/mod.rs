@@ -20,6 +20,7 @@ use crate::render::pipeline::PlacedMeshes;
 use crate::render::sprite_atlas::SpriteRegistry;
 use crate::render::sprite_blit::{SpriteQueue, SpriteRenderEntry};
 use crate::system_sets::{CharacterSet, RenderSet};
+use crate::ui::UiState;
 
 /// The newest tick the server has told us about, 30 per second. All animations of actors
 /// follow from it.
@@ -74,14 +75,16 @@ impl Actor {
 
 /// Queue sprites, health bars and saucers for all actors.
 pub fn show_actors(
-    actors: Query<&Actor>,
+    actors: Query<(&Actor, Has<LocalPlayer>)>,
     tick: Res<GameTick>,
+    ui: Option<Res<UiState>>,
     sprites: Res<SpriteRegistry>,
     mut queue: ResMut<SpriteQueue>,
     mut effects: ResMut<Effects>,
 ) {
     effects.raptures.clear();
-    for actor in &actors {
+    let hides_player = ui.is_some_and(|ui| ui.clean_view);
+    for (actor, is_local) in &actors {
         let mut dissolve = 0;
         let ticks_since_death = actor.ticks_since_death(*tick);
         if let Some(ticks_since_death) = ticks_since_death {
@@ -98,7 +101,7 @@ pub fn show_actors(
             }
             dissolve = (state.dissolve * 255.0 + 0.5) as u8;
         }
-        if actor.presentation.kind == 0 {
+        if actor.presentation.kind == 0 || is_local && hides_player {
             continue;
         }
         let look = actor.appearance.look(actor.presentation.kind);

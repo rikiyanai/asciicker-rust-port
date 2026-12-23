@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the game for browsers into engine-port/.web, ready to be served as it is:
 #   scripts/build-web.sh [MAP.a3d...]      without maps: all that are installed
-# Try it: cargo run --release -- server --listen 127.0.0.1 --port 8765 --web .web
+# Try it: cargo run --release -- server --bind 127.0.0.1 --port 8765 --web .web
 # web-tools.sh says what is needed, web/README.md how to host it.
 set -euo pipefail
 cd "$(dirname "$0")/.."

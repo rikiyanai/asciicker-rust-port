@@ -1,7 +1,7 @@
 //! Static terrain shadows.
 //!
 //! Port of the C++ `DarkUpdater` (terrain.cpp). Every visual cell gets a bit that
-//! tells whether terrain or a mesh stands between its center and the light. The
+//! tells whether terrain, a mesh, a sprite or an item stands between its center and the light. The
 //! light never moves, so this runs when a map or its meshes are loaded, not per frame.
 
 use std::collections::HashMap;
@@ -58,6 +58,7 @@ pub fn update_terrain_dark(
 pub struct ShadowPass {
     occluders: Lanes,
     sprites: Vec<SpriteOccluder>,
+    items: Vec<Bbox>,
     dir: [f64; 3],
     patches: Vec<(i32, i32)>,
     /// Of the first patches.
@@ -80,11 +81,14 @@ impl ShadowPass {
             light_dir[1],
             light_dir[2] * HEIGHT_SCALE as f64,
         ];
+        let items = world.instances.iter().filter(|inst| inst.is_visible());
+        let items = items.filter(|inst| inst.is_item());
         let mut patches = Vec::new();
         terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
         Self {
             occluders: Lanes::new(collect_occluders(world, meshes), dir),
             sprites: collect_sprites(world, sprites, dir),
+            items: items.map(|inst| *inst.bbox()).collect(),
             dir,
             dark: Vec::with_capacity(patches.len()),
             patches,
@@ -103,9 +107,9 @@ impl ShadowPass {
         let mut dark = vec![0; patches.len()];
         par_fill_cells(&mut dark, 1, |_, i| {
             let (x, y) = patches[i];
-            terrain.get_patch_at(x, y).map_or(0, |patch| {
-                patch_dark(terrain, patch, &self.occluders, &self.sprites, self.dir)
-            })
+            terrain
+                .get_patch_at(x, y)
+                .map_or(0, |patch| patch_dark(terrain, patch, self))
         });
         self.dark.extend(dark);
     }
@@ -281,13 +285,15 @@ impl SpriteOccluder {
     }
 }
 
-fn patch_dark(
-    terrain: &RuntimeTerrain,
-    patch: &RuntimePatch,
-    occluders: &Lanes,
-    sprites: &[SpriteOccluder],
-    dir: [f64; 3],
-) -> u64 {
+fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass) -> u64 {
+    let ShadowPass {
+        occluders,
+        sprites,
+        items,
+        dir,
+        ..
+    } = pass;
+    let dir = *dir;
     let inv_dir = dir.map(|d| 1.0 / d);
 
     // Skip what no ray from this patch can reach. A ray may start anywhere in the patch,
@@ -318,6 +324,10 @@ fn patch_dark(
         .iter()
         .filter(|sprite| sprite.is_near_line(middle, dir, size))
         .collect();
+    let nearby_items: Vec<_> = items
+        .iter()
+        .filter(|item| is_reached(**item, 0.0))
+        .collect();
 
     let mut dark = 0;
     for v in 0..VISUAL_CELLS {
@@ -328,6 +338,10 @@ fn patch_dark(
                 || nearby_sprites
                     .iter()
                     .any(|sprite| sprite.blocks(center, dir))
+                // C++ `ItemInst::Hit`: items are boxes for the light.
+                || nearby_items.iter().any(|item| {
+                    ray_intersects_bbox(item, center, inv_dir, f64::INFINITY).is_some()
+                })
             {
                 dark |= 1u64 << (u + v * VISUAL_CELLS);
             }
@@ -412,9 +426,10 @@ pub(crate) fn line_hit(origin: [f64; 3], dir: [f64; 3], [v0, v1, v2]: &Triangle)
 mod tests {
     use super::*;
     use crate::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
-    use crate::asset_loader::a3d_world::{DEFAULT_MATERIAL_KEY, WorldInstance};
+    use crate::asset_loader::a3d_world::{A3dWorld, DEFAULT_MATERIAL_KEY, ItemId, WorldInstance};
     use crate::asset_loader::akm_mesh::parse_akm;
     use crate::asset_loader::constants::HEIGHT_CELLS_PLUS_ONE;
+    use crate::world::instance::INST_VISIBLE;
 
     fn flat(x: i32, y: i32, height: u16) -> TerrainPatch {
         TerrainPatch {
@@ -493,19 +508,18 @@ mod tests {
             for i in 0..4 {
                 tm[i * 5] = 1.0;
             }
-            let mut world =
-                RuntimeWorld::build_from_parsed(&crate::asset_loader::a3d_world::A3dWorld {
-                    format_version: 1,
-                    instances: vec![WorldInstance::Mesh {
-                        mesh_id: "wall.akm".into(),
-                        inst_name: String::new(),
-                        tm,
-                        flags,
-                        story_id: -1,
-                        material_key: DEFAULT_MATERIAL_KEY,
-                        uid: 0,
-                    }],
-                });
+            let mut world = RuntimeWorld::build_from_parsed(&A3dWorld {
+                format_version: 1,
+                instances: vec![WorldInstance::Mesh {
+                    mesh_id: "wall.akm".into(),
+                    inst_name: String::new(),
+                    tm,
+                    flags,
+                    story_id: -1,
+                    material_key: DEFAULT_MATERIAL_KEY,
+                    uid: 0,
+                }],
+            });
             world.fit_mesh_bounds(&meshes);
             let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
                 patches: vec![flat(0, 0, 0)],
@@ -520,8 +534,69 @@ mod tests {
             );
             terrain.get_patch_at(0, 0).unwrap().dark
         };
-        use crate::world::instance::INST_VISIBLE;
         assert_eq!(dark(INST_VISIBLE), columns(2..5));
         assert_eq!(dark(0), 0, "hidden instances cast no shadow");
+    }
+
+    #[test]
+    fn only_what_no_ray_can_reach_is_skipped() {
+        let choice = crate::maps::MapChoice::default();
+        let map = crate::maps::load::load_map(&choice, &Default::default()).expect("map");
+        let occluders = collect_occluders(&map.world, &map.meshes.loaded);
+        let triangles: Vec<_> = occluders.into_iter().flat_map(|o| o.triangles).collect();
+        let mut ground = Vec::new();
+        map.terrain
+            .for_each_patch(|patch| ground.extend(patch_triangles(patch)));
+        // The light shines along x.
+        let in_row = |t: &Triangle, row: f64| bounds(t)[2] < row + 8.0 && bounds(t)[3] > row;
+        let dir = [LIGHT_DIR[0], 0.0, LIGHT_DIR[2] * HEIGHT_SCALE as f64];
+        for row in [-9, 0, 1, 2, 5] {
+            let origin = (row * VISUAL_CELLS as i32) as f64;
+            let meshes: Vec<_> = triangles.iter().filter(|t| in_row(t, origin)).collect();
+            let ground: Vec<_> = ground.iter().filter(|t| in_row(t, origin)).collect();
+            for column in -10..20 {
+                let Some(patch) = map.terrain.get_patch_at(column, row) else {
+                    continue;
+                };
+                for i in 0..VISUAL_CELLS * VISUAL_CELLS {
+                    let center = patch.sample_cell_center(i % VISUAL_CELLS, i / VISUAL_CELLS);
+                    let dark = blocks(ground.iter().copied(), center, dir, TERRAIN_TOLERANCE)
+                        || blocks(meshes.iter().copied(), center, dir, 0.0);
+                    // Sprites and items shade cells too.
+                    assert!(
+                        !dark || patch.dark >> i & 1 == 1,
+                        "({column}, {row}) cell {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn items_cast_shadows() {
+        let item = |flags| WorldInstance::Item {
+            item: ItemId::Old(1),
+            count: 1,
+            pos: [4.0, 4.2, 40.0],
+            yaw: 0.0,
+            flags,
+            story_id: -1,
+        };
+        let dark = |flags| {
+            let world = RuntimeWorld::build_from_parsed(&A3dWorld {
+                format_version: 1,
+                instances: vec![item(flags)],
+            });
+            let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
+                patches: vec![flat(0, 0, 0)],
+            });
+            let (meshes, sprites) = (HashMap::new(), HashMap::new());
+            update_terrain_dark(&mut terrain, &world, &meshes, &sprites, LIGHT_DIR, || {});
+            terrain.get_patch_at(0, 0).unwrap().dark
+        };
+        // From x = 1.5 to 6.5 and 2.5 to 2.66 units up, so 2.5 units towards -x.
+        let shaded = (2..7).map(|v| 0b1111 << (v * VISUAL_CELLS)).sum::<u64>();
+        assert_eq!(dark(INST_VISIBLE), shaded);
+        assert_eq!(dark(0), 0);
     }
 }

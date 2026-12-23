@@ -6,7 +6,7 @@ packs are only downloaded when they are needed. Browsers need WebGL 2.
 
 ## Try it
 
-    cargo run --release -- server --listen 127.0.0.1 --port 8765 --web .web
+    cargo run --release -- server --bind 127.0.0.1 --port 8765 --web .web
 
 and open <http://127.0.0.1:8765/>. The server hands out the page and the game connects to it.
 Without a server, *Play alone* runs the whole game in the page.
@@ -62,7 +62,7 @@ For nginx:
     }
 
 The page asks `/health` to learn whether there is a server at its own address. Start that one with
-`--listen 127.0.0.1`, so that nobody goes around nginx. The headers `Cross-Origin-Opener-Policy`
+`--bind 127.0.0.1`, so that nobody goes around nginx. The headers `Cross-Origin-Opener-Policy`
 and `Cross-Origin-Embedder-Policy`, which the C++ page needs for its sound, are not needed: the
 game uses neither threads nor shared memory.
 

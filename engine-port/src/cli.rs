@@ -1,6 +1,6 @@
 //! The command line and the environment variables of the program, as plain data.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -32,8 +32,9 @@ Options:
   --skin NAME               appearance of the player
   -url ADDRESS              same as join ADDRESS
   --port N                  port of host and server [8080]
+  --bind ADDRESS            address on which they listen, 127.0.0.1 admits only this
+                            computer [0.0.0.0, everyone]
   --max-players N           players that host and server admit, 1-50 [5]
-  --listen ADDRESS          where host and server listen, such as 127.0.0.1 behind a proxy [0.0.0.0]
   --web DIR                 page of the browser client, for host and server to hand out and for
                             web-pack and editor-pack to write to
   --world-geometry KIND     euclidean or spherical [euclidean]
@@ -111,8 +112,8 @@ pub struct LaunchOptions {
     /// `[user@]host[:port][/path]` of the server to join.
     pub server: Option<String>,
     pub port: u16,
+    pub bind: IpAddr,
     pub max_players: u8,
-    pub listen: Ipv4Addr,
     pub web: Option<PathBuf>,
     /// For [`Command::WebPack`].
     pub packed_maps: Vec<String>,
@@ -144,8 +145,8 @@ impl Default for LaunchOptions {
             skin: None,
             server: None,
             port: DEFAULT_PORT,
+            bind: Ipv4Addr::UNSPECIFIED.into(),
             max_players: DEFAULT_MAX_PLAYERS,
-            listen: Ipv4Addr::UNSPECIFIED,
             web: None,
             packed_maps: Vec::new(),
             world_geometry: WorldGeometry::Euclidean,
@@ -166,6 +167,11 @@ impl Default for LaunchOptions {
 }
 
 impl LaunchOptions {
+    /// Where `host` and `server` wait for players.
+    pub fn listen_address(&self) -> SocketAddr {
+        SocketAddr::new(self.bind, self.port)
+    }
+
     /// The chosen map, or the file of the default map.
     pub fn map_path(&self) -> String {
         match &self.map {
@@ -210,14 +216,13 @@ pub fn parse(
             "-skin" | "--skin" => options.skin = Some(value()?),
             "-url" | "--url" => options.server = Some(value()?),
             "--port" => options.port = number(&arg, &value()?, 1..=u16::MAX)?,
+            "--bind" => {
+                options.bind = value()?
+                    .parse()
+                    .map_err(|_| format!("{arg} must be an IP address"))?;
+            }
             "--max-players" => {
                 options.max_players = number(&arg, &value()?, 1..=MAX_PLAYERS)?;
-            }
-            "--listen" => {
-                let address = value()?;
-                options.listen = address
-                    .parse()
-                    .map_err(|_| format!("{address} is not an IPv4 address"))?;
             }
             "--web" => options.web = Some(value()?.into()),
             "--world-geometry" => {
@@ -403,11 +408,18 @@ mod tests {
 
     #[test]
     fn hosts_take_a_port_and_a_number_of_players() {
-        let options = run("host --port 9000 --max-players 12 --skin wolfie");
+        let options = run("host --port 9000 --bind 127.0.0.1 --max-players 12 --skin wolfie");
+        assert_eq!(options.listen_address().to_string(), "127.0.0.1:9000");
+        assert_eq!(run("server").listen_address().to_string(), "0.0.0.0:8080");
         assert_eq!(options.command, Command::Host);
         assert_eq!((options.port, options.max_players), (9000, 12));
         assert_eq!(options.skin.as_deref(), Some("wolfie"));
-        for args in ["host --max-players 51", "host --port 0", "host --port x"] {
+        for args in [
+            "host --max-players 51",
+            "host --port 0",
+            "host --port x",
+            "host --bind here",
+        ] {
             assert!(run_with(args, &[]).is_err(), "{args}");
         }
     }
@@ -417,12 +429,10 @@ mod tests {
         let options = run("web-pack --web page a.a3d b.a3d");
         assert_eq!(options.command, Command::WebPack);
         assert_eq!(options.packed_maps, ["a.a3d", "b.a3d"]);
-        for args in ["web-pack a.a3d", "editor-pack", "server --listen here"] {
+        for args in ["web-pack a.a3d", "editor-pack"] {
             assert!(run_with(args, &[]).is_err(), "{args}");
         }
-        let options = run("server --listen 127.0.0.1 --web page");
-        assert_eq!(options.listen, Ipv4Addr::LOCALHOST);
-        assert_eq!(options.web, Some("page".into()));
+        assert_eq!(run("server --web page").web, Some("page".into()));
     }
 
     #[test]

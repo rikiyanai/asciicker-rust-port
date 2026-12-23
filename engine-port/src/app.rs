@@ -34,7 +34,7 @@ pub fn add_game(app: &mut App, options: LaunchOptions) {
             address: address.clone(),
         },
         (None, Command::Host) => Session::Host {
-            port: options.port,
+            address: options.listen_address(),
             max_players: options.max_players,
         },
         _ => Session::Single,

@@ -64,22 +64,39 @@ pub fn run_editor() -> Result<(), String> {
     }
 }
 
-/// Look for the files that the game cannot do without. Returns what to print.
-pub fn check() -> Result<String, String> {
+/// Look for the fonts, meshes and sprites that every game needs.
+pub fn check_assets() -> Result<(), String> {
     let dir = base_path();
+    if !dir.join("assets").is_dir() {
+        return Err(format!(
+            "the folder {} is missing. Start the game from its installation, or set \
+             BEVY_ASSET_ROOT to the folder that contains assets",
+            dir.join("assets").display()
+        ));
+    }
     let fonts = FONT_SIZES.map(|size| format!("assets/fonts/cp437_{size}x{size}.png"));
     let mut missing: Vec<String> = fonts.into_iter().collect();
     missing.extend(["assets/meshes", "assets/sprites"].map(String::from));
     missing.retain(|path| !dir.join(path).exists());
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the installation in {} is incomplete: {}. Run the installer again",
+        dir.display(),
+        missing.join(", ")
+    ))
+}
+
+/// Look for the files that the game cannot do without. Returns what to print.
+pub fn check() -> Result<String, String> {
+    check_assets()?;
+    let dir = base_path();
     let map = default_map_file();
     if !map.is_file() {
-        missing.push(map.to_string_lossy().into_owned());
-    }
-    if !missing.is_empty() {
         return Err(format!(
-            "the installation in {} is incomplete: {}. Run the installer again",
-            dir.display(),
-            missing.join(", ")
+            "the map {} is missing. Run the installer again",
+            map.display()
         ));
     }
     let report = serde_json::json!({

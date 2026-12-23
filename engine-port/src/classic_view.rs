@@ -104,10 +104,9 @@ impl ClassicView {
         materials
             .iter_mut()
             .for_each(|material| material.extended = None);
-        let start = map.data.player_start;
         let camera = GameCamera {
-            pos: start.map_or([0.0; 3], |start| start.pos),
-            yaw: start.map_or(0.0, |start| start.yaw),
+            pos: map.start.pos,
+            yaw: map.start.yaw,
             ..default()
         };
         let mut registry = SpriteRegistry::default();

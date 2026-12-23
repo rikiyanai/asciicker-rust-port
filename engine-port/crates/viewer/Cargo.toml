@@ -1,0 +1,14 @@
+[package]
+name = "asciicker-viewer"
+version = "0.1.0"
+edition = "2024"
+description = "Terminal viewers for the layers, cell roles and body regions of the sprite sheets"
+
+[dependencies]
+clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
+flate2 = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+thiserror = "2.0"

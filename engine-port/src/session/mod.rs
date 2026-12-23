@@ -195,8 +195,11 @@ impl Wishes<'_> {
                 Ok((serve(1, Box::new(transport)), client))
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Session::Host { port, max_players } => {
-                let transport = hosting::listen(&self.options, *port, *max_players)?;
+            Session::Host {
+                address,
+                max_players,
+            } => {
+                let transport = hosting::listen(*address, *max_players, self.options.web.clone())?;
                 let address = hosting::own_address(&transport);
                 let client = self.client(connect_to(address), Contract::numabe());
                 Ok((serve(*max_players, Box::new(transport)), client))

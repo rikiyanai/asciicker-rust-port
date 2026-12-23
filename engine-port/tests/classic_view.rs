@@ -17,6 +17,9 @@ fn picture(view: &mut ClassicView) -> Vec<AnsiCell> {
 fn an_editor_can_look_at_and_change_what_is_shown() {
     let map = "../ORIGINALGAMEgame_map_y8.a3d";
     let mut view = ClassicView::load(map, None, NOW).expect("map");
+    // The more of the map is seen, the more shadows are.
+    let [x, y, height] = view.camera().pos;
+    view.set_camera([x, y, height], 45.0, 0.3, false);
     let unshaded = picture(&mut view);
     let pending = view.bake_shadows(1);
     assert!(pending > 0);
@@ -28,7 +31,6 @@ fn an_editor_can_look_at_and_change_what_is_shown() {
     assert_ne!(small, whole, "there is no minimap");
 
     // What is seen at a cell is there.
-    let [x, y, _] = view.camera().pos;
     let ground = view.ground([x, y]);
     let height = ground
         .mesh

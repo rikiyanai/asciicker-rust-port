@@ -16,23 +16,28 @@ const SIZES = [[80, 45], [160, 90]];
 const PICKS = [[0.5, 0.5], [0.2, 0.3], [0.7, 0.2], [0.4, 0.8], [0.9, 0.9]];
 
 if (process.argv[2] === "--run") {
-  await run(...process.argv.slice(3).map((file) => path.resolve(file)));
+  const [folder, map, meshes, out, ...place] = process.argv.slice(3);
+  await run(...[folder, map, meshes, out].map((file) => path.resolve(file)), place.map(Number));
 } else {
   compare(...process.argv.slice(2));
 }
 
 function compare(cpp, port, map, meshes = path.join(path.dirname(map), "meshes")) {
-  const [expected, found] = [cpp, port].map((folder) => {
+  const result = (folder, place = []) => {
     if (folder.endsWith(".json")) return JSON.parse(fs.readFileSync(folder));
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "compare-")), "frames.json");
     const script = fileURLToPath(import.meta.url);
     const inputs = [folder, map, meshes, out].map((file) => path.resolve(file));
-    const { status } = spawnSync(process.execPath, [script, "--run", ...inputs], { stdio: "inherit" });
+    const { status } = spawnSync(process.execPath, [script, "--run", ...inputs, ...place], { stdio: "inherit" });
     if (status !== 0) process.exit(1);
-    const result = JSON.parse(fs.readFileSync(out));
+    const frames = JSON.parse(fs.readFileSync(out));
     fs.rmSync(path.dirname(out), { recursive: true });
-    return result;
-  });
+    return frames;
+  };
+  const expected = result(cpp);
+  // The port starts on land if the map does not say where, C++ at 0, 0.
+  const { x, y } = expected.frames[0].answers[0];
+  const found = result(port, [x, y]);
   let [cells, differentCells, answers, differentAnswers] = [0, 0, 0, 0];
   for (const [i, frame] of expected.frames.entries()) {
     const other = found.frames[i];
@@ -71,7 +76,7 @@ function isSame(a, b) {
     keys.every((key) => isSame(a[key], b[key]));
 }
 
-async function run(folder, map, meshes, out) {
+async function run(folder, map, meshes, out, [homeX, homeY]) {
   const clock = performance.now.bind(performance);
   let time = 1000;
   performance.now = () => time;
@@ -104,6 +109,7 @@ async function run(folder, map, meshes, out) {
     while (call("ClassicBakeTerrainDark", "number", 512) > 0);
   });
   const home = json("ClassicGetCameraJson");
+  if (homeX !== undefined) Object.assign(home, { x: homeX, y: homeY });
   const frames = [];
   const look = (name, [width, height], view) => {
     call("ClassicSetCamera", null, view.x, view.y, view.z, view.yaw, view.zoom, view.perspective);
