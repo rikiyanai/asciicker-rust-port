@@ -225,10 +225,12 @@ mod tests {
 
         // The upper left key is q, the shift key is at the lower left.
         let areas = painter.areas(80);
+        // The keys overlap.
         let cell_of = |wanted| {
-            let area = areas.iter().find(|(key, _)| *key == wanted);
-            let [x, y, ..] = area.unwrap().1;
-            [x, y]
+            let mut cells = areas.iter().map(|(_, [x, y, ..])| [*x, *y]);
+            cells
+                .find(|&cell| painter.key_at(80, cell) == Some(wanted))
+                .unwrap()
         };
         for key in [(2, 0), (0, 0), (0, 0)] {
             for phase in [Phase::Begin, Phase::End] {

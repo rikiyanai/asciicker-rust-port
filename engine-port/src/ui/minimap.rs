@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use super::cells::{UiCells, color::BLACK};
 use super::data::{ActorKind, LocalVitals, MapMarker, MapMarkers, RemoteActor, RemoteActors};
 use super::{UiSet, UiState};
-use crate::asset_loader::akm_mesh::AkmMesh;
+use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex};
 use crate::asset_loader::constants::VISUAL_CELLS;
 use crate::render::WaterConfig;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
@@ -207,31 +207,34 @@ impl Minimap<'_> {
     /// The cells whose middle is below a mesh.
     fn footprint(&self, mesh: &AkmMesh, tm: &[f64; 16]) -> Cells {
         let mut covered = [false; (WIDTH * HEIGHT) as usize];
-        let scale = SCALE as f64;
-        for face in &mesh.faces {
-            // Corners relative to the player.
-            let corners = face.indices.map(|i| {
-                let v = &mesh.vertices[i as usize];
-                let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
-                let world = [0, 1]
-                    .map(|axis| tm[axis] * x + tm[4 + axis] * y + tm[8 + axis] * z + tm[12 + axis]);
-                match self.planet {
-                    Some(planet) => planet.way_to(world.map(|v| v as f32)).map(f64::from),
-                    None => [0, 1].map(|axis| world[axis] - self.local.pos[axis] as f64),
-                }
-            });
-            let range = |axis: usize, size: i32| {
-                let values = corners.map(|corner| corner[axis]);
-                let min = values.into_iter().fold(f64::INFINITY, f64::min);
-                let max = values.into_iter().fold(f64::NEG_INFINITY, f64::max);
-                let cell = |v: f64| (v / scale + CENTER[axis] as f64).floor() as i32;
-                cell(min).max(0)..=(cell(max) + 1).min(size - 1)
+        // In cells, with the middle of the lower left cell at zero.
+        let place = |v: &AkmVertex| {
+            let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
+            let world = [0, 1]
+                .map(|axis| tm[axis] * x + tm[4 + axis] * y + tm[8 + axis] * z + tm[12 + axis]);
+            let way = match self.planet {
+                Some(planet) => planet.way_to(world.map(|v| v as f32)).map(f64::from),
+                None => [0, 1].map(|axis| world[axis] - self.local.pos[axis] as f64),
             };
+            [0, 1].map(|axis| way[axis] / SCALE as f64 + CENTER[axis] as f64 - 0.5)
+        };
+        let vertices: Vec<_> = mesh.vertices.iter().map(place).collect();
+        for face in &mesh.faces {
+            let corners = face.indices.map(|i| vertices[i as usize]);
+            // Few of the triangles contain the middle of a cell.
+            let range = |axis: usize, size: i32| {
+                let [a, b, c] = corners.map(|corner| corner[axis]);
+                let first = a.min(b).min(c).ceil().max(0.0) as i32;
+                let last = a.max(b).max(c).floor().min((size - 1) as f64) as i32;
+                first..last + 1
+            };
+            let columns = range(0, WIDTH);
+            if columns.is_empty() {
+                continue;
+            }
             for y in range(1, HEIGHT) {
-                for x in range(0, WIDTH) {
-                    let middle = [(x - CENTER[0]) as f64, (y - CENTER[1]) as f64]
-                        .map(|v| v * scale + scale * 0.5);
-                    if is_in_triangle(middle, corners) {
+                for x in columns.clone() {
+                    if is_in_triangle([x as f64, y as f64], corners) {
                         covered[index([x, y])] = true;
                     }
                 }

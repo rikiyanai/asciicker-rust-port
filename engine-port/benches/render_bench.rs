@@ -139,6 +139,8 @@ fn main() {
                 continue;
             }
             world.insert_resource(grid.clone());
+            // The renderer takes its size from the cells.
+            world.insert_resource(AsciiCellGrid::new(width, height));
             world.resource_mut::<ShapeVectorConfig>().mode = mode;
 
             // Warm-up orbit doubles as the output-hash orbit.
@@ -148,6 +150,8 @@ fn main() {
                 schedule.run(&mut world);
                 hash_frame(&mut hash, &world);
             }
+            let cells = world.resource::<AsciiCellGrid>();
+            assert_eq!([cells.width, cells.height], [width, height]);
 
             let mut totals = Vec::with_capacity(ORBIT_FRAMES * MEASURED_ORBITS);
             let mut stages = [0u64; 5];

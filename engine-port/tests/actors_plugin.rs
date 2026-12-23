@@ -6,7 +6,7 @@ use asciicker_engine::actors::items::{HeldPreview, WorldItem, WorldItems};
 use asciicker_engine::actors::{Actor, ActorsPlugin, GameTick, LocalPlayer, sheets};
 use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::render::assembly::{MeshRegistry, poll_akm_meshes, poll_sprites};
+use asciicker_engine::render::assembly::poll_sprites;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::PlacedMeshes;
@@ -29,12 +29,11 @@ fn app() -> App {
     ))
     .insert_state(GameState::Playing)
     .init_resource::<SpriteRegistry>()
-    .init_resource::<MeshRegistry>()
     .init_resource::<RuntimeWorld>()
     .init_resource::<SpriteQueue>()
     .init_resource::<GameCamera>()
     .init_resource::<RenderConfig>()
-    .add_systems(Update, (poll_sprites, poll_akm_meshes));
+    .add_systems(Update, poll_sprites);
     app
 }
 
@@ -52,14 +51,12 @@ fn everything_an_actor_can_look_like_is_loaded() {
             .iter()
             .filter(|w| !sprites.contains_key(*w))
             .collect();
-        let meshes = &world.resource::<MeshRegistry>().loaded;
-        if missing.is_empty() && meshes.contains_key("legacy_yy_block_mesh.akm") {
+        if missing.is_empty() {
             break;
         }
         assert!(
             started.elapsed() < Duration::from_secs(60),
-            "missing {missing:?}, {} meshes",
-            meshes.len()
+            "missing {missing:?}"
         );
         std::thread::sleep(Duration::from_millis(5));
     }

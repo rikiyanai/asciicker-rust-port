@@ -344,7 +344,13 @@ mod tests {
 
     #[test]
     fn the_original_map_is_complete_and_starts_on_land() {
-        let LoadedMap { terrain, map, .. } = load(None, StartOptions::default());
+        let LoadedMap {
+            terrain,
+            map,
+            meshes,
+            ..
+        } = load(None, StartOptions::default());
+        assert!(meshes.loaded.contains_key("legacy_yy_block_mesh.akm"));
         assert_eq!(map.start.pos[..2], [0.0, 0.0]);
         assert_eq!(map.data.player_start, Some(map.start));
         assert_eq!(map.data.enemy_generators.len(), 26);
