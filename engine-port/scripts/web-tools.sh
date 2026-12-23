@@ -21,7 +21,7 @@ build_wasm() {
     ${WEB_TARGET_DIR:+--target-dir "$WEB_TARGET_DIR"}
   "$bindgen" --target "$kind" --no-typescript --out-dir "$out" --out-name "$name" \
     "${WEB_TARGET_DIR:-target}/$target/web/$binary.wasm"
-  "${WASM_OPT:-wasm-opt}" -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
+  "${WASM_OPT:-wasm-opt}" -Os --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue \
     "$out/${name}_bg.wasm" -o "$out/${name}_bg.wasm"
 }

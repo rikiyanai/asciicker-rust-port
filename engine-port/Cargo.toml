@@ -92,8 +92,15 @@ opt-level = 0
 opt-level = 3
 lto = true
 
-# For browsers, see scripts/build-web.sh.
+# For browsers, see scripts/build-web.sh. Small, but fast where the picture is computed.
 [profile.web]
 inherits = "release"
+opt-level = "s"
 codegen-units = 1
 strip = "debuginfo"
+
+[profile.web.package.asciicker-engine]
+opt-level = 3
+
+[profile.web.package.asciicker-sim]
+opt-level = 3
