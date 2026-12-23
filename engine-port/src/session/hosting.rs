@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use asciicker_sim::a3d::Geometry;
 use asciicker_sim::map_data::MapData;
 use asciicker_sim::movement::Surroundings;
 use asciicker_sim::movement::spherical::Sphere;
@@ -17,7 +18,7 @@ use asciicker_sim::transport::{
 };
 
 use crate::asset_loader::constants::VISUAL_CELLS;
-use crate::cli::{LaunchOptions, WorldGeometry};
+use crate::cli::LaunchOptions;
 use crate::maps::MapChoice;
 use crate::maps::load::{Progress, load_map};
 use crate::physics::environment::MapSurroundings;
@@ -27,10 +28,10 @@ use crate::terrain::RuntimeTerrain;
 pub struct Rules(ServerConfig);
 
 impl Rules {
-    pub fn new(max_players: u8, options: &LaunchOptions, terrain: &RuntimeTerrain) -> Self {
-        let sphere = match options.world_geometry {
-            WorldGeometry::Euclidean => None,
-            WorldGeometry::Spherical => {
+    pub fn new(max_players: u8, fly: bool, geometry: Geometry, terrain: &RuntimeTerrain) -> Self {
+        let sphere = match geometry {
+            Geometry::Flat => None,
+            Geometry::Spherical => {
                 let mut patches = Vec::with_capacity(terrain.patch_count);
                 terrain.for_each_patch(|patch| {
                     let corner = [patch.x, patch.y].map(|p| p * VISUAL_CELLS as i32);
@@ -44,7 +45,7 @@ impl Rules {
             max_players,
             contract: Contract::numabe(),
             sphere,
-            fly: options.fly,
+            fly,
         })
     }
 
@@ -94,7 +95,12 @@ pub fn run(options: &LaunchOptions) -> Result<(), String> {
     let surroundings = MapSurroundings::new(&loaded.terrain, &loaded.world, &loaded.meshes);
     let transport = listen(options.port, options.max_players)?;
     let address = transport.local_addr();
-    let rules = Rules::new(options.max_players, options, &loaded.terrain);
+    let rules = Rules::new(
+        options.max_players,
+        options.fly,
+        loaded.map.geometry,
+        &loaded.terrain,
+    );
     let mut server = rules.serve(
         &loaded.map.data,
         Arc::new(surroundings),

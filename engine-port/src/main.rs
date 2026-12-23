@@ -13,14 +13,14 @@ use asciicker_engine::commands;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
 use asciicker_engine::input::InputPlugin;
+use asciicker_engine::maps::{MapChoice, MapPlugin};
 use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
-use asciicker_engine::render::assembly::register_repo_asset_source;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::screenshot::ScreenshotPlugin;
 use asciicker_engine::session::{SessionPlugin, hosting};
-use asciicker_engine::settings::SettingsPlugin;
+use asciicker_engine::settings::{Settings, SettingsPlugin};
 use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
 use asciicker_engine::terrain::TerrainPlugin;
 use asciicker_engine::ui::UiPlugin;
@@ -71,7 +71,6 @@ fn main() -> ExitCode {
 
 fn play(options: LaunchOptions) -> Result<AppExit, String> {
     let mut app = App::new();
-    register_repo_asset_source(&mut app);
     let assets = AssetPlugin {
         // Maps may lie anywhere.
         unapproved_path_mode: UnapprovedPathMode::Allow,
@@ -108,7 +107,8 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         },
         _ => Session::Single,
     };
-    app.insert_resource(options.clone())
+    app.insert_resource(MapChoice::from(&options))
+        .insert_resource(options.clone())
         .insert_resource(session);
     // IMPORTANT: Each plugin is registered independently.
     // None of these plugins add each other as sub-plugins.
@@ -118,6 +118,7 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
     app.add_plugins((
         FrameTimeDiagnosticsPlugin::default(),
         AssetLoaderPlugin,
+        MapPlugin,
         WorldPlugin,
         TerrainPlugin,
         CpuRasterizerPlugin,
@@ -130,6 +131,9 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         ScreenshotPlugin,
         (InputPlugin, UiPlugin, settings),
     ));
+    if let Some(skin) = &options.skin {
+        app.world_mut().resource_mut::<Settings>().skin = skin.clone();
+    }
     if options.observe.is_some() {
         app.add_plugins(ObservePlugin);
     } else if options.terminal {

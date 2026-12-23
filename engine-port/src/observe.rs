@@ -6,16 +6,16 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 use bevy::app::AppExit;
-use bevy::asset::LoadState;
 use bevy::prelude::*;
 use bevy::time::Real;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cli::{LaunchOptions, ObserveOptions, WorldGeometry};
+use crate::maps::MapStatus;
+use crate::maps::trains::Trains;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::WaterConfig;
-use crate::render::assembly::AssemblyState;
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::screenshot::{Scene, decimals, inverse_length, world_is_loaded, write_json, write_xp};
@@ -46,10 +46,6 @@ struct ViewLight {
     ambience: f32,
 }
 
-/// The states of the trains for the files, a JSON array.
-#[derive(Resource)]
-pub struct ObservedTrains(pub Value);
-
 pub struct ObservePlugin;
 
 impl Plugin for ObservePlugin {
@@ -62,7 +58,6 @@ impl Plugin for ObservePlugin {
                 ascii_height: layout.grid[1],
             })
             .insert_resource(AsciiCellGrid::new(layout.grid[0], layout.grid[1]))
-            .insert_resource(ObservedTrains(json!([])))
             .add_systems(Startup, read_view)
             .add_systems(Update, stop_without_map)
             .add_systems(
@@ -98,13 +93,8 @@ fn read_view(
     }
 }
 
-fn stop_without_map(
-    assembly: Res<AssemblyState>,
-    assets: Res<AssetServer>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    let map = assembly.a3d_handle.as_ref();
-    if let Some(LoadState::Failed(error)) = map.map(|map| assets.load_state(map)) {
+fn stop_without_map(status: Res<MapStatus>, mut exit: MessageWriter<AppExit>) {
+    if let MapStatus::Failed(error) = &*status {
         eprintln!("The map can not be loaded: {error}");
         exit.write(AppExit::error());
     }
@@ -145,7 +135,7 @@ struct Progress {
 fn write_pictures(
     scene: Scene,
     layout: Res<CellLayout>,
-    trains: Res<ObservedTrains>,
+    trains: Res<Trains>,
     time: Res<Time<Real>>,
     mut progress: Local<Progress>,
     mut exit: MessageWriter<AppExit>,
@@ -164,7 +154,7 @@ fn write_pictures(
             return;
         }
     }
-    let result = write_picture(observe, progress.written, &scene, &layout, &trains.0);
+    let result = write_picture(observe, progress.written, &scene, &layout, &trains.states());
     progress.written += 1;
     match result {
         Err(error) => {

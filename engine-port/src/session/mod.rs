@@ -9,6 +9,7 @@ mod view;
 
 use std::sync::Arc;
 
+use asciicker_sim::a3d::Geometry;
 use asciicker_sim::client::{ClientSession, Connect, Ending, News, Phase};
 use asciicker_sim::protocol::{Contract, RefuseReason};
 use asciicker_sim::server::Server;
@@ -19,7 +20,7 @@ use bevy::prelude::*;
 
 use crate::cli::{LaunchOptions, WorldGeometry};
 use crate::game::state::GameState;
-use crate::maps::{CurrentMap, MapChoice, is_ready};
+use crate::maps::{CurrentMap, MapChoice, MapStatus, is_ready};
 use crate::physics::environment::MapSurroundings;
 use crate::render::assembly::MeshRegistry;
 use crate::settings::Settings;
@@ -43,6 +44,7 @@ impl Plugin for SessionPlugin {
             .add_systems(
                 Update,
                 (
+                    stop_without_map.run_if(in_state(GameState::Loading)),
                     start.run_if(in_state(GameState::Loading).and(is_ready)),
                     control::send,
                     update,
@@ -133,10 +135,21 @@ fn stop(mut game: ResMut<Game>, mut choice: ResMut<MapChoice>) {
     }
 }
 
+fn stop_without_map(status: Res<MapStatus>, mut exit: Exit) {
+    if let MapStatus::Failed(error) = &*status {
+        exit.to_menu(error.clone());
+    }
+}
+
 fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
     // A changed choice is loaded in the next frame.
     if game.0.is_some() || map.choice.is_changed() {
         return;
+    }
+    if wishes.options.world_geometry == WorldGeometry::Spherical
+        && map.current.geometry == Geometry::Flat
+    {
+        return exit.to_menu("This map is not spherical.".to_string());
     }
     let surroundings = Arc::new(MapSurroundings::new(&map.terrain, &map.world, &map.meshes));
     match wishes.open(&map, &surroundings) {
@@ -162,7 +175,7 @@ impl Wishes<'_> {
         surroundings: &Arc<MapSurroundings>,
     ) -> Result<(Option<Server>, ClientSession), String> {
         let serve = |max_players, transport| {
-            let rules = Rules::new(max_players, &self.options, &map.terrain);
+            let rules = Rules::new(max_players, self.options.fly, map.current.geometry, &map.terrain);
             Some(rules.serve(&map.current.data, surroundings.clone(), transport))
         };
         match &*self.session {
@@ -238,11 +251,12 @@ impl Exit<'_> {
 fn follow_phase(
     mut game: ResMut<Game>,
     state: Res<State<GameState>>,
+    map: Option<Res<CurrentMap>>,
     mut wishes: Wishes,
     mut exit: Exit,
     mut is_older_contract_tried: Local<bool>,
 ) {
-    let Some(running) = &mut game.0 else {
+    let (Some(running), Some(map)) = (&mut game.0, map) else {
         return;
     };
     // There are servers of two C++ programs.
@@ -256,7 +270,7 @@ fn follow_phase(
         return;
     }
     let ending = match running.client.phase() {
-        Phase::Joined | Phase::Playing if !has_same_geometry(&running.client, &wishes.options) => {
+        Phase::Joined | Phase::Playing if !has_same_geometry(&running.client, map.geometry) => {
             "The world of this server is curved in another way.".to_string()
         }
         Phase::Playing => {
@@ -287,9 +301,8 @@ fn is_wrong_contract(phase: &Phase) -> bool {
         if *reason == RefuseReason::ContractVersion as u8)
 }
 
-/// C++ clients leave a server whose world has not the geometry they were started for.
-fn has_same_geometry(client: &ClientSession, options: &LaunchOptions) -> bool {
+fn has_same_geometry(client: &ClientSession, geometry: Geometry) -> bool {
     let curvature = client.joined().and_then(|joined| joined.curvature.as_ref());
     let is_spherical = curvature.is_some_and(|curvature| curvature.kind != 0);
-    is_spherical == (options.world_geometry == WorldGeometry::Spherical)
+    is_spherical == (geometry == Geometry::Spherical)
 }

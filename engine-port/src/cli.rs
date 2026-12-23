@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use bevy::prelude::Resource;
 
-use crate::render::assembly::default_map_file;
+use crate::maps::{StartOptions, default_map_file};
 
 pub const USAGE: &str = "\
 Asciicker
@@ -79,15 +79,6 @@ pub enum CellSize {
     Pixels(u32),
     /// The font that divides the window into about 120x75 cells.
     FitWindow,
-}
-
-/// Where the game starts. `None` leaves it to the map or the defaults.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct StartOptions {
-    pub pos: [Option<f32>; 3],
-    pub yaw: Option<f32>,
-    pub dir: Option<f32>,
-    pub water: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

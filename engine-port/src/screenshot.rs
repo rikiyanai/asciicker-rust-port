@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use crate::cli::LaunchOptions;
 use crate::commands::install_dir;
 use crate::game::state::GameState;
+use crate::maps::MapStatus;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::output::capture::write_shot_xp;
 use crate::render::WaterConfig;
-use crate::render::assembly::{AssemblyState, MeshRegistry};
 use crate::render::camera::GameCamera;
 use crate::render::sprite_atlas::SpriteRegistry;
 use crate::ui::data::LocalVitals;
@@ -34,13 +34,11 @@ impl Plugin for ScreenshotPlugin {
 /// `Update`.
 pub fn world_is_loaded(
     state: Res<State<GameState>>,
-    assembly: Res<AssemblyState>,
-    meshes: Res<MeshRegistry>,
+    map: Res<MapStatus>,
     sprites: Res<SpriteRegistry>,
 ) -> bool {
     *state.get() == GameState::Playing
-        && assembly.assembled
-        && meshes.meshes.is_empty()
+        && matches!(*map, MapStatus::Ready)
         && sprites.pending.is_empty()
 }
 

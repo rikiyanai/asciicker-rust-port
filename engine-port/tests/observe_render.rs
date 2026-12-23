@@ -6,7 +6,7 @@ use std::process::Command;
 
 use asciicker_engine::asset_loader::a3d_terrain::parse_terrain_section;
 use asciicker_engine::asset_loader::constants::HEIGHT_SCALE;
-use asciicker_engine::render::assembly::default_map_file;
+use asciicker_engine::maps::default_map_file;
 use asciicker_engine::terrain::RuntimeTerrain;
 use serde_json::{Value, json};
 

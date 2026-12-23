@@ -2,11 +2,11 @@
 #
 # build_engine RUNTIME ENGINE OUT RECORDER [EXTRA_SOURCE...]
 #   ENGINE  "top" for engine/ or "numabe" for numabe/engine/, which players install
-#   Links RECORDER with them to OUT/record. Objects in OUT are used again.
+#   Needs $here, the folder of this file. Links RECORDER with them to OUT/record. Objects in OUT are used again.
 build_engine() (
   local root=$1 engine=$2 out=$3 recorder=$4
   shift 4
-  local flags=(-O2 -w -DGAME -DPURE_TERM -D_USE_MATH_DEFINES
+  local flags=(-O2 -w -DGAME -DPURE_TERM -D_USE_MATH_DEFINES -include "$here/stable_qsort.h"
     -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver)
   local sources=(
     engine/{a3d_load_context,enemy_recolor_palette,enemygen,font1,physics,rgba8,sprite,sprite_registry,terrain}.cpp
@@ -20,10 +20,8 @@ build_engine() (
   if [ "$engine" = numabe ]; then
     root=$root/numabe
     flags+=(-DNUMABE -DASCIICKER_RENDERER_CLASSIC_CP437=1)
-    sources+=(engine/{classic_train,world_s3}.cpp engine/render/{render_s3,render_s3_gpu_terrain}.cpp
+    sources+=(engine/world_s3.cpp engine/render/{render_s3,render_s3_gpu_terrain}.cpp
       apps/classic-runtime/classic_product_adapter.cpp)
-  else
-    sources+=(engine/render_glyph_sidecar_noop.cpp)
   fi
   mkdir -p "$out"
   cd "$root"

@@ -14,8 +14,9 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowMode};
 
-use crate::game::state::{GameState, LoadingProgress};
+use crate::game::state::GameState;
 use crate::input::{Action, Gamepad, Switch, UiState};
+use crate::maps::{MapChoice, MapEntry, MapStatus, available_maps};
 use crate::settings::{MAX_NAME, Settings};
 use crate::system_sets::CharacterSet;
 use crate::window::DisplayCommand;
@@ -73,6 +74,35 @@ impl Default for Menus {
     }
 }
 
+/// The maps to choose from.
+#[derive(Resource)]
+struct Maps {
+    entries: Vec<MapEntry>,
+    titles: Vec<String>,
+    /// Loaded when the next game begins.
+    chosen: Option<usize>,
+}
+
+impl Default for Maps {
+    fn default() -> Self {
+        let entries = available_maps();
+        Self {
+            titles: entries.iter().map(|entry| entry.title.clone()).collect(),
+            entries,
+            chosen: None,
+        }
+    }
+}
+
+impl Maps {
+    /// The entry to mark, or one behind the last if the map comes from the command line.
+    fn chosen(&self, choice: &MapChoice) -> usize {
+        let is_loaded = |entry: &MapEntry| entry.map == choice.map;
+        let loaded = || self.entries.iter().position(is_loaded);
+        self.chosen.or_else(loaded).unwrap_or(self.entries.len())
+    }
+}
+
 pub struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
@@ -82,6 +112,9 @@ impl Plugin for MenuPlugin {
             .init_resource::<MenuNotice>()
             .init_resource::<Settings>()
             .init_resource::<Menus>()
+            .init_resource::<Maps>()
+            .init_resource::<MapChoice>()
+            .init_resource::<MapStatus>()
             .init_resource::<Background>()
             .init_resource::<KeyboardPainter>()
             .init_resource::<Logo>()
@@ -101,6 +134,7 @@ impl Plugin for MenuPlugin {
             .add_systems(OnEnter(GameState::Playing), |mut game: ResMut<HasGame>| {
                 game.0 = true;
             })
+            .add_systems(OnEnter(GameState::Loading), take_map)
             .add_systems(PreUpdate, lead_input.before(CharacterSet::PreUpdateInput))
             .add_systems(
                 Update,
@@ -113,6 +147,17 @@ impl Plugin for MenuPlugin {
                     .chain(),
             )
             .add_systems(PostUpdate, paint.in_set(UiSet::Menu));
+    }
+}
+
+/// The new game is on the chosen map.
+fn take_map(mut maps: ResMut<Maps>, mut choice: ResMut<MapChoice>) {
+    let Some(chosen) = maps.chosen.take() else {
+        return;
+    };
+    let map = &maps.entries[chosen].map;
+    if choice.map != *map {
+        choice.map = map.clone();
     }
 }
 
@@ -132,6 +177,8 @@ struct Entries<'w, 's> {
     state: Res<'w, State<GameState>>,
     has_game: Res<'w, HasGame>,
     settings: ResMut<'w, Settings>,
+    maps: ResMut<'w, Maps>,
+    choice: Res<'w, MapChoice>,
     ui: ResMut<'w, UiState>,
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
 }
@@ -141,8 +188,8 @@ impl Entries<'_, '_> {
         let window = self.window.single();
         let facts = Facts {
             has_game: self.has_game.0,
-            maps: &[],
-            map: 0,
+            maps: &self.maps.titles,
+            map: self.maps.chosen(&self.choice),
             is_fullscreen: window.is_ok_and(|window| window.mode != WindowMode::Windowed),
             is_first_person: self.ui.first_person,
             settings: &self.settings,
@@ -311,7 +358,7 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
             entries.ui.menu = false;
             effects.next_state.set(GameState::MainMenu);
         }
-        Command::ChooseMap(_) => {}
+        Command::ChooseMap(map) => entries.maps.chosen = Some(map),
         Command::ChooseSkin(skin) => settings.skin = skin.into(),
         Command::ZoomIn => {
             effects.display.write(DisplayCommand::ZoomIn);
@@ -373,7 +420,7 @@ fn paint(
     mut painters: Painters,
     entries: Entries,
     notice: Res<MenuNotice>,
-    progress: Option<Res<LoadingProgress>>,
+    map: Res<MapStatus>,
     time: Res<Time<Real>>,
 ) {
     let menus = &mut *menus;
@@ -409,11 +456,7 @@ fn paint(
         }
         GameState::Loading => {
             painters.logo.paint(&mut cells);
-            let progress = progress.map_or(0.0, |progress| match progress.items_total {
-                0 => (3 - progress.stage.min(3)) as f32 / 3.0,
-                total => progress.items_loaded as f32 / total as f32,
-            });
-            paint_loading(&mut cells, &painters.font, progress);
+            paint_loading(&mut cells, &painters.font, map.progress());
         }
     }
 }

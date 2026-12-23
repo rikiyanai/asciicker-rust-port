@@ -22,7 +22,6 @@ use crate::render::terrain_shader::render_patches;
 use crate::render::types::AnsiCell;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
-use crate::world::bsp::VisibleInstance;
 use crate::world::instance::RuntimeInstance;
 
 /// Render the world mirrored about the water plane into the water area.
@@ -56,18 +55,14 @@ pub fn render_water_reflections(
         true,
     );
 
-    let camera_pos = camera.pos.map(f64::from);
     let meshes: Vec<_> = world
-        .query_visible(&planes, camera_pos)
+        .query_visible(&planes)
         .into_iter()
-        .filter_map(|visible| {
-            let VisibleInstance::Mesh(id) = visible else {
-                return None;
-            };
-            let RuntimeInstance::Mesh { mesh_id, tm, .. } = world.instances.get(id.0)? else {
-                return None;
-            };
-            Some((mesh_registry.loaded.get(mesh_id)?, tm))
+        .filter_map(|instance| match instance {
+            RuntimeInstance::Mesh { mesh_id, tm, .. } => {
+                Some((mesh_registry.loaded.get(mesh_id)?, tm))
+            }
+            _ => None,
         })
         .chain(placed.iter().copied())
         .collect();

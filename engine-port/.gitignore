@@ -3,3 +3,4 @@
 *.akm
 # Fetched by scripts/fetch_assets.sh and scripts/fetch_numabe.sh
 /assets/a3d/
+/assets/meshes/tokyu/
