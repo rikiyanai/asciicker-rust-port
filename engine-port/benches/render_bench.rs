@@ -20,6 +20,7 @@ use std::time::Instant;
 use asciicker_engine::asset_loader::a3d_terrain::{parse_material_section, parse_terrain_section};
 use asciicker_engine::asset_loader::a3d_world::parse_world_section;
 use asciicker_engine::asset_loader::akm_mesh::parse_akm;
+use asciicker_engine::asset_loader::constants::HEIGHT_SCALE;
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
 use asciicker_engine::render::assembly::{MeshRegistry, RuntimeMaterials, convert_material_table};
@@ -106,9 +107,9 @@ fn build_world() -> World {
 fn set_frame(world: &mut World, [x, y]: [f32; 2], frame: usize) {
     let z = world
         .resource::<RuntimeTerrain>()
-        .get_patch_at(x as i32, y as i32)
-        .expect("scene must be on terrain")
-        .height[2][2] as f32;
+        .interpolate_height(x as f64, y as f64)
+        .expect("scene must be on terrain") as f32
+        * HEIGHT_SCALE as f32;
     let config = world.resource::<RenderConfig>();
     let (dw, dh) = (config.sample_width() as f64, config.sample_height() as f64);
     let mut camera = world.resource_mut::<GameCamera>();

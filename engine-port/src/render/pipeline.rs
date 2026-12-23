@@ -425,9 +425,10 @@ pub fn camera_terrain_init_system(
     }
     *initialized = true;
 
-    // Find the patch at camera's (x,y) or nearest patch
-    let cam_x = camera.pos[0] as i32;
-    let cam_y = camera.pos[1] as i32;
+    // Find the patch at camera's (x,y) or nearest patch (patches are VISUAL_CELLS wide)
+    let cells = crate::asset_loader::constants::VISUAL_CELLS as f32;
+    let cam_x = (camera.pos[0] / cells).floor() as i32;
+    let cam_y = (camera.pos[1] / cells).floor() as i32;
 
     let height = if let Some(patch) = terrain.get_patch_at(cam_x, cam_y) {
         // Use center height vertex of the patch
@@ -437,8 +438,8 @@ pub fn camera_terrain_init_system(
         let mut best_height = 0u16;
         let mut best_dist = f64::MAX;
         terrain.for_each_patch(|patch| {
-            let dx = patch.x as f64 - camera.pos[0] as f64;
-            let dy = patch.y as f64 - camera.pos[1] as f64;
+            let dx = ((patch.x as f32 + 0.5) * cells - camera.pos[0]) as f64;
+            let dy = ((patch.y as f32 + 0.5) * cells - camera.pos[1]) as f64;
             let d = dx * dx + dy * dy;
             if d < best_dist {
                 best_dist = d;

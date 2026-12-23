@@ -167,8 +167,9 @@ fn teleport_to_terrain_system(
             let mut best_z = 0.0f32;
             let mut best_dist = f64::MAX;
             terrain.for_each_patch(|patch| {
-                let dx = patch.x as f64 - x as f64;
-                let dy = patch.y as f64 - y as f64;
+                let cells = crate::asset_loader::constants::VISUAL_CELLS as f64;
+                let dx = (patch.x as f64 + 0.5) * cells - x as f64;
+                let dy = (patch.y as f64 + 0.5) * cells - y as f64;
                 let d = dx * dx + dy * dy;
                 if d < best_dist {
                     best_dist = d;

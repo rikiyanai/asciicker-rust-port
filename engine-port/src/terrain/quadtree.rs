@@ -5,7 +5,7 @@
 //! elimination.
 
 use crate::asset_loader::a3d_terrain::TerrainPatch;
-use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::asset_loader::constants::{HEIGHT_SCALE, VISUAL_CELLS};
 
 use super::patch_runtime::RuntimePatch;
 
@@ -288,13 +288,12 @@ pub fn query_terrain_frustum<F>(
 ) where
     F: FnMut(&RuntimePatch),
 {
-    // Compute AABB in camera-pos-space (same as frustum planes).
-    // Frustum planes are in pos-space: inv(view_tm) divided by HEIGHT_CELLS.
-    // Patch coordinate bx maps directly to pos-space x (since world vertex
-    // x = bx * HEIGHT_CELLS, divided by HEIGHT_CELLS = bx).
-    let size = (1i32 << level) as f64;
-    let x0 = bx as f64;
-    let y0 = by as f64;
+    // AABB in camera-pos-space (same as the frustum planes), where a patch is
+    // VISUAL_CELLS wide. Matches C++ QueryTerrain: origin `x * VISUAL_CELLS`,
+    // size `VISUAL_CELLS << level`.
+    let size = (VISUAL_CELLS << level) as f64;
+    let x0 = bx as f64 * VISUAL_CELLS as f64;
+    let y0 = by as f64 * VISUAL_CELLS as f64;
     let x1 = x0 + size;
     let y1 = y0 + size;
 
@@ -395,9 +394,10 @@ pub fn query_terrain_ray<F>(
 where
     F: FnMut(&RuntimePatch, f64) -> Option<f64>,
 {
-    let size = (1i32 << level) as f64;
-    let x0 = bx as f64;
-    let y0 = by as f64;
+    // World units, matching RuntimePatch::ray_intersect: a patch is VISUAL_CELLS wide.
+    let size = (VISUAL_CELLS << level) as f64;
+    let x0 = bx as f64 * VISUAL_CELLS as f64;
+    let y0 = by as f64 * VISUAL_CELLS as f64;
     let x1 = x0 + size;
     let y1 = y0 + size;
 
@@ -656,10 +656,10 @@ mod tests {
         // Plane elimination: planes that fully contain a node should be
         // removed from the child test set. We verify by checking that
         // partial overlap produces correct count.
-        // AABB is now in pos-space: patch(0,*) covers [0..1), patch(1,*) covers [1..2)
-        // Plane: x <= 0.5 should include only left column (partial overlap on patch 0)
+        // AABB is in pos-space: patch(0,*) covers [0..8), patch(1,*) covers [8..16)
+        // Plane: x <= 4 should include only left column (partial overlap on patch 0)
         let planes = [
-            [-1.0, 0.0, 0.0, 0.5],     // -x + 0.5 >= 0 -> x <= 0.5
+            [-1.0, 0.0, 0.0, 4.0],     // -x + 4 >= 0 -> x <= 4
             [0.0, 1.0, 0.0, 10000.0],  // always true
             [0.0, -1.0, 0.0, 10000.0], // always true
             [0.0, 0.0, 1.0, 10000.0],  // always true
@@ -673,8 +673,8 @@ mod tests {
             });
         }
 
-        // Only patches at x=0 should be visible (AABB [0,1) overlaps x<=0.5)
-        // Patches at x=1 have AABB [1,2) entirely outside x<=0.5
+        // Only patches at x=0 should be visible (AABB [0,8) overlaps x<=4)
+        // Patches at x=1 have AABB [8,16) entirely outside x<=4
         for &(px, _py) in &visible {
             assert_eq!(px, 0, "Only patches at x=0 should be visible, got x={}", px);
         }
@@ -697,14 +697,14 @@ mod tests {
         ];
         let (root, level, bx, by) = build_quadtree(&patches);
 
-        // Frustum covering only top-left: x <= 0.5, y <= 0.5
-        // AABB is in pos-space: Patch(0,0) covers [0..1)x[0..1)
-        // Patch(1,0) covers [1..2)x[0..1) -> outside (x>0.5)
-        // Patch(0,1) covers [0..1)x[1..2) -> outside (y>0.5)
-        // Patch(1,1) covers [1..2)x[1..2) -> outside
+        // Frustum covering only top-left: x <= 4, y <= 4
+        // AABB is in pos-space: Patch(0,0) covers [0..8)x[0..8)
+        // Patch(1,0) covers [8..16)x[0..8) -> outside (x>4)
+        // Patch(0,1) covers [0..8)x[8..16) -> outside (y>4)
+        // Patch(1,1) covers [8..16)x[8..16) -> outside
         let planes = [
-            [-1.0, 0.0, 0.0, 0.5],     // x <= 0.5
-            [0.0, -1.0, 0.0, 0.5],     // y <= 0.5
+            [-1.0, 0.0, 0.0, 4.0],     // x <= 4
+            [0.0, -1.0, 0.0, 4.0],     // y <= 4
             [0.0, 0.0, 1.0, 10000.0],  // z always inside
             [0.0, 0.0, -1.0, 10000.0], // z always inside
         ];

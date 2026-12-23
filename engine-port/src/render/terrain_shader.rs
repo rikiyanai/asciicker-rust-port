@@ -77,6 +77,13 @@ impl RasterShader for TerrainShader {
     }
 }
 
+/// Width of one patch in render-space units.
+///
+/// C++ passes `patch_index * VISUAL_CELLS` as `x` to `RenderPatch` (terrain.cpp
+/// `QueryTerrain`), which then computes `vx = x * HEIGHT_CELLS + dx * VISUAL_CELLS`.
+/// Neighbouring patches therefore share their edge vertices.
+const PATCH_STRIDE: i32 = (VISUAL_CELLS * HEIGHT_CELLS) as i32;
+
 /// Rasterize a terrain patch into the sample buffer.
 ///
 /// Triangulates the HEIGHT_CELLS x HEIGHT_CELLS grid (5x5 vertices, 4x4 quads)
@@ -130,10 +137,9 @@ pub fn render_patch(
             let (h00, h10, h01, h11) = (h00_raw, h10_raw, h01_raw, h11_raw);
 
             // Compute world-space vertex positions.
-            // C++ formula: vx = x * HEIGHT_CELLS + dx * VISUAL_CELLS (render.cpp:1723)
-            // Each height vertex is VISUAL_CELLS apart; patch offset is HEIGHT_CELLS.
-            let base_x = (patch_x * HEIGHT_CELLS as i32 + hx as i32 * VISUAL_CELLS as i32) as f64;
-            let base_y = (patch_y * HEIGHT_CELLS as i32 + hy as i32 * VISUAL_CELLS as i32) as f64;
+            // Height vertices are VISUAL_CELLS apart; patches are PATCH_STRIDE apart.
+            let base_x = (patch_x * PATCH_STRIDE + hx as i32 * VISUAL_CELLS as i32) as f64;
+            let base_y = (patch_y * PATCH_STRIDE + hy as i32 * VISUAL_CELLS as i32) as f64;
             let step = VISUAL_CELLS as f64;
 
             // Look up material from visual grid
@@ -339,8 +345,8 @@ fn draw_patch_grid_cross(
 
     let world_vertex = |vx: usize, vy: usize| -> (f64, f64, f64) {
         (
-            (patch_x * HEIGHT_CELLS as i32 + vx as i32 * VISUAL_CELLS as i32) as f64,
-            (patch_y * HEIGHT_CELLS as i32 + vy as i32 * VISUAL_CELLS as i32) as f64,
+            (patch_x * PATCH_STRIDE + vx as i32 * VISUAL_CELLS as i32) as f64,
+            (patch_y * PATCH_STRIDE + vy as i32 * VISUAL_CELLS as i32) as f64,
             patch.height[vy][vx] as f64 + lift,
         )
     };
@@ -625,8 +631,8 @@ mod tests {
         let buf_h: i32 = 184;
         let mut buf = vec![Sample::clear_state(); (buf_w * buf_h) as usize];
 
-        // Render patch at grid (0, 15) — near the camera
-        render_patch(&mut buf, buf_w, buf_h, &patch, 0, 15, &camera, None, true);
+        // Render patch (0, 1): world y 8..16, under the camera at y = 15
+        render_patch(&mut buf, buf_w, buf_h, &patch, 0, 1, &camera, None, true);
 
         let non_clear = buf
             .iter()
@@ -634,10 +640,8 @@ mod tests {
             .count();
 
         // Debug: print first 4 sub-quad vertices
-        let hc = HEIGHT_CELLS;
-        let vc = VISUAL_CELLS;
-        let base_x = (0 * hc as i32 + 0 * vc as i32) as f64;
-        let base_y = (15 * hc as i32 + 0 * vc as i32) as f64;
+        let base_x = 0.0;
+        let base_y = PATCH_STRIDE as f64;
         let sv00 = transform_vertex([base_x, base_y, 100.0], &camera.view_tm);
         let sv10 = transform_vertex([base_x + 4.0, base_y, 100.0], &camera.view_tm);
         let sv01 = transform_vertex([base_x, base_y + 4.0, 100.0], &camera.view_tm);
@@ -662,7 +666,7 @@ mod tests {
 
         assert!(
             non_clear > 0,
-            "Patch at (0,15) with real camera should produce samples, got {} non-clear out of {}",
+            "Patch (0,1) with real camera should produce samples, got {} non-clear out of {}",
             non_clear,
             buf.len()
         );
