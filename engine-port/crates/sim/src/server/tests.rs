@@ -1,0 +1,383 @@
+//! What the recordings of the C++ server do not show: the socket code around it, and the rules
+//! that this port has of its own.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::{Rng, Server, ServerConfig};
+use crate::catalog::{self, SKINS, profile_id};
+use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
+use crate::movement::spherical::Sphere;
+use crate::movement::testing::Flat;
+use crate::protocol::{
+    ClientMessage, Contract, ItemAction, ItemChange, Joined, NPC_ID_BASE, RefuseReason,
+    ServerMessage, Snapshot, item_action, item_change, snapshot_state,
+};
+
+use crate::transport::{
+    ClientEvent, ClientTransport, Closed, Delivery, Health, MemoryClient, MemoryConnector,
+    MemoryServer, ServerEvent, ServerTransport,
+};
+
+const START: [f32; 3] = [10.5, 20.5, 100.0];
+
+fn map() -> MapData {
+    MapData {
+        player_start: Some(PlayerStart {
+            pos: START,
+            yaw: 0.0,
+            dir: 0.0,
+        }),
+        ..MapData::default()
+    }
+}
+
+fn config() -> ServerConfig {
+    ServerConfig {
+        max_players: 4,
+        contract: Contract::numabe(),
+        sphere: None,
+        fly: false,
+    }
+}
+
+fn start(config: ServerConfig, map: MapData) -> (Server, MemoryConnector) {
+    let transport = MemoryServer::new(config.max_players.into());
+    let connector = transport.connector();
+    let transport = Box::new(transport);
+    let server = Server::new(config, map, Arc::new(Flat(100)), transport, Rng::new(1));
+    (server, connector)
+}
+
+struct Client(MemoryClient);
+
+impl Client {
+    fn join(connector: &MemoryConnector, name: &str, skin: &str) -> Self {
+        let request = Contract::numabe().join_request(name, skin);
+        let mut client = Self(connector.connect());
+        client.send(ClientMessage::Join(Box::new(request)));
+        client
+    }
+
+    fn send(&mut self, message: ClientMessage) {
+        assert!(self.0.send(message.encode()));
+    }
+
+    fn act(&mut self, kind: u8, item_id: u16) {
+        let pos = [0.0; 3];
+        self.send(ClientMessage::Item(ItemAction { kind, item_id, pos }));
+    }
+
+    fn events(&mut self) -> Vec<ClientEvent> {
+        std::iter::from_fn(|| self.0.poll()).collect()
+    }
+
+    fn messages(&mut self) -> Vec<ServerMessage> {
+        let decode = |event| match event {
+            ClientEvent::Message(bytes) => Some(ServerMessage::decode(&bytes).unwrap()),
+            _ => None,
+        };
+        self.events().into_iter().filter_map(decode).collect()
+    }
+
+    fn joined(&mut self) -> Option<Box<Joined>> {
+        self.messages()
+            .into_iter()
+            .find_map(|message| match message {
+                ServerMessage::Joined(joined) => Some(joined),
+                _ => None,
+            })
+    }
+
+    fn snapshot(&mut self) -> Snapshot {
+        let is_snapshot = |message| match message {
+            ServerMessage::Snapshot(snapshot) => Some(snapshot),
+            _ => None,
+        };
+        let messages = self.messages().into_iter();
+        messages.filter_map(is_snapshot).next_back().unwrap()
+    }
+
+    /// Profile and skin of player 0 as it was told last.
+    fn look(&mut self) -> Option<(u16, u16)> {
+        let is_look = |message| match message {
+            ServerMessage::Appearance(look) if look.entity_id == 0 => {
+                Some((look.profile, look.skin))
+            }
+            _ => None,
+        };
+        self.messages().into_iter().filter_map(is_look).next_back()
+    }
+
+    fn item_changes(&mut self) -> Vec<ItemChange> {
+        let is_change = |message| match message {
+            ServerMessage::ItemChange(change) => Some(change),
+            _ => None,
+        };
+        self.messages().into_iter().filter_map(is_change).collect()
+    }
+}
+
+/// What a client that sent `message` first is told, and how the connection ended.
+fn first_answer(message: Vec<u8>) -> (Vec<ServerMessage>, Closed) {
+    let (mut server, connector) = start(config(), map());
+    let _resident = Client::join(&connector, "resident", "");
+    server.tick();
+    let mut client = Client(connector.connect());
+    assert!(client.0.send(message));
+    server.tick();
+    let mut closed = None;
+    let mut messages = Vec::new();
+    for event in client.events() {
+        match event {
+            ClientEvent::Connected => {}
+            ClientEvent::Message(bytes) => messages.push(ServerMessage::decode(&bytes).unwrap()),
+            ClientEvent::Closed(reason) => closed = Some(reason),
+        }
+    }
+    (messages, closed.expect("the server ends the connection"))
+}
+
+#[test]
+fn a_refused_client_only_learns_why() {
+    let join = |change: &dyn Fn(&mut crate::protocol::JoinRequest)| {
+        let mut request = Contract::numabe().join_request("newcomer", "");
+        change(&mut request);
+        ClientMessage::Join(Box::new(request)).encode()
+    };
+    let good = join(&|_| {});
+    let cases = [
+        (join(&|j| j.version = 3), RefuseReason::ContractVersion),
+        (
+            join(&|j| j.bundle_hash = "other".into()),
+            RefuseReason::BundleHash,
+        ),
+        (join(&|j| j.name = "a\tb".into()), RefuseReason::NameInvalid),
+        (
+            join(&|j| j.name = "resident".into()),
+            RefuseReason::NameDuplicate,
+        ),
+        // Joins of older clients are shorter or have another letter.
+        (good[..100].to_vec(), RefuseReason::ContractVersion),
+        (b"J old client".to_vec(), RefuseReason::ContractVersion),
+    ];
+    for (message, reason) in cases {
+        let (messages, closed) = first_answer(message);
+        assert_eq!(messages, [Contract::numabe().refusal(reason)]);
+        let reason = reason.close_text().to_owned();
+        assert_eq!(closed, Closed::ByServer { code: 1008, reason });
+    }
+}
+
+#[test]
+fn an_accepted_client_is_told_the_shape_of_the_world() {
+    let (mut server, connector) = start(config(), map());
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    let joined = client.joined().unwrap();
+    assert_eq!((joined.id, joined.max_players), (0, 4));
+    assert_eq!(joined.curvature.unwrap().kind, 0);
+
+    let sphere = Sphere::new(1.0 / 250_000.0, [3.0, 4.0, 55.0]);
+    let round = ServerConfig { sphere, ..config() };
+    let (mut server, connector) = start(round, map());
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    let curvature = client.joined().unwrap().curvature.unwrap();
+    assert!(curvature.present);
+    assert_eq!((curvature.kind, curvature.kappa), (1, 1.0 / 250_000.0));
+    assert_eq!(curvature.anchor, [3.0, 4.0, 55.0]);
+}
+
+#[test]
+fn players_begin_as_the_adventurer_and_step_through_all_skins() {
+    let (mut server, connector) = start(config(), map());
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    let first = client.look().unwrap();
+    assert_eq!(first, (profile_id::ADVENTURER, 101));
+
+    let mut seen = vec![first];
+    for _ in 0..SKINS.len() {
+        client.send(ClientMessage::NextSkin);
+        for _ in 0..super::TICKS_PER_SECOND {
+            server.tick();
+        }
+        seen.push(client.look().unwrap());
+    }
+    let profiles: Vec<u16> = seen.iter().map(|look| look.0).collect();
+    let mut expected: Vec<u16> = SKINS.iter().map(|skin| skin.profile).collect();
+    expected.push(profile_id::ADVENTURER);
+    assert_eq!(profiles, expected);
+
+    let mut witch = Client::join(&connector, "two", "witch");
+    server.tick();
+    let mut looks = witch.messages().into_iter().filter_map(|m| match m {
+        ServerMessage::Appearance(look) if look.entity_id == 1 => Some(look.profile),
+        _ => None,
+    });
+    assert_eq!(looks.next_back(), Some(profile_id::WITCH));
+}
+
+fn block_kind() -> &'static catalog::Item {
+    catalog::ITEMS.iter().find(|i| i.block.is_some()).unwrap()
+}
+
+fn map_with_block() -> MapData {
+    MapData {
+        items: vec![MapItem {
+            definition: block_kind().id,
+            style: 0,
+            pos: START,
+            story_id: 7,
+        }],
+        ..map()
+    }
+}
+
+#[test]
+fn a_block_is_placed_where_the_player_looks() {
+    let mut map = map_with_block();
+    // East, away from the companion.
+    map.player_start.as_mut().unwrap().dir = 90.0;
+    let (mut server, connector) = start(config(), map);
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    client.act(item_action::PICKUP, 7);
+    client.act(item_action::USE, 7);
+    client.act(item_action::PLACE, 7);
+    server.tick();
+    let changes = client.item_changes();
+    let placed = changes.iter().find(|c| c.kind == item_change::PLACE);
+    let [x, y, _] = placed.expect("the block is placed").pos;
+    let half = block_kind().block.as_ref().unwrap().half_width;
+    assert!(x > START[0] + half, "not in front of the player: {x}");
+    assert!((y - START[1]).abs() <= half, "beside the player: {y}");
+}
+
+#[test]
+fn the_world_starts_anew_when_the_last_player_leaves() {
+    let (mut server, connector) = start(config(), map_with_block());
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    client.act(item_action::PICKUP, 7);
+    server.tick();
+    let changes = client.item_changes();
+    assert!(changes.iter().any(|c| c.kind == item_change::PICKUP));
+
+    client.0.close();
+    server.tick();
+    assert_eq!(server.player_count(), 0);
+    let mut next = Client::join(&connector, "one", "");
+    server.tick();
+    let messages = next.messages();
+    let ids = messages.iter().filter_map(|m| match m {
+        ServerMessage::Joined(joined) => Some(joined.id),
+        _ => None,
+    });
+    assert_eq!(ids.collect::<Vec<_>>(), [0], "the slot is free again");
+    let lies = messages.iter().any(|m| {
+        matches!(m, ServerMessage::ItemChange(c) if c.item_id == 7 && c.kind == item_change::DROP)
+    });
+    assert!(lies, "the block lies where the map has it");
+}
+
+#[test]
+fn time_that_passes_becomes_ticks() {
+    let (mut server, connector) = start(config(), map());
+    let mut client = Client::join(&connector, "one", "");
+    for _ in 0..60 {
+        server.update(Duration::from_micros(16_667));
+    }
+    let tick = client.snapshot().tick;
+    assert!((29..=30).contains(&tick), "{tick}");
+    // A long pause is not caught up with.
+    server.update(Duration::from_secs(5));
+    assert!(client.snapshot().tick <= tick + 3);
+}
+
+/// A connection to C++ native clients, which leave when they get a larger message.
+struct Narrow(MemoryServer);
+
+impl ServerTransport for Narrow {
+    fn poll(&mut self) -> Option<ServerEvent> {
+        self.0.poll()
+    }
+
+    fn send(&mut self, slot: u16, message: Vec<u8>, delivery: Delivery) -> bool {
+        assert!(message.len() <= self.message_limit(slot));
+        self.0.send(slot, message, delivery)
+    }
+
+    fn close(&mut self, slot: u16, code: u16, reason: &str) {
+        self.0.close(slot, code, reason);
+    }
+
+    fn release(&mut self, slot: u16) {
+        self.0.release(slot);
+    }
+
+    fn message_limit(&self, _slot: u16) -> usize {
+        2048
+    }
+
+    fn set_health(&mut self, health: Health) {
+        self.0.set_health(health);
+    }
+
+    fn shutdown(&mut self) {
+        self.0.shutdown();
+    }
+}
+
+#[test]
+fn a_native_client_hears_of_the_nearest_only() {
+    let generator = |x: f32| EnemyGenerator {
+        pos: [x, 20.0, 100.0],
+        alive_max: 10,
+        revive_min: 0,
+        revive_max: 0,
+        armor: 0,
+        helmet: 0,
+        shield: 0,
+        sword: 0,
+        crossbow: 0,
+    };
+    let map = MapData {
+        enemy_generators: vec![generator(150.0), generator(60.0)],
+        ..map()
+    };
+    let transport = MemoryServer::new(4);
+    let connector = transport.connector();
+    let transport = Box::new(Narrow(transport));
+    let mut server = Server::new(config(), map, Arc::new(Flat(100)), transport, Rng::new(1));
+    let mut client = Client::join(&connector, "one", "");
+    for _ in 0..5 {
+        server.tick();
+        let snapshot = client.snapshot();
+        let ids: Vec<u16> = snapshot
+            .entities
+            .iter()
+            .filter(|e| e.state_flags & snapshot_state::REMOVE == 0)
+            .map(|e| e.id)
+            .collect();
+        assert!(ids.contains(&0), "the player itself");
+        assert!(ids.contains(&(NPC_ID_BASE + 20)), "the companion");
+        let far = |id: &&u16| (NPC_ID_BASE..NPC_ID_BASE + 10).contains(*id);
+        let near = |id: &&u16| (NPC_ID_BASE + 10..NPC_ID_BASE + 20).contains(*id);
+        assert_eq!(ids.iter().filter(near).count(), 10);
+        assert!(ids.iter().filter(far).count() < 10);
+        client.send(ClientMessage::Ack(snapshot.seq));
+    }
+}
+
+#[test]
+fn shutting_down_tells_everybody() {
+    let (mut server, connector) = start(config(), map());
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    server.shutdown();
+    let reason = "server_shutdown".to_owned();
+    let expected = ClientEvent::Closed(Closed::ByServer { code: 1001, reason });
+    assert_eq!(client.events().last(), Some(&expected));
+}

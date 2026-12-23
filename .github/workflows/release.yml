@@ -1,0 +1,53 @@
+name: Release
+
+# A tag such as v0.2.0 builds the archives that the installers download.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, archive: asciicker-linux-x86_64.tar.gz }
+          - { runner: ubuntu-22.04-arm, archive: asciicker-linux-aarch64.tar.gz }
+          - { runner: macos-14, archive: asciicker-macos-aarch64.tar.gz }
+          - { runner: macos-15-intel, archive: asciicker-macos-x86_64.tar.gz }
+          - { runner: windows-latest, archive: asciicker-windows-x86_64.zip }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCHIVE: ${{ matrix.archive }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y g++ pkg-config libx11-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+
+      - name: Build
+        run: bash scripts/package.sh game
+
+      - name: Pack
+        run: |
+          if [[ $ARCHIVE == *.zip ]]; then
+            (cd game && 7z a "../$ARCHIVE" .)
+          else
+            tar -czf "$ARCHIVE" -C game .
+          fi
+          if command -v sha256sum > /dev/null; then sha256sum "$ARCHIVE"; else shasum -a 256 "$ARCHIVE"; fi > "$ARCHIVE.sha256"
+
+      - name: Publish
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" --clobber

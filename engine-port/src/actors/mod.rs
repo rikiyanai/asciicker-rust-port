@@ -181,7 +181,6 @@ impl Plugin for ActorsPlugin {
                         .in_set(CharacterSet::SpritePush),
                 )
                     .chain()
-                    .after(CharacterSet::PhysicsSync)
                     .before(RenderSet::Pipeline)
                     .run_if(in_state(GameState::Playing)),
             );

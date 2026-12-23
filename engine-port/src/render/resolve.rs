@@ -16,6 +16,7 @@ use super::parallel::par_rows2;
 use super::quantize::rgb555_to_rgb888;
 use super::sample_buffer::{Sample, spare_bits};
 use super::types::AnsiCell;
+use crate::asset_loader::glyph_profile::ExtendedGlyph;
 
 const ANSI_CELL_SEMANTIC_GATED: u8 = 0xFE;
 const ANSI_CELL_SELECTOR_ELIGIBLE: u8 = 0xFF;
@@ -159,13 +160,6 @@ fn resolve_rows(
             // Dominant visual: first non-clear sample's visual
             let dominant = dominant_sample(s00, s10, s01, s11);
 
-            // C++ only recognizes the odd parity as "not reflected", which every second
-            // terrain patch and all meshes have.
-            let has_odd_parity = [s00, s10, s01, s11]
-                .iter()
-                .any(|s| s.spare & spare_bits::PARITY_MASK == 1);
-            let mixed_reflection_terrain = has_reflection && has_odd_parity;
-
             let ctx = MaterialResolveCtx {
                 samples,
                 dw,
@@ -174,10 +168,7 @@ fn resolve_rows(
                 materials,
             };
 
-            // Clear samples carry the sky color and MESH_FLAG, so as in C++ they are
-            // blended like a mesh: at shores, on the horizon and on open water.
-            let has_visual = [s00, s10, s01, s11].iter().any(|s| s.is_mesh());
-            let use_auto_mat = has_visual || mixed_reflection_terrain;
+            let use_auto_mat = uses_auto_mat([s00, s10, s01, s11]);
 
             let mut cell = if use_auto_mat {
                 resolve_auto_mat_cell([s00, s10, s01, s11], &ctx)
@@ -198,7 +189,19 @@ fn resolve_rows(
                 use_auto_mat,
             );
 
+            let shade_idx = shade_index(diffuse_sum);
+            let extended = (!use_auto_mat)
+                .then(|| extended_glyph(s00, elevation, shade_idx, materials))
+                .flatten();
+            if let Some(glyph) = extended {
+                match glyph.cp437() {
+                    Some(gl) => cell.gl = gl,
+                    None => (cell.fg, cell.bk, cell.gl) = (16, 16 + 36 * 5, b'!'),
+                }
+            }
+
             let semantic_gate = all_clear
+                || extended.is_some()
                 || overlay.grid
                 || overlay.linecase
                 || overlay.silhouette
@@ -359,6 +362,54 @@ struct MaterialResolveCtx<'a> {
     materials: &'a [Material],
 }
 
+/// Light level (0-15) of a cell from the sum of the diffuse values of its samples, to the nearest.
+fn shade_index(diffuse_sum: u32) -> usize {
+    ((diffuse_sum + 34) / 68).min(15) as usize
+}
+
+/// Whether the colors of the samples are blended, instead of using a shade table.
+fn uses_auto_mat(samples_2x2: [&Sample; 4]) -> bool {
+    // Clear samples carry the sky color and MESH_FLAG, so as in C++ they are
+    // blended like a mesh: at shores, on the horizon and on open water.
+    let has_visual = samples_2x2.iter().any(|s| s.is_mesh());
+    // C++ only recognizes the odd parity as "not reflected", which every second
+    // terrain patch and all meshes have.
+    let has_parity = |parity| {
+        let mut samples = samples_2x2.iter().filter(|s| !is_clear(s));
+        samples.any(|s| s.spare & spare_bits::PARITY_MASK == parity)
+    };
+    has_visual || has_parity(spare_bits::REFLECTION) && has_parity(1)
+}
+
+/// The glyph outside of code page 437 that cell `[cx, cy]` shows.
+pub fn extended_cell(
+    samples: &[Sample],
+    dw: i32,
+    [cx, cy]: [i32; 2],
+    materials: &[Material],
+) -> Option<ExtendedGlyph> {
+    let [sx, sy] = [2 + 2 * cx, 2 + 2 * cy];
+    let block = [(0, 0), (1, 0), (0, 1), (1, 1)];
+    let block = block.map(|(x, y)| &samples[((sy + y) * dw + sx + x) as usize]);
+    if uses_auto_mat(block) {
+        return None;
+    }
+    let shade = shade_index(block.iter().map(|sample| sample.diffuse as u32).sum());
+    let elevation = compute_elevation(samples, dw, sx, sy);
+    extended_glyph(block[0], elevation, shade, materials)
+}
+
+/// The glyph outside of code page 437 that the material of `sample` has here.
+fn extended_glyph(
+    sample: &Sample,
+    elevation: u8,
+    shade: usize,
+    materials: &[Material],
+) -> Option<ExtendedGlyph> {
+    let material = materials.get((sample.visual & 0x00FF) as usize)?;
+    material.extended.as_ref()?[elevation as usize][shade]
+}
+
 /// Resolve a cell of four terrain samples via their shade tables.
 ///
 /// Each sample contributes the colors of its own material and light level
@@ -386,9 +437,7 @@ fn resolve_material(
         }
     }
 
-    // C++ render.cpp:3493: shd = (dif[0]+dif[1]+dif[2]+dif[3] + 17*2) / (17*4)
-    // Rounding bias (+34) rounds to nearest instead of truncating.
-    let shade_idx = ((diffuse_sum + 34) / 68).min(15) as usize;
+    let shade_idx = shade_index(diffuse_sum);
     let palette = |sum: [u32; 3]| {
         let [r, g, b] = sum.map(|channel| ((channel + 102) / 204) as u8);
         16 + 36 * r + 6 * g + b

@@ -20,6 +20,7 @@ use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
 use crate::render::effects::{self, Effects};
+use crate::render::extended_cells::ExtendedCells;
 use crate::render::math::mat4_mul_vec4;
 use crate::render::mesh_shader::render_meshes;
 use crate::render::parallel::{par_fill_cells, par_rows};
@@ -483,7 +484,7 @@ pub fn render_pipeline_system(
     shape_vector_alphabets: Res<ShapeVectorAlphabetRegistry>,
     shape_vec_matcher: Option<ResMut<ShapeVectorMatcher>>,
     mut shape_vector_stats: ResMut<ShapeVectorFrameStats>,
-    mut debug_grid: ResMut<RenderDebugGrid>,
+    (mut debug_grid, extended_cells): (ResMut<RenderDebugGrid>, Option<ResMut<ExtendedCells>>),
 ) {
     let frame_start = Instant::now();
     let OutputParams {
@@ -605,24 +606,11 @@ pub fn render_pipeline_system(
         // Stage 3: WORLD (meshes; sprites follow after RESOLVE)
         let t2 = Instant::now();
 
-        let visible_instances = world_data.query_visible(
-            &planes,
-            [
-                camera.pos[0] as f64,
-                camera.pos[1] as f64,
-                camera.pos[2] as f64,
-            ],
-        );
         let mut meshes = Vec::new();
-        for visible in visible_instances {
-            let crate::world::bsp::VisibleInstance::Mesh(id) = visible else {
-                continue;
-            };
-            let Some(RuntimeInstance::Mesh { mesh_id, tm, .. }) = world_data.instances.get(id.0)
-            else {
-                continue;
-            };
-            if let Some(mesh) = mesh_registry.loaded.get(mesh_id) {
+        for instance in world_data.query_visible(&planes) {
+            if let RuntimeInstance::Mesh { mesh_id, tm, .. } = instance
+                && let Some(mesh) = mesh_registry.loaded.get(mesh_id)
+            {
                 meshes.push((mesh, tm));
             }
         }
@@ -840,6 +828,9 @@ pub fn render_pipeline_system(
             cell_grid.char_indices[i] = glyph as u16;
             cell_grid.fg_colors[i] = [fg[0], fg[1], fg[2], 255];
             cell_grid.bg_colors[i] = [bg[0], bg[1], bg[2], 255];
+        }
+        if let Some(mut extended_cells) = extended_cells {
+            extended_cells.collect(&sample_buffer, &mats.0, &cell_grid);
         }
     }
     timing.resolve_us = t5.elapsed().as_micros() as u64;
@@ -1279,10 +1270,7 @@ mod tests {
         // Create a MeshRegistry with the mesh loaded under key "test_mesh"
         let mut loaded = HashMap::new();
         loaded.insert("test_mesh".to_string(), mesh);
-        let registry = MeshRegistry {
-            meshes: HashMap::new(),
-            loaded,
-        };
+        let registry = MeshRegistry { loaded };
 
         // Larger buffer so the perspective-projected mesh fits comfortably.
         let ascii_w: u32 = 200;

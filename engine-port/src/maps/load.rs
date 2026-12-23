@@ -1,0 +1,406 @@
+//! Loading a map with everything it needs.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use asciicker_sim::a3d::{A3dError, ItemId, Map, MaterialCells};
+use asciicker_sim::catalog;
+use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
+use bevy::log::warn;
+use thiserror::Error;
+
+use super::known::{self, map_file};
+use super::trains::Trains;
+use super::{CurrentMap, MapChoice, StartOptions, base_path};
+use crate::asset_loader::AssetError;
+use crate::asset_loader::a3d_terrain::{A3dTerrain, MatCell};
+use crate::asset_loader::a3d_world::{A3dWorld, WorldInstance};
+use crate::asset_loader::akm_mesh::{AkmMesh, parse_akm};
+use crate::asset_loader::constants::VISUAL_CELLS;
+use crate::asset_loader::glyph_profile::{
+    GlyphProfileError, admit_sprite_glyphs, load_glyph_profile,
+};
+use crate::asset_loader::xp_sprite::parse_xp;
+use crate::render::assembly::MeshRegistry;
+use crate::render::material::Material;
+use crate::render::parallel::par_fill_cells;
+use crate::render::sprite_atlas::SpriteAtlas;
+use crate::terrain::RuntimeTerrain;
+use crate::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
+use crate::world::RuntimeWorld;
+
+/// C++ `GetDefaultGameStart`.
+const DEFAULT_START: PlayerStart = PlayerStart {
+    pos: [-2.8, -73.6, 40960.0],
+    yaw: -57.4,
+    dir: 0.0,
+};
+const DEFAULT_WATER: f32 = 55.0;
+
+/// The material of snow does not come from the map.
+const SNOW: usize = 250;
+
+#[derive(Debug, Error)]
+pub enum LoadError {
+    #[error("cannot read the map {path}: {error}")]
+    Read { path: String, error: std::io::Error },
+    #[error("{path} is not a map this game knows: {error}")]
+    Map { path: String, error: A3dError },
+    #[error(transparent)]
+    GlyphProfile(#[from] GlyphProfileError),
+    #[error("the map could not be loaded")]
+    Panicked,
+}
+
+/// How far the loading is, in files and groups of patches.
+#[derive(Default)]
+pub struct Progress {
+    done: AtomicUsize,
+    total: AtomicUsize,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f32 {
+        let total = self.total.load(Ordering::Relaxed);
+        self.done.load(Ordering::Relaxed) as f32 / total.max(1) as f32
+    }
+
+    pub fn expect(&self, steps: usize) {
+        self.total.fetch_add(steps, Ordering::Relaxed);
+    }
+
+    pub fn step(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub struct LoadedMap {
+    pub terrain: RuntimeTerrain,
+    pub world: RuntimeWorld,
+    pub materials: Vec<Material>,
+    pub meshes: MeshRegistry,
+    pub sprites: HashMap<String, SpriteAtlas>,
+    pub trains: Trains,
+    pub map: CurrentMap,
+}
+
+/// Needs no app, so that a server can use it too.
+pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, LoadError> {
+    let base = base_path();
+    let path = map_file(&base, choice.map.as_deref());
+    let name = || path.display().to_string();
+    let bytes = std::fs::read(&path).map_err(|error| LoadError::Read {
+        path: name(),
+        error,
+    })?;
+    let map = Map::read(&bytes).map_err(|error| LoadError::Map {
+        path: name(),
+        error,
+    })?;
+    drop(bytes);
+    if !map.unread.is_empty() {
+        warn!(
+            "{}: the enemy generators or minimap markers are damaged and left out",
+            path.display()
+        );
+    }
+
+    let mut materials = materials(&map.materials);
+    for (material, glyphs) in load_glyph_profile(&path, &base)? {
+        materials[material as usize].extended = Some(Box::new(glyphs));
+    }
+
+    let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain::from_file(map.patches));
+    let instances = A3dWorld {
+        format_version: map.version,
+        instances: map.instances,
+    };
+    // Players bring blocks to every map.
+    let blocks = catalog::ITEMS.iter().filter_map(|item| item.block.as_ref());
+    let blocks: Vec<_> = blocks.map(|block| format!("{}.akm", block.mesh)).collect();
+    let mut names = [blocks.iter().map(String::as_str).collect(), BTreeSet::new()];
+    for instance in &instances.instances {
+        match instance {
+            WorldInstance::Mesh { mesh_id, .. } => names[0].insert(mesh_id.as_str()),
+            WorldInstance::Sprite { sprite_name, .. } => names[1].insert(sprite_name.as_str()),
+            WorldInstance::Item { .. } => false,
+        };
+    }
+    let [mesh_names, sprite_names] = names;
+    let shadow_steps = terrain
+        .patch_count
+        .div_ceil(crate::terrain::shadow::PATCHES_PER_STEP);
+    progress.expect(mesh_names.len() + sprite_names.len() + shadow_steps);
+
+    let mesh_folders = mesh_folders(&base, &path, choice.mesh_root.as_deref());
+    let mut meshes = load_files("mesh", mesh_names, &mesh_folders, progress, read_mesh);
+    let sprite_folders = [base.join("assets/sprites"), path.with_extension("sprites")];
+    let sprites = load_files(
+        "sprite",
+        sprite_names,
+        &sprite_folders,
+        progress,
+        read_sprite,
+    );
+
+    let mut world = RuntimeWorld::build_from_parsed(&instances);
+    world.fit_mesh_bounds(&meshes);
+    world.fit_sprite_bounds(&sprites);
+    update_terrain_dark(&mut terrain, &world, &meshes, &sprites, LIGHT_DIR, || {
+        progress.step()
+    });
+
+    let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
+
+    let known = known::find(&path);
+    let start = map
+        .start
+        .unwrap_or_else(|| start_without_map(&choice.start, &terrain, known));
+    let mut items = map_items(&world, &instances.instances);
+    items.extend(known.into_iter().flat_map(|known| known.items()));
+    Ok(LoadedMap {
+        materials,
+        map: CurrentMap {
+            path,
+            geometry: map.geometry,
+            start,
+            water: choice.start.water.unwrap_or(DEFAULT_WATER),
+            markers: map.markers.unwrap_or_default(),
+            data: MapData {
+                items,
+                enemy_generators: map.generators.unwrap_or_default(),
+                player_start: Some(start),
+            },
+        },
+        terrain,
+        world,
+        meshes: MeshRegistry { loaded: meshes },
+        sprites,
+        trains,
+    })
+}
+
+/// Where C++ `ResolveMeshAssetPath` looks, and the folder `meshes` beside the map.
+fn mesh_folders(base: &Path, map: &Path, active: Option<&Path>) -> Vec<PathBuf> {
+    let meshes = base.join("assets/meshes");
+    let active = active.map(Path::to_path_buf).or_else(|| {
+        let pointer = std::fs::read_to_string(meshes.join("osm_runs/.active_mesh_root")).ok()?;
+        let line = pointer.lines().next()?.trim_end();
+        (!line.is_empty()).then(|| PathBuf::from(line))
+    });
+    let active = active.map(|folder| base.join(folder));
+    let beside = map.with_file_name("meshes");
+    let mut folders: Vec<_> = active.into_iter().collect();
+    folders.extend([beside, meshes.join("fixtures"), meshes]);
+    folders
+}
+
+/// Read the files with these names from the first folder that has them, all at once.
+fn load_files<T: Send>(
+    kind: &str,
+    names: BTreeSet<&str>,
+    folders: &[PathBuf],
+    progress: &Progress,
+    read: impl Fn(&Path) -> Result<T, AssetError> + Sync,
+) -> HashMap<String, T> {
+    let names: Vec<_> = names.into_iter().collect();
+    let mut results: Vec<_> = names.iter().map(|_| None).collect();
+    par_fill_cells(&mut results, 1, |_, i| {
+        let paths = folders.iter().map(|folder| folder.join(names[i]));
+        let path = paths.into_iter().find(|path| path.is_file());
+        let result = match &path {
+            Some(path) => read(path),
+            None => Err(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
+        };
+        progress.step();
+        Some(result)
+    });
+    let mut loaded = HashMap::new();
+    for (name, result) in names.iter().zip(results.into_iter().flatten()) {
+        match result {
+            Ok(file) => {
+                loaded.insert(name.to_string(), file);
+            }
+            Err(error) => warn!("The {kind} '{name}' will not be drawn: {error}"),
+        }
+    }
+    loaded
+}
+
+pub(super) fn read_mesh(path: &Path) -> Result<AkmMesh, AssetError> {
+    parse_akm(&String::from_utf8_lossy(&std::fs::read(path)?))
+}
+
+fn read_sprite(path: &Path) -> Result<SpriteAtlas, AssetError> {
+    let mut sprite = parse_xp(&std::fs::read(path)?)?;
+    admit_sprite_glyphs(&mut sprite, path, &base_path())
+        .map_err(|error| AssetError::Parse(error.to_string()))?;
+    SpriteAtlas::from_xp(&sprite)
+}
+
+/// Materials of the map, with the snow that C++ puts in their place.
+fn materials(table: &[MaterialCells]) -> Vec<Material> {
+    let mut materials: Vec<_> = table.iter().copied().map(Material::from).collect();
+    for (row, gl) in materials[SNOW].shade.iter_mut().zip(*b"*+. ") {
+        for (shade, cell) in row.iter_mut().enumerate() {
+            let level = (255.0 * (1.0 - shade as f32 / 16.0 * 0.15)) as u8;
+            *cell = MatCell {
+                fg: [level; 3],
+                gl,
+                bg: [level; 3],
+                flags: 0,
+            };
+        }
+    }
+    materials
+}
+
+/// In the order of C++ `QueryWorldItems`.
+fn map_items(world: &RuntimeWorld, instances: &[WorldInstance]) -> Vec<MapItem> {
+    let ids = world.ids();
+    ids.into_iter()
+        .filter_map(|id| match &instances[id.0] {
+            WorldInstance::Item {
+                item,
+                pos,
+                story_id,
+                ..
+            } => Some(MapItem {
+                definition: item.definition()?,
+                style: match item {
+                    ItemId::Definition {
+                        id: 100.., style, ..
+                    } => (*style).try_into().unwrap_or(0),
+                    _ => 0,
+                },
+                pos: *pos,
+                story_id: *story_id,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The start of a map that has none: from the options, else the one of C++. On maps that
+/// end before it, one that is on the land.
+fn start_without_map(
+    options: &StartOptions,
+    terrain: &RuntimeTerrain,
+    known: Option<&known::KnownMap>,
+) -> PlayerStart {
+    let is_land = |[x, y]: [f32; 2]| terrain.interpolate_height(x as f64, y as f64).is_some();
+    let [x, y, z] = options.pos;
+    let [default_x, default_y, default_z] = DEFAULT_START.pos;
+    let mut at = [x.unwrap_or(default_x), y.unwrap_or(default_y)];
+    if x.is_none() && y.is_none() && !is_land(at) {
+        let known = known.and_then(|known| known.start);
+        let on_land = known.into_iter().chain([[0.0; 2]]).find(|&at| is_land(at));
+        at = on_land.unwrap_or_else(|| middle(terrain));
+    }
+    PlayerStart {
+        pos: [at[0], at[1], z.unwrap_or(default_z)],
+        yaw: options.yaw.unwrap_or(DEFAULT_START.yaw),
+        dir: options.dir.unwrap_or(DEFAULT_START.dir),
+    }
+}
+
+/// Middle of the patch that is nearest to the middle of the map.
+fn middle(terrain: &RuntimeTerrain) -> [f32; 2] {
+    let mut patches = Vec::new();
+    terrain.for_each_patch(|patch| patches.push([patch.x as i64, patch.y as i64]));
+    let ends = [0, 1].map(|axis| {
+        let along = patches.iter().map(|patch| patch[axis]);
+        along.clone().min().unwrap_or(0) + along.max().unwrap_or(0)
+    });
+    let nearest = patches
+        .iter()
+        .min_by_key(|patch| (0..2).map(|i| (2 * patch[i] - ends[i]).pow(2)).sum::<i64>());
+    nearest.map_or([0.0; 2], |patch| {
+        patch.map(|p| (p as f32 + 0.5) * VISUAL_CELLS as f32)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(map: Option<&str>, start: StartOptions) -> LoadedMap {
+        let choice = MapChoice {
+            map: map.map(str::to_string),
+            start,
+            ..Default::default()
+        };
+        let progress = Progress::default();
+        let loaded = load_map(&choice, &progress).expect("map");
+        assert_eq!(progress.fraction(), 1.0);
+        loaded
+    }
+
+    #[test]
+    fn the_original_map_is_complete_and_starts_on_land() {
+        let LoadedMap { terrain, map, .. } = load(None, StartOptions::default());
+        assert_eq!(map.start.pos[..2], [0.0, 0.0]);
+        assert_eq!(map.data.player_start, Some(map.start));
+        assert_eq!(map.data.enemy_generators.len(), 26);
+
+        let height = |pos: [f32; 3]| {
+            let height = terrain.interpolate_height(pos[0] as f64, pos[1] as f64);
+            height.expect("on land") * 16.0
+        };
+        assert!(height(map.start.pos) > map.water as f64);
+        let count = |id| map.data.items.iter().filter(|i| i.definition == id).count();
+        for id in [402, 409, 410, 411, 412, 413, 417, 420, 421] {
+            assert!(count(id) > 0, "no item {id}");
+        }
+        for item in &map.data.items {
+            if matches!(item.definition, 412 | 413 | 420 | 421) {
+                assert!(
+                    height(item.pos) > map.water as f64,
+                    "{item:?} is in the water"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn options_say_what_the_map_does_not() {
+        let options = StartOptions {
+            pos: [Some(1.0), None, None],
+            yaw: Some(10.0),
+            dir: None,
+            water: Some(20.0),
+        };
+        let map = "tests/golden/a3d/minimal_1x1.a3d";
+        let loaded = load(Some(map), options).map;
+        assert_eq!(loaded.start.pos, [1.0, -73.6, 40960.0]);
+        assert_eq!((loaded.start.yaw, loaded.start.dir), (10.0, 0.0));
+        assert_eq!(loaded.water, 20.0);
+
+        let loaded = load(Some(map), StartOptions::default()).map;
+        assert_eq!(
+            loaded.start.pos,
+            [0.0, 0.0, 40960.0],
+            "the default is off the map"
+        );
+    }
+
+    #[test]
+    fn snow_replaces_a_material() {
+        let snow = &materials(&[MaterialCells::default(); 256])[SNOW];
+        assert_eq!(snow.shade[0][0].gl, b'*');
+        assert_eq!(snow.shade[3][15].gl, b' ');
+        assert_eq!(snow.shade[1][0].fg, [255; 3]);
+        assert_eq!(snow.shade[1][15].bg, [219; 3]);
+    }
+
+    #[test]
+    fn a_missing_map_is_an_error() {
+        let choice = MapChoice {
+            map: Some("nowhere.a3d".into()),
+            ..Default::default()
+        };
+        let result = load_map(&choice, &Progress::default());
+        assert!(matches!(result, Err(LoadError::Read { .. })));
+    }
+}

@@ -1,11 +1,12 @@
 use bevy::prelude::*;
 
 use super::ascii_cell_grid::AsciiCellGrid;
+use super::glyph_atlas::char_data;
+use crate::render::extended_cells::ExtendedCells;
 
 /// GPU uniform data matching the WGSL `Uniforms` struct layout.
 ///
 /// Must be 16-byte aligned for GPU uniform buffer requirements.
-/// The `_padding` field ensures the struct is exactly 16 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct AsciiUniforms {
@@ -13,8 +14,8 @@ pub struct AsciiUniforms {
     pub font_width: u32,
     /// Height of a single glyph in pixels.
     pub font_height: u32,
-    /// Padding for 16-byte GPU alignment.
-    pub _padding: [u32; 2],
+    /// Left and upper margin of the grid in pixels.
+    pub origin: [u32; 2],
 }
 
 /// Main World resource holding font rendering configuration.
@@ -26,6 +27,8 @@ pub struct AsciiRenderConfig {
     pub font_width: u32,
     /// Height of a single glyph in pixels.
     pub font_height: u32,
+    /// Left and upper margin of the grid in pixels.
+    pub origin: [u32; 2],
     /// Handle to the font atlas image asset.
     pub font_atlas_handle: Handle<Image>,
 }
@@ -40,7 +43,7 @@ pub struct ExtractedAsciiGrid {
     pub width: u32,
     /// Grid height in cells.
     pub height: u32,
-    /// Character index data: 4 bytes per cell (R=index, G=0, B=0, A=255).
+    /// See [`char_data`].
     pub char_data: Vec<u8>,
     /// Foreground color data: 4 bytes per cell (RGBA).
     pub fg_data: Vec<u8>,
@@ -50,24 +53,20 @@ pub struct ExtractedAsciiGrid {
     pub font_width: u32,
     /// Height of a single glyph in pixels.
     pub font_height: u32,
+    /// Left and upper margin of the grid in pixels.
+    pub origin: [u32; 2],
 }
 
 /// Convert an `AsciiCellGrid` and `AsciiRenderConfig` into GPU-ready byte data.
 ///
-/// - `char_indices` (u16) are encoded as Rgba8 bytes: R = index as u8, G = 0, B = 0, A = 255.
 /// - `fg_colors` and `bg_colors` ([u8; 4]) are flattened to contiguous byte arrays.
 /// - Font dimensions are copied from the config.
-pub fn extract_grid_data(grid: &AsciiCellGrid, config: &AsciiRenderConfig) -> ExtractedAsciiGrid {
+pub fn extract_grid_data(
+    grid: &AsciiCellGrid,
+    extended: &ExtendedCells,
+    config: &AsciiRenderConfig,
+) -> ExtractedAsciiGrid {
     let cell_count = grid.cells_count();
-
-    let mut char_data = Vec::with_capacity(cell_count * 4);
-    for &idx in &grid.char_indices {
-        debug_assert!(idx <= 255, "Glyph index {idx} exceeds u8 range (0-255)");
-        char_data.push(idx as u8); // R channel: glyph index (0-255)
-        char_data.push(0); // G channel: unused
-        char_data.push(0); // B channel: unused
-        char_data.push(255); // A channel: opaque
-    }
 
     let mut fg_data = Vec::with_capacity(cell_count * 4);
     for color in &grid.fg_colors {
@@ -82,11 +81,12 @@ pub fn extract_grid_data(grid: &AsciiCellGrid, config: &AsciiRenderConfig) -> Ex
     ExtractedAsciiGrid {
         width: grid.width,
         height: grid.height,
-        char_data,
+        char_data: char_data(grid, extended),
         fg_data,
         bg_data,
         font_width: config.font_width,
         font_height: config.font_height,
+        origin: config.origin,
     }
 }
 
@@ -109,6 +109,7 @@ mod tests {
         AsciiRenderConfig {
             font_width: 10,
             font_height: 16,
+            origin: [3, 5],
             font_atlas_handle: Handle::default(),
         }
     }
@@ -122,7 +123,7 @@ mod tests {
         grid.char_indices[3] = 32; // Space
 
         let config = make_config();
-        let extracted = extract_grid_data(&grid, &config);
+        let extracted = extract_grid_data(&grid, &ExtendedCells::default(), &config);
 
         // 4 cells * 4 bytes = 16 bytes
         assert_eq!(extracted.char_data.len(), 16);
@@ -155,7 +156,7 @@ mod tests {
         grid.bg_colors[1] = [64, 0, 0, 255];
 
         let config = make_config();
-        let extracted = extract_grid_data(&grid, &config);
+        let extracted = extract_grid_data(&grid, &ExtendedCells::default(), &config);
 
         // FG data: 4 cells * 4 bytes = 16 bytes
         assert_eq!(extracted.fg_data.len(), 16);
@@ -172,12 +173,13 @@ mod tests {
     fn extract_preserves_dimensions_and_font_sizes() {
         let grid = make_grid(2, 2);
         let config = make_config();
-        let extracted = extract_grid_data(&grid, &config);
+        let extracted = extract_grid_data(&grid, &ExtendedCells::default(), &config);
 
         assert_eq!(extracted.width, 2);
         assert_eq!(extracted.height, 2);
         assert_eq!(extracted.font_width, 10);
         assert_eq!(extracted.font_height, 16);
+        assert_eq!(extracted.origin, [3, 5]);
     }
 
     #[test]
@@ -190,7 +192,7 @@ mod tests {
         let uniforms = AsciiUniforms {
             font_width: 10,
             font_height: 16,
-            _padding: [0; 2],
+            origin: [0; 2],
         };
         let bytes: &[u8] = bytemuck::bytes_of(&uniforms);
         assert_eq!(bytes.len(), 16);

@@ -37,12 +37,9 @@ fn load() -> (RuntimeTerrain, RuntimeWorld, MeshRegistry) {
             (name.to_string(), parse_akm(&text).expect("parse mesh"))
         })
         .collect();
-    let mut world = RuntimeWorld::build_from_parsed(&world, None);
+    let mut world = RuntimeWorld::build_from_parsed(&world);
     world.fit_mesh_bounds(&loaded);
-    let registry = MeshRegistry {
-        loaded,
-        ..Default::default()
-    };
+    let registry = MeshRegistry { loaded };
     (RuntimeTerrain::build_from_parsed(&terrain), world, registry)
 }
 

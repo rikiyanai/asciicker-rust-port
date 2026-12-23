@@ -55,10 +55,13 @@ fn correct_plugin_order_succeeds() {
 /// we are testing here.
 #[test]
 fn all_plugins_init_in_main_order() {
+    use asciicker_engine::actors::ActorsPlugin;
     use asciicker_engine::asset_loader::AssetLoaderPlugin;
-    use asciicker_engine::character::CharacterPlugin;
+    use asciicker_engine::audio::AsciickerAudioPlugin;
     use asciicker_engine::game::GamePlugin;
-    use asciicker_engine::physics::PhysicsPlugin;
+    use asciicker_engine::input::InputPlugin;
+    use asciicker_engine::maps::MapPlugin;
+    use asciicker_engine::session::SessionPlugin;
     use asciicker_engine::terrain::TerrainPlugin;
     use asciicker_engine::ui::UiPlugin;
     use asciicker_engine::world::WorldPlugin;
@@ -72,13 +75,16 @@ fn all_plugins_init_in_main_order() {
     ));
     app.add_plugins((
         AssetLoaderPlugin,
+        MapPlugin,
         WorldPlugin,
         TerrainPlugin,
         CpuRasterizerPlugin,
         AsciiOutputPlugin,
-        PhysicsPlugin,
-        CharacterPlugin,
+        ActorsPlugin,
+        AsciickerAudioPlugin,
         GamePlugin,
+        SessionPlugin,
+        InputPlugin,
         UiPlugin,
     ));
 

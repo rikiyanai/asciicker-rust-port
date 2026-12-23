@@ -1,0 +1,12 @@
+# Movements on a sphere, replayed by the server of numabe, starting on the ground at x, y.
+# The sphere has a radius of 7.6 and its anchor at -70, 174.
+# name mount(0 none, 1 wolf, 2 bee) x y steps:right:ahead:yaw[:jump[:push_x:push_y[:up]]],...
+around 0 -70 174 200:0:1:0
+turning 0 -64 170 60:1:0:0,60:0.6:0.4:45,60:-0.5:0:170,40:0:0:170,60:0:1:-90
+jump 0 -76 180 20:0:0:0,60:0:0:0:1,60:1:0:0:1,20:0:0:0
+wolf 1 -70 160 80:0.7:0.7:30,60:0:0:30:1,80:-1:0:30
+bee 2 -80 174 40:0:0:0:1,80:1:0:0:1,60:0:0:0
+pushed 0 -72 178 20:0:0:0:0:9:-6,40:0:1:0:0:3:3,30:0:0:0
+fly 0 -60 174 60:0.5:0.5:0:0:0:0:1,60:1:0:0:0:0:0:-1,40:0:0:0
+beyond_the_antipode 0 0 15 80:1:0:0,60:0:-1:0,30:0:0:0
+swim 0 49 12 60:0:1:0,60:-1:0:0,20:0:0:0
