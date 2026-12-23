@@ -54,6 +54,7 @@ fn load_all<T>(
 }
 
 /// The original map as the game shows it once everything is loaded.
+#[allow(dead_code)]
 pub fn load() -> World {
     load_map(None)
 }

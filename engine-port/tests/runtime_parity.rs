@@ -11,11 +11,13 @@ mod golden;
 mod scene;
 
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
+use asciicker_engine::render::assembly::MeshRegistry;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::pipeline::render_pipeline_system;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::terrain::RuntimeTerrain;
+use asciicker_engine::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_engine::world::instance::{INST_USE_TREE, INST_VISIBLE, RuntimeInstance};
 use bevy::prelude::*;
@@ -44,6 +46,26 @@ fn add_actors(world: &mut World) {
     });
 }
 
+/// `record.cpp` leaves the items out of the map, and with them their shadows.
+fn remove_items(world: &mut World) {
+    let mut terrain = world.remove_resource::<RuntimeTerrain>().unwrap();
+    let mut runtime_world = world.remove_resource::<RuntimeWorld>().unwrap();
+    let meshes = &world.resource::<MeshRegistry>().loaded;
+    let sprites = &world.resource::<SpriteRegistry>().loaded;
+    runtime_world.instances.retain(|inst| !inst.is_item());
+    runtime_world.fit_mesh_bounds(meshes);
+    update_terrain_dark(
+        &mut terrain,
+        &runtime_world,
+        meshes,
+        sprites,
+        LIGHT_DIR,
+        || (),
+    );
+    world.insert_resource(terrain);
+    world.insert_resource(runtime_world);
+}
+
 fn check_shadows(world: &World) {
     let expected = read_gz("cp437_frames/shadows.bin.gz");
     let mut patches = 0;
@@ -69,6 +91,7 @@ fn frames_match_the_cp437_runtime() {
     if scene::lacks_meshes(&world) {
         return;
     }
+    remove_items(&mut world);
     check_shadows(&world);
 
     world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;

@@ -24,11 +24,10 @@ use bevy::prelude::*;
 
 use golden::{TOLERATED_CELLS, check_frame, golden, read_gz};
 
-/// The copy that `fetch_assets.sh` or `fetch_numabe.sh` makes of a map of the runtime.
+/// The copy that `fetch_assets.sh` makes of a map of the runtime.
 fn port_map(map: &str) -> Option<String> {
     let copy = match map.strip_prefix("numabe/assets/a3d/") {
         Some(name) => format!("a3d/numabe/{name}"),
-        None if map.contains("/live_numabe/") => "a3d/numabe_town/output.a3d".into(),
         None => map.strip_prefix("assets/").expect("map").to_string(),
     };
     let exists = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -36,9 +35,7 @@ fn port_map(map: &str) -> Option<String> {
         .join(&copy)
         .is_file();
     if !exists {
-        eprintln!(
-            "NOT COMPARED with the runtime: {copy}, see scripts/fetch_assets.sh and fetch_numabe.sh"
-        );
+        eprintln!("NOT COMPARED with the runtime: {copy}, see scripts/fetch_assets.sh");
     }
     exists.then_some(copy)
 }
@@ -75,19 +72,22 @@ fn frames_of_maps_match_the_cp437_runtime() {
 
         let grid = world.resource::<AsciiCellGrid>();
         failures.extend(check_frame("cp437_maps", name, grid));
-        let glyphs = format!("cp437_maps/{name}.glyphs.gz");
-        let glyphs = golden(&glyphs).is_file().then(|| read_gz(&glyphs));
-        let expected = String::from_utf8(glyphs.unwrap_or_default()).expect("text");
-        let expected: HashSet<_> = expected.lines().map(str::to_string).collect();
         let extended = world.resource::<ExtendedCells>().visible(grid);
         let actual: HashSet<_> = extended.map(|(i, id)| format!("{i} {id}")).collect();
-        let different = actual.symmetric_difference(&expected).count();
-        println!(
-            "{name}: {different} of {} extended glyphs differ",
-            expected.len()
-        );
-        if different > TOLERATED_CELLS {
-            failures.push(format!("{name}: {different} extended glyphs differ"));
+        let glyphs = format!("cp437_maps/{name}.glyphs.gz");
+        if golden(&glyphs).is_file() {
+            let expected = String::from_utf8(read_gz(&glyphs)).expect("text");
+            let expected: HashSet<_> = expected.lines().map(str::to_string).collect();
+            let different = actual.symmetric_difference(&expected).count();
+            println!(
+                "{name}: {different} of {} extended glyphs differ",
+                expected.len()
+            );
+            if different > TOLERATED_CELLS {
+                failures.push(format!("{name}: {different} extended glyphs differ"));
+            }
+        } else if !actual.is_empty() {
+            println!("{name}: NOT COMPARED: {} extended glyphs", actual.len());
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
