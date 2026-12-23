@@ -21,6 +21,7 @@ use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::session::{Game, SessionPlugin};
+use asciicker_engine::settings::Settings;
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::ui::data::{
@@ -177,8 +178,9 @@ impl Player {
     }
 
     fn begin(&mut self) {
-        self.wait("play", 5, |player| player.body().is_some());
-        assert_eq!(self.state(), GameState::Playing);
+        self.wait("play", 5, |player| {
+            player.state() == GameState::Playing && player.body().is_some()
+        });
         assert!(self.get::<ConnectionState>().is_online);
     }
 
@@ -432,10 +434,9 @@ fn two_players_meet_over_the_network() {
     let named = |name: &str, session| {
         let mut player = Player::new(session, meadow(Vec::new(), Vec::new()));
         player.0.insert_resource(TimeUpdateStrategy::Automatic);
-        let settings = player.0.world_mut();
-        settings
-            .resource_mut::<asciicker_engine::settings::Settings>()
-            .name = name.into();
+        let mut settings = player.0.world_mut().resource_mut::<Settings>();
+        settings.name = name.into();
+        settings.phrases[0] = "hello".into();
         player
     };
     let host = named(
