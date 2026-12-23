@@ -285,8 +285,9 @@ fn a_player_walks_with_the_keys() {
 /// Swings whenever an enemy comes within reach and tells whether the player wins. So do all
 /// recorded duels of the C++ server that are fought like this (`duel_contact`), while the automatic
 /// attack alone mostly loses there: it swings every half second, whether anybody is near or not.
+/// As there the enemy is 40 away. It would not notice somebody at more than 50.
 fn wins_a_fight() -> bool {
-    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 80.0)]);
+    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 60.0)]);
     let mut player = Player::new(Session::Single, map);
     player.0.world_mut().resource_mut::<Settings>().auto_attack = false;
     player.begin();
@@ -311,6 +312,7 @@ fn wins_a_fight() -> bool {
         if player.get::<LocalVitals>().hp == 0 {
             return false;
         }
+        player.face(place);
         if player.distance(place) < 3.4 {
             player.hold(KeyCode::Enter);
             player.release(KeyCode::Enter);
