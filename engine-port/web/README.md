@@ -66,6 +66,10 @@ The page asks `/health` to learn whether there is a server at its own address. S
 and `Cross-Origin-Embedder-Policy`, which the C++ page needs for its sound, are not needed: the
 game uses neither threads nor shared memory.
 
+JavaScript that a player types into the talk box (`\` at its start) runs in the page, as in C++:
+only what the player enters, never what others say. It is not a sandbox, so give the game a host
+name without sign-ins of anything else.
+
 ## The map editor of Numabe
 
 `scripts/build-web-classic.sh` builds only the renderer, as `index.js`, `index.wasm` and
