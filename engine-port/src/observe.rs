@@ -69,7 +69,7 @@ impl Plugin for ObservePlugin {
                 PostUpdate,
                 (hold_time, look_at_view.run_if(resource_exists::<ViewTuple>))
                     .chain()
-                    .after(crate::game::sync_camera_to_player)
+                    .after(crate::actors::follow_local_player)
                     .before(CharacterSet::SpritePush),
             )
             .add_systems(Last, write_pictures.run_if(world_is_loaded));

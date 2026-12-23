@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use super::cells::{Blit, Clip, Rect, UiCells, color::*};
 use super::data::{ConnectionState, OwnedItem, OwnedItems, PickupItems};
 use super::{UiSet, UiSprites, UiState};
+use crate::input::{UiAreas, UiTarget};
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use crate::render::types::AnsiCell;
 
@@ -88,12 +89,13 @@ impl InventoryLayout {
         }
     }
 
-    /// The item listed at a cell.
-    pub fn row_at(&self, [x, y]: [i32; 2], items: usize, focus: usize) -> Option<usize> {
-        let row = usize::try_from(y - self.list_y()).ok()?;
-        let is_inside = (self.x + 1..self.x + 1 + INNER_WIDTH).contains(&x);
-        let rows = visible_rows(items, focus);
-        (is_inside && row < rows.len()).then(|| rows.start + row)
+    /// Tells input where the panel and its rows are.
+    fn mark(&self, areas: &mut UiAreas, items: usize, focus: usize) {
+        for (y, row) in (self.list_y()..).zip(visible_rows(items, focus)) {
+            areas.add(UiTarget::InventoryRow(row), self.x + 1, y, INNER_WIDTH, 1);
+        }
+        let width = UiState::INVENTORY_WIDTH;
+        areas.add(UiTarget::InventoryPanel, self.x, self.y, width, self.height);
     }
 
     fn list_y(&self) -> i32 {
@@ -224,12 +226,14 @@ fn draw_frame(mut cells: ResMut<UiCells>, sprites: Res<UiSprites>, ui: Res<UiSta
 fn draw_list(
     mut cells: ResMut<UiCells>,
     mut ui: ResMut<UiState>,
+    mut areas: ResMut<UiAreas>,
     items: Res<OwnedItems>,
     sprites: Res<SpriteRegistry>,
 ) {
     let focus = ui.inventory_focus.min(items.0.len().saturating_sub(1));
     ui.inventory_focus = focus;
     let layout = InventoryLayout::new(cells.height(), &ui);
+    layout.mark(&mut areas, items.0.len(), focus);
     let item = items.0.get(focus);
     let picture = item.and_then(|item| sprites.loaded.get(&item.sprite));
     list(&mut cells, &layout, &items.0, focus, picture);
@@ -251,12 +255,17 @@ mod tests {
         };
         let layout = InventoryLayout::new(90, &ui);
         assert_eq!((layout.x, layout.y, layout.height), (0, 0, 84));
-        assert_eq!(layout.row_at([1, 8], 10, 5), Some(2));
-        assert_eq!(layout.row_at([37, 13], 10, 5), Some(7));
-        assert_eq!(layout.row_at([37, 14], 10, 5), None);
-        assert_eq!(layout.row_at([38, 13], 10, 5), None);
-        assert_eq!(layout.row_at([5, 7], 10, 5), None);
-        assert_eq!(layout.row_at([5, 10], 2, 0), None);
+        let row_at = |cell, items, focus| {
+            let mut areas = UiAreas::default();
+            layout.mark(&mut areas, items, focus);
+            areas.hit(cell, |target| matches!(target, UiTarget::InventoryRow(_)))
+        };
+        assert_eq!(row_at([1, 8], 10, 5), Some(UiTarget::InventoryRow(2)));
+        assert_eq!(row_at([37, 13], 10, 5), Some(UiTarget::InventoryRow(7)));
+        assert_eq!(row_at([37, 14], 10, 5), None);
+        assert_eq!(row_at([38, 13], 10, 5), None);
+        assert_eq!(row_at([5, 7], 10, 5), None);
+        assert_eq!(row_at([5, 10], 2, 0), None);
         assert_eq!(visible_rows(10, 0), 0..6);
         assert_eq!(visible_rows(10, 9), 4..10);
         assert_eq!(visible_rows(0, 0), 0..0);

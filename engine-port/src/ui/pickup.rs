@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use super::cells::{Blit, UiCells, color::*};
 use super::data::{ConnectionState, PickupItem, PickupItems};
 use super::{UiSet, UiState};
+use crate::input::{UiAreas, UiTarget};
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use crate::render::types::AnsiCell;
 
@@ -46,20 +47,17 @@ impl PickupStrip {
         self.len() == 0
     }
 
-    /// The item at a cell.
-    pub fn item_at(&self, [x, y]: [i32; 2]) -> Option<usize> {
+    /// Tells input where the items are, and the strip with its lines.
+    fn mark(&self, areas: &mut UiAreas) {
         let [bottom, top] = self.rows;
-        let is_between = |edges: &[i32]| edges[0] < x && x < edges[1];
-        (bottom < y && y < top)
-            .then(|| self.edges.windows(2).position(is_between))
-            .flatten()
-    }
-
-    /// Whether a cell belongs to the strip or its lines.
-    pub fn contains(&self, [x, y]: [i32; 2]) -> bool {
-        let [bottom, top] = self.rows;
-        let is_inside = |edges: &[i32]| edges[0] <= x && x <= edges[1];
-        (bottom..=top).contains(&y) && self.edges.windows(2).any(is_inside)
+        for (i, edges) in self.edges.windows(2).enumerate() {
+            let (x, width) = (edges[0] + 1, edges[1] - edges[0] - 1);
+            areas.add(UiTarget::PickupSlot(i), x, bottom + 1, width, top - bottom - 1);
+        }
+        if let [first, .., last] = self.edges[..] {
+            let size = [last - first + 1, top - bottom + 1];
+            areas.add(UiTarget::PickupStrip, first, bottom, size[0], size[1]);
+        }
     }
 }
 
@@ -163,6 +161,7 @@ fn paint_focus(cells: &mut UiCells, [left, right]: [i32; 2], [bottom, top]: [i32
 fn draw_strip(
     mut cells: ResMut<UiCells>,
     mut strip: ResMut<PickupStrip>,
+    mut areas: ResMut<UiAreas>,
     mut ui: ResMut<UiState>,
     connection: Res<ConnectionState>,
     items: Res<PickupItems>,
@@ -175,6 +174,7 @@ fn draw_strip(
     let picture = |item: &PickupItem| sprites.loaded.get(&item.sprite);
     let pictures: Vec<_> = items.0.iter().map_while(picture).collect();
     *strip = paint(&mut cells, ui.scene_shift, &pictures, ui.pickup_focus);
+    strip.mark(&mut areas);
     let last = strip.len().checked_sub(1);
     ui.pickup_focus = ui.pickup_focus.min(last);
 }
@@ -189,12 +189,15 @@ mod tests {
             edges: vec![10, 14, 20],
             rows: [5, 9],
         };
-        assert_eq!(strip.item_at([11, 6]), Some(0));
-        assert_eq!(strip.item_at([19, 8]), Some(1));
-        assert_eq!(strip.item_at([14, 8]), None);
-        assert_eq!(strip.item_at([15, 9]), None);
-        assert!(strip.contains([14, 9]) && strip.contains([20, 5]));
-        assert!(!strip.contains([21, 5]) && !strip.contains([20, 4]));
-        assert!(!PickupStrip::default().contains([0, 0]));
+        let mut areas = UiAreas::default();
+        strip.mark(&mut areas);
+        let item_at = |cell| areas.hit(cell, |target| matches!(target, UiTarget::PickupSlot(_)));
+        assert_eq!(item_at([11, 6]), Some(UiTarget::PickupSlot(0)));
+        assert_eq!(item_at([19, 8]), Some(UiTarget::PickupSlot(1)));
+        assert_eq!(item_at([14, 8]), None);
+        assert_eq!(item_at([15, 9]), None);
+        let is_strip = |cell| areas.hit(cell, |target| target == UiTarget::PickupStrip).is_some();
+        assert!(is_strip([14, 9]) && is_strip([20, 5]));
+        assert!(!is_strip([21, 5]) && !is_strip([20, 4]));
     }
 }

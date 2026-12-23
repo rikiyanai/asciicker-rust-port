@@ -18,11 +18,11 @@ use crate::actors::items::{HeldPreview, WorldItem, WorldItems};
 use crate::actors::shots::{Decal, Decals, Shots};
 use crate::actors::{Actor, GameTick, LocalPlayer, Sample, sheets};
 use crate::audio::ActorSound;
-use crate::input::Intent;
+use crate::input::{Intent, UiAreas, UiTarget};
 use crate::maps::CurrentMap;
 use crate::render::camera::GameCamera;
 use crate::settings::Settings;
-use crate::ui::UiState;
+use crate::ui::{UiCells, UiState};
 use crate::ui::data::{
     ActorKind, ConnectionState, DamageNumber, DamageNumbers, LocalVitals, MapMarker, MapMarkers,
     OwnedItem, OwnedItems, RemoteActor, RemoteActors, Speech, SpeechFeed,
@@ -303,6 +303,19 @@ fn place_for_held_block(
         pos,
         is_placed: false,
     })
+}
+
+/// Tells input where the block in the hand can be tapped to place it.
+pub(super) fn mark_preview(
+    preview: Res<HeldPreview>,
+    camera: Res<GameCamera>,
+    cells: Res<UiCells>,
+    mut areas: ResMut<UiAreas>,
+) {
+    if let Some([first, last]) = preview.tap_area(&camera, [cells.width(), cells.height()]) {
+        let [width, height] = [0, 1].map(|i| last[i] - first[i] + 1);
+        areas.add(UiTarget::HeldPreview, first[0], first[1], width, height);
+    }
 }
 
 pub(super) fn show_vitals(

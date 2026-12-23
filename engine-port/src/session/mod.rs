@@ -24,6 +24,7 @@ use crate::physics::environment::MapSurroundings;
 use crate::render::assembly::MeshRegistry;
 use crate::settings::Settings;
 use crate::terrain::RuntimeTerrain;
+use crate::ui::UiSet;
 use crate::ui::menu::{HasGame, MenuNotice, Session};
 use crate::world::RuntimeWorld;
 use hosting::Rules;
@@ -60,6 +61,12 @@ impl Plugin for SessionPlugin {
             .add_systems(
                 Update,
                 view::show_markers.run_if(resource_exists_and_changed::<CurrentMap>),
+            )
+            .add_systems(
+                PostUpdate,
+                view::mark_preview
+                    .after(UiSet::Begin)
+                    .run_if(in_state(GameState::Playing)),
             );
     }
 }
