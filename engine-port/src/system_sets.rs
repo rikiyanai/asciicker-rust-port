@@ -32,6 +32,4 @@ pub enum CharacterSet {
     PreUpdateInput,
     /// PostUpdate: actors, items and shots are queued for the renderer
     SpritePush,
-    /// PostUpdate: characters take over the result of the physics
-    PhysicsSync,
 }

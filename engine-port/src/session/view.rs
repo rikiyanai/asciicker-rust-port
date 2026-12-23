@@ -377,8 +377,8 @@ pub(super) fn show_markers(map: Res<CurrentMap>, mut markers: ResMut<MapMarkers>
         .markers
         .iter()
         .map(|marker| MapMarker {
-            name: marker.name.clone(),
-            label: marker.label.clone(),
+            name: marker.name.clone().into(),
+            label: marker.label.clone().into(),
             pos: marker.pos,
             fg: marker.fg,
             glyph: marker.glyph,

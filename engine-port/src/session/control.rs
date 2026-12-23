@@ -70,7 +70,7 @@ pub(super) fn send(
                 }
             }
             Action::PlacementHeight(steps) => {
-                let lift = running.lift + (steps * HEIGHT_SCALE) as f32;
+                let lift = running.lift + (steps * HEIGHT_SCALE as i32) as f32;
                 running.lift = lift.clamp(-MOST_LIFT, MOST_LIFT);
             }
             Action::NextSkin => client.next_skin(),

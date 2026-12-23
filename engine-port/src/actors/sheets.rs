@@ -7,7 +7,6 @@ use asciicker_sim::catalog::{self, ProfileKind, item_id, kind, mount_id, slot};
 use bevy::prelude::*;
 
 use crate::asset_loader::xp_sprite::XpSprite;
-use crate::render::assembly::MeshRegistry;
 use crate::render::effects::SAUCER;
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 
@@ -65,11 +64,9 @@ pub fn all_sheets() -> impl Iterator<Item = Sheet> {
 pub fn load(
     asset_server: Option<Res<AssetServer>>,
     sprites: Option<ResMut<SpriteRegistry>>,
-    meshes: Option<ResMut<MeshRegistry>>,
     mut swooshes: ResMut<Swooshes>,
 ) {
-    let (Some(asset_server), Some(mut sprites), Some(mut meshes)) = (asset_server, sprites, meshes)
-    else {
+    let (Some(asset_server), Some(mut sprites)) = (asset_server, sprites) else {
         return;
     };
     sprites
@@ -98,10 +95,6 @@ pub fn load(
         .collect();
     for item in &catalog::ITEMS {
         sprites.request(item.sprite, &asset_server);
-        if let Some(block) = &item.block {
-            let mesh = asset_server.load(format!("meshes/{}.akm", block.mesh));
-            meshes.meshes.insert(format!("{}.akm", block.mesh), mesh);
-        }
     }
 }
 

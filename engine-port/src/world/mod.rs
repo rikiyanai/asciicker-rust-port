@@ -16,7 +16,6 @@ use instance::{InstanceId, RuntimeInstance};
 
 use crate::asset_loader::a3d_world::A3dWorld;
 use crate::asset_loader::akm_mesh::AkmMesh;
-use crate::physics::ray::ray_triangle_intersection;
 use crate::render::sprite_atlas::SpriteAtlas;
 
 /// The runtime world resource holding all instances and the BSP tree.
