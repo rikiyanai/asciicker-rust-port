@@ -281,6 +281,40 @@ fn a_player_walks_with_the_keys() {
 }
 
 #[test]
+fn the_camera_follows_a_player_around_a_sphere() {
+    let (terrain, map) = meadow(Vec::new(), Vec::new());
+    let map = CurrentMap {
+        geometry: Geometry::Spherical,
+        ..map
+    };
+    let mut player = Player::new(Session::Single, (terrain, map));
+    player.begin();
+    player.hold(KeyCode::KeyD);
+    player.play(90);
+    player.release(KeyCode::KeyD);
+    player.hold(KeyCode::KeyW);
+    player.play(90);
+    let corner = player.pos();
+    player.play(90);
+    let pos = player.pos();
+
+    let camera = player.get::<GameCamera>();
+    let planet = camera.planet.expect("a planet");
+    let [east, north] = planet.way_to([corner[0], corner[1]]);
+    assert!(
+        north < -20.0 && east.abs() < 0.01 * -north,
+        "who walks straight on has left {corner:?} behind, not at {east} {north}"
+    );
+    let [column, _] = camera.project_to_cell(pos).expect("in view");
+    assert!((column - 50).abs() <= 1, "in the middle, not at {column}");
+
+    assert!(!planet.first_person);
+    player.tap(KeyCode::KeyV, "v");
+    let planet = player.get::<GameCamera>().planet.expect("a planet");
+    assert!(planet.first_person);
+}
+
+#[test]
 fn a_sword_is_picked_up_and_kills_an_enemy() {
     let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 80.0)]);
     let mut player = Player::new(Session::Single, map);

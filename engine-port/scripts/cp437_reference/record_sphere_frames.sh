@@ -6,7 +6,8 @@
 #   BUILD_DIR    keeps the compiled engine for the next time
 #
 # Without a graphics card the engine draws the terrain with the processor. sphere_terrain.sh
-# corrects that, everything else is compiled as it is.
+# corrects that, and blended_cells.sh lets the cells of meshes look as in the flat world of
+# engine/. Everything else is compiled as it is.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,9 +22,10 @@ build=$(cd "$build" && pwd)
 
 if [ ! -e "$build/render_s3.cpp.o" ]; then
   bash "$here/sphere_terrain.sh" "$runtime/numabe/engine/render" "$scratch"
+  bash "$here/blended_cells.sh" "$runtime" "$scratch"
   (
     cd "$runtime/numabe"
-    for file in render_world_pass.cpp render_s3.cpp; do
+    for file in classic_product_adapter.cpp render_world_pass.cpp render_s3.cpp; do
       g++ -std=gnu++17 -O2 -w -DGAME -DPURE_TERM -D_USE_MATH_DEFINES -DNUMABE \
         -DASCIICKER_RENDERER_CLASSIC_CP437=1 \
         -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver \

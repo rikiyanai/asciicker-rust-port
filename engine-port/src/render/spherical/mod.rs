@@ -369,16 +369,16 @@ pub(super) fn draw(
     }
 }
 
-/// Turn the glyphs around where the world is seen upside down.
+/// Turn the glyphs of materials around where the world is seen upside down. Cells with meshes
+/// show their samples, which are upside down already.
 pub(super) fn flip_glyphs(cells: &mut [AnsiCell], width: usize, samples: &SampleBuffer) {
     let stride = samples.width as usize;
     for (i, cell) in cells.iter_mut().enumerate() {
         let first = 2 + 2 * (i % width) + (2 + 2 * (i / width)) * stride;
         let quadrants = [first, first + 1, first + stride, first + stride + 1];
-        let upside_down = quadrants
-            .iter()
-            .filter(|&&i| is_upside_down(samples.samples[i].height));
-        if upside_down.count() >= 2 {
+        let quadrants = quadrants.map(|i| &samples.samples[i]);
+        let upside_down = quadrants.iter().filter(|s| is_upside_down(s.height));
+        if upside_down.count() >= 2 && !quadrants.iter().any(|s| s.is_mesh()) {
             cell.gl = flipped_glyph(cell.gl);
         }
     }
