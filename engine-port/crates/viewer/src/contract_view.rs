@@ -560,7 +560,8 @@ impl Viewer {
                         return Ok(());
                     }
                 }
-                None => self.advance()?,
+                None if self.autoplay => self.advance()?,
+                None => {}
             }
         }
     }

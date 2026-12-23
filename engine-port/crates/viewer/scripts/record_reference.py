@@ -179,6 +179,16 @@ def fix_known_defects(contract, body):
         return compose_anchor(state, cells, **rest)
 
     body._anchor_compose_screen = compose_anchor_screen
+    # For an animation or frame a skin does not have, cells of its other frames were shown.
+    visibility = body._load_skin_visibility_grid
+
+    def skin_visibility(state, skin, layer):
+        lengths = skin.entry.meta.anim_lengths
+        if state.current_anim < len(lengths) and state.current_frame < lengths[state.current_anim]:
+            return visibility(state, skin, layer)
+        return [[False] * state.frame_w for _ in range(state.frame_h)]
+
+    body._load_skin_visibility_grid = skin_visibility
     # Reading a body map printed "Loading ..." over the terminal.
     read_sheet = body.XPFile
 

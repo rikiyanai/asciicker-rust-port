@@ -541,8 +541,9 @@ impl Inspector {
 
     /// A cell of the shown frame in a layer of any sheet.
     fn cell_of(&self, asset: &Asset, layer: usize, x: usize, y: usize) -> Option<Cell> {
-        // A skin may have fewer animations than the sheet of the map.
-        if self.animation >= asset.frames.animations.len() {
+        // A skin may have fewer or shorter animations than the sheet of the map.
+        let length = *asset.frames.animations.get(self.animation)?;
+        if self.frame >= length {
             return None;
         }
         let (x0, y0) = asset

@@ -44,7 +44,7 @@ pub struct Region {
 }
 
 /// The fields of an evidence card that the inspector shows or sorts by.
-const CARD_FIELDS: [&str; 25] = [
+const CARD_FIELDS: [&str; 24] = [
     "family",
     "card_id",
     "raw_layer_index",
@@ -69,7 +69,6 @@ const CARD_FIELDS: [&str; 25] = [
     "cells.visible_glyph_set",
     "glyph_similarity.exact_matches",
     "glyph_similarity.near_matches",
-    "source_key",
 ];
 
 impl UvData {
