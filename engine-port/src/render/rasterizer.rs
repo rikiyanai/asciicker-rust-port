@@ -112,11 +112,26 @@ fn rasterize_ccw(
     let bottom = 0.max(v[0][1].min(v[1][1]).min(v[2][1]));
     let top = h.min(v[0][1].max(v[1][1]).max(v[2][1]));
 
+    if left >= right || bottom >= top {
+        return;
+    }
+
+    // Edge functions are linear, so step them instead of re-evaluating per pixel.
+    let edges = [(v[1], v[2]), (v[2], v[0]), (v[0], v[1])];
+    let step_x = edges.map(|(a, b)| -2 * (b[1] - a[1]));
+    let step_y = edges.map(|(a, b)| 2 * (b[0] - a[0]));
+    let mut row = edges.map(|(a, b)| bc_p(a, b, left, bottom));
+
     for y in bottom..top {
+        let mut next = row;
+        for i in 0..3 {
+            row[i] = row[i].wrapping_add(step_y[i]);
+        }
         for x in left..right {
-            let bc0 = bc_p(v[1], v[2], x, y);
-            let bc1 = bc_p(v[2], v[0], x, y);
-            let bc2 = bc_p(v[0], v[1], x, y);
+            let [bc0, bc1, bc2] = next;
+            for i in 0..3 {
+                next[i] = next[i].wrapping_add(step_x[i]);
+            }
 
             // All must be non-negative for CCW interior
             if bc0 < 0 || bc1 < 0 || bc2 < 0 {
@@ -168,11 +183,26 @@ fn rasterize_cw(
     let bottom = 0.max(v[0][1].min(v[1][1]).min(v[2][1]));
     let top = h.min(v[0][1].max(v[1][1]).max(v[2][1]));
 
+    if left >= right || bottom >= top {
+        return;
+    }
+
+    // Edge functions are linear, so step them instead of re-evaluating per pixel.
+    let edges = [(v[1], v[2]), (v[2], v[0]), (v[0], v[1])];
+    let step_x = edges.map(|(a, b)| -2 * (b[1] - a[1]));
+    let step_y = edges.map(|(a, b)| 2 * (b[0] - a[0]));
+    let mut row = edges.map(|(a, b)| bc_p(a, b, left, bottom));
+
     for y in bottom..top {
+        let mut next = row;
+        for i in 0..3 {
+            row[i] = row[i].wrapping_add(step_y[i]);
+        }
         for x in left..right {
-            let bc0 = bc_p(v[1], v[2], x, y);
-            let bc1 = bc_p(v[2], v[0], x, y);
-            let bc2 = bc_p(v[0], v[1], x, y);
+            let [bc0, bc1, bc2] = next;
+            for i in 0..3 {
+                next[i] = next[i].wrapping_add(step_x[i]);
+            }
 
             // All must be non-positive for CW interior
             if bc0 > 0 || bc1 > 0 || bc2 > 0 {

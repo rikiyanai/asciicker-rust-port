@@ -7,7 +7,7 @@
 
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 use crate::render::camera::GameCamera;
-use crate::render::math::transform_vertex;
+use crate::render::math::{transform_vertex, transform_vertex_perspective};
 use crate::render::rasterizer::{RasterShader, bresenham, rasterize};
 use crate::render::sample_buffer::{Sample, spare_bits};
 use crate::terrain::patch_runtime::RuntimePatch;
@@ -84,10 +84,13 @@ impl RasterShader for TerrainShader {
 /// Neighbouring patches therefore share their edge vertices.
 const PATCH_STRIDE: i32 = (VISUAL_CELLS * HEIGHT_CELLS) as i32;
 
+/// Visual cells per height cell along one edge.
+const VISUAL_PER_HEIGHT: usize = VISUAL_CELLS / HEIGHT_CELLS;
+
 /// Rasterize a terrain patch into the sample buffer.
 ///
-/// Triangulates the HEIGHT_CELLS x HEIGHT_CELLS grid (5x5 vertices, 4x4 quads)
-/// and calls `rasterize()` for each triangle (2 per quad).
+/// Triangulates the VISUAL_CELLS x VISUAL_CELLS grid (heights interpolated from
+/// the 5x5 height vertices) and calls `rasterize()` for each triangle (2 per quad).
 ///
 /// # Perspective projection
 /// When `camera.perspective` is true, applies per-vertex perspective scaling
@@ -115,173 +118,58 @@ pub fn render_patch(
 ) {
     let view_tm = &camera.view_tm;
 
-    // Scale factor: each height cell spans this many visual cells
-    let vis_per_height = VISUAL_CELLS / HEIGHT_CELLS; // = 2
-
-    for hy in 0..HEIGHT_CELLS {
-        for hx in 0..HEIGHT_CELLS {
-            // Get 4 corner heights for this quad
-            let h00_raw = patch.height[hy][hx] as f64;
-            let h10_raw = patch.height[hy][hx + 1] as f64;
-            let h01_raw = patch.height[hy + 1][hx] as f64;
-            let h11_raw = patch.height[hy + 1][hx + 1] as f64;
-
-            // Compute per-quad Lambertian diffuse from actual heights
-            let dzdx = (h10_raw - h00_raw) as i32;
-            let dzdy = (h01_raw - h00_raw) as i32;
-            let diffuse_base = compute_diffuse(dzdx, dzdy);
-
-            // Use raw heights for vertex positions. Water clamping is per-pixel
-            // in blend() — preserves screen coverage while filling z-buffer at
-            // water level. Vertex-level clamping was wrong (shifted triangles).
-            let (h00, h10, h01, h11) = (h00_raw, h10_raw, h01_raw, h11_raw);
-
-            // Compute world-space vertex positions.
-            // Height vertices are VISUAL_CELLS apart; patches are PATCH_STRIDE apart.
-            let base_x = (patch_x * PATCH_STRIDE + hx as i32 * VISUAL_CELLS as i32) as f64;
-            let base_y = (patch_y * PATCH_STRIDE + hy as i32 * VISUAL_CELLS as i32) as f64;
-            let step = VISUAL_CELLS as f64;
-
-            // Look up material from visual grid
-            // Each height cell maps to vis_per_height visual cells
-            let vx = hx * vis_per_height;
-            let vy = hy * vis_per_height;
-
-            // Read shadow bitmask for the visual cells in this quad
-            // Process 2x2 visual cells per height cell
-            for dv in 0..vis_per_height {
-                for du in 0..vis_per_height {
-                    let u = vx + du;
-                    let v = vy + dv;
-
-                    // Material index: visual[row][col] = visual[vy][vx]
-                    let mat_idx = patch.visual[v][u];
-
-                    // Shadow modulation via patch.dark bitmask
-                    let cell_bit = u + v * VISUAL_CELLS;
-                    let is_shadowed = (patch.dark >> cell_bit) & 1 != 0;
-                    let diffuse = if is_shadowed {
-                        diffuse_base / 2
-                    } else {
-                        diffuse_base
-                    };
-
-                    let shader = TerrainShader {
-                        material_index: mat_idx,
-                        diffuse_base: diffuse,
-                        water_z,
-                    };
-
-                    // Compute sub-quad vertices by interpolating the height quad corners
-                    // du/dv are 0 or 1, mapping to fractions 0.0 or 0.5 within the height cell
-                    let fu0 = du as f64 / vis_per_height as f64;
-                    let fu1 = (du + 1) as f64 / vis_per_height as f64;
-                    let fv0 = dv as f64 / vis_per_height as f64;
-                    let fv1 = (dv + 1) as f64 / vis_per_height as f64;
-
-                    // Early return closure for behind-camera vertices in perspective mode
-                    let mut behind_camera = false;
-
-                    let interp = |fu: f64, fv: f64, behind: &mut bool| -> [i32; 4] {
-                        let wx = base_x + fu * step;
-                        let wy = base_y + fv * step;
-                        let wz = h00 * (1.0 - fu) * (1.0 - fv)
-                            + h10 * fu * (1.0 - fv)
-                            + h01 * (1.0 - fu) * fv
-                            + h11 * fu * fv;
-
-                        if camera.perspective {
-                            // C++ perspective path (render.cpp:1804-1846):
-                            // 1. Compute eye-to-vertex in world units
-                            let eye_x = wx as f32 - camera.view_pos[0];
-                            let eye_y = wy as f32 - camera.view_pos[1];
-                            let eye_z = wz as f32 - camera.view_pos[2];
-
-                            // 2. Distance along view direction
-                            let viewer_dist = eye_x * camera.view_dir[0]
-                                + eye_y * camera.view_dir[1]
-                                + eye_z * camera.view_dir[2];
-
-                            if viewer_dist <= 0.0 {
-                                *behind = true;
-                                return [0, 0, 0, 0xF]; // fully culled
-                            }
-
-                            let recp_dist = 1.0 / viewer_dist;
-
-                            // 3. Base screen position WITHOUT translation
-                            let fx = (camera.mul[0] * wx + camera.mul[2] * wy) as f32;
-                            let fy = (camera.mul[1] * wx + camera.mul[3] * wy + camera.mul[5] * wz)
-                                as f32;
-
-                            // 4. Scale by 1/dist
-                            let fx = fx * recp_dist;
-                            let fy = fy * recp_dist;
-
-                            // 5. Apply translated offset with perspective
-                            let qx = (camera.add[0] as f32 - camera.view_ofs[0]) * recp_dist
-                                + camera.view_ofs[0];
-                            let qy = (camera.add[1] as f32 - camera.view_ofs[1]) * recp_dist
-                                + camera.view_ofs[1];
-
-                            let sx = fx + qx;
-                            let sy = fy + qy;
-
-                            let ix = (sx + 0.5).floor() as i32;
-                            let iy = (sy + 0.5).floor() as i32;
-                            let iz = wz.floor() as i32;
-
-                            let mut cull = 0i32;
-                            if ix < 0 {
-                                cull |= 1;
-                            }
-                            if ix > buf_w {
-                                cull |= 2;
-                            }
-                            if iy < 0 {
-                                cull |= 4;
-                            }
-                            if iy > buf_h {
-                                cull |= 8;
-                            }
-
-                            [ix, iy, iz, cull]
-                        } else {
-                            transform_vertex([wx, wy, wz], view_tm)
-                        }
-                    };
-
-                    let sv00 = interp(fu0, fv0, &mut behind_camera);
-                    if behind_camera {
-                        continue;
-                    }
-                    let sv10 = interp(fu1, fv0, &mut behind_camera);
-                    if behind_camera {
-                        continue;
-                    }
-                    let sv01 = interp(fu0, fv1, &mut behind_camera);
-                    if behind_camera {
-                        continue;
-                    }
-                    let sv11 = interp(fu1, fv1, &mut behind_camera);
-                    if behind_camera {
-                        continue;
-                    }
-
-                    // Check diag bit to determine triangle split direction
-                    let quad_idx = hx + hy * HEIGHT_CELLS;
-                    let diag_bit = (patch.diag >> quad_idx) & 1 != 0;
-
-                    if diag_bit {
-                        // Split: (00, 10, 11) and (00, 11, 01)
-                        rasterize(buf, buf_w, buf_h, &shader, [&sv00, &sv10, &sv11], false);
-                        rasterize(buf, buf_w, buf_h, &shader, [&sv00, &sv11, &sv01], false);
-                    } else {
-                        // Split: (00, 10, 01) and (10, 11, 01)
-                        rasterize(buf, buf_w, buf_h, &shader, [&sv00, &sv10, &sv01], false);
-                        rasterize(buf, buf_w, buf_h, &shader, [&sv10, &sv11, &sv01], false);
-                    }
+    // Project the (VISUAL_CELLS + 1)^2 visual-cell corners once; adjacent cells
+    // share them. `None` means behind the camera.
+    let vertices: [[Option<[i32; 4]>; VISUAL_CELLS + 1]; VISUAL_CELLS + 1] =
+        std::array::from_fn(|v| {
+            std::array::from_fn(|u| {
+                let world = visual_corner(patch, patch_x, patch_y, u, v);
+                if camera.perspective {
+                    transform_vertex_perspective(world, camera, buf_w, buf_h)
+                } else {
+                    Some(transform_vertex(world, view_tm))
                 }
+            })
+        });
+
+    if patch_touches_buffer(&vertices, buf_w, buf_h) {
+        // Draw height cell by height cell. The order is significant: water clamping
+        // gives overlapping underwater fragments equal heights, so the first wins.
+        for i in 0..VISUAL_CELLS * VISUAL_CELLS {
+            let (u, v) = cell_in_draw_order(i);
+            let (Some(sv00), Some(sv10), Some(sv01), Some(sv11)) = (
+                &vertices[v][u],
+                &vertices[v][u + 1],
+                &vertices[v + 1][u],
+                &vertices[v + 1][u + 1],
+            ) else {
+                continue;
+            };
+
+            // Lambertian diffuse from the height quad containing this cell
+            let (hx, hy) = (u / VISUAL_PER_HEIGHT, v / VISUAL_PER_HEIGHT);
+            let h00 = patch.height[hy][hx] as i32;
+            let dzdx = patch.height[hy][hx + 1] as i32 - h00;
+            let dzdy = patch.height[hy + 1][hx] as i32 - h00;
+            let diffuse = compute_diffuse(dzdx, dzdy);
+
+            // Shadow modulation via patch.dark bitmask
+            let is_shadowed = (patch.dark >> (u + v * VISUAL_CELLS)) & 1 != 0;
+
+            let shader = TerrainShader {
+                material_index: patch.visual[v][u],
+                diffuse_base: if is_shadowed { diffuse / 2 } else { diffuse },
+                water_z,
+            };
+
+            // Diag bit selects the triangle split direction
+            let triangles = if (patch.diag >> (hx + hy * HEIGHT_CELLS)) & 1 != 0 {
+                [[sv00, sv10, sv11], [sv00, sv11, sv01]]
+            } else {
+                [[sv00, sv10, sv01], [sv10, sv11, sv01]]
+            };
+            for triangle in triangles {
+                rasterize(buf, buf_w, buf_h, &shader, triangle, false);
             }
         }
     }
@@ -289,6 +177,53 @@ pub fn render_patch(
     if draw_grid_cross {
         draw_patch_grid_cross(buf, buf_w, buf_h, patch, patch_x, patch_y, camera, view_tm);
     }
+}
+
+/// Visual cell `(u, v)` drawn at step `i`: height cells row by row, and within
+/// each height cell its visual cells row by row.
+fn cell_in_draw_order(i: usize) -> (usize, usize) {
+    const PER_QUAD: usize = VISUAL_PER_HEIGHT * VISUAL_PER_HEIGHT;
+    let (quad, sub) = (i / PER_QUAD, i % PER_QUAD);
+    (
+        quad % HEIGHT_CELLS * VISUAL_PER_HEIGHT + sub % VISUAL_PER_HEIGHT,
+        quad / HEIGHT_CELLS * VISUAL_PER_HEIGHT + sub / VISUAL_PER_HEIGHT,
+    )
+}
+
+/// Render-space position of visual-cell corner `(u, v)`, bilinearly interpolated
+/// from the height grid. Raw heights: water clamping is per-pixel in `blend()`.
+fn visual_corner(patch: &RuntimePatch, patch_x: i32, patch_y: i32, u: usize, v: usize) -> [f64; 3] {
+    let split = |i: usize| {
+        let cell = (i / VISUAL_PER_HEIGHT).min(HEIGHT_CELLS - 1);
+        let fraction = (i - cell * VISUAL_PER_HEIGHT) as f64 / VISUAL_PER_HEIGHT as f64;
+        (cell, fraction)
+    };
+    let (hx, fu) = split(u);
+    let (hy, fv) = split(v);
+    let height = |y: usize, x: usize| patch.height[y][x] as f64;
+    let world_z = height(hy, hx) * (1.0 - fu) * (1.0 - fv)
+        + height(hy, hx + 1) * fu * (1.0 - fv)
+        + height(hy + 1, hx) * (1.0 - fu) * fv
+        + height(hy + 1, hx + 1) * fu * fv;
+    // Height vertices are VISUAL_CELLS apart, so visual corners are HEIGHT_CELLS apart.
+    let world = |patch: i32, i: usize| (patch * PATCH_STRIDE + (i * HEIGHT_CELLS) as i32) as f64;
+    [world(patch_x, u), world(patch_y, v), world_z]
+}
+
+/// Whether the screen bounding box of the projected corners covers any pixel.
+fn patch_touches_buffer<const N: usize>(
+    vertices: &[[Option<[i32; 4]>; N]; N],
+    buf_w: i32,
+    buf_h: i32,
+) -> bool {
+    let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
+    for vertex in vertices.iter().flatten().flatten() {
+        for axis in 0..2 {
+            lo[axis] = lo[axis].min(vertex[axis]);
+            hi[axis] = hi[axis].max(vertex[axis]);
+        }
+    }
+    hi[0] > 0 && hi[1] > 0 && lo[0] < buf_w && lo[1] < buf_h
 }
 
 fn project_patch_vertex(
