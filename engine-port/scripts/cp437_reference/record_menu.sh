@@ -19,7 +19,7 @@ git -C "$runtime" archive "$commit" numabe/{engine,net,platform,server,shared} |
 cd "$scratch/numabe"
 
 sources=(
-  engine/{font1,game,game_input,game_menu_ui,game_render_bridge,rgba8,sprite}.cpp
+  engine/{font1,game,game_input,game_inventory_actions,game_menu_ui,game_render_bridge,rgba8,sprite}.cpp
   engine/{glyph_compositor,glyph_coverage_lookup,glyph_manifest,glyph_plane,glyph_sidecar}.cpp
   "$here/record_menu.cpp"
 )
