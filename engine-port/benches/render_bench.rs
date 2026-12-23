@@ -7,6 +7,8 @@
 //! ```bash
 //! cargo bench --bench render_bench              # all scenes and modes
 //! cargo bench --bench render_bench -- combined  # only rows containing "combined"
+//! # Other sizes than 240x135, and the perspective that the game starts with:
+//! RENDER_BENCH_GRIDS=160x90,480x270 RENDER_BENCH_PERSPECTIVE=1 cargo bench --bench render_bench
 //! ```
 //!
 //! Every row also prints a hash of the final cell grid over one 30-frame orbit.
@@ -21,6 +23,7 @@ mod scene;
 use std::time::Instant;
 
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
+use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::{PipelineTiming, render_pipeline_system};
 use asciicker_engine::render::shape_vector::{
     ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMode,
@@ -42,10 +45,26 @@ const MODES: [ShapeVectorMode; 3] = [
     ShapeVectorMode::HarriPriority,
 ];
 
+/// The grid sizes to measure.
+fn grids() -> Vec<RenderConfig> {
+    let Ok(list) = std::env::var("RENDER_BENCH_GRIDS") else {
+        return vec![RenderConfig::default()];
+    };
+    let parse = |size: &str| {
+        let (width, height) = size.split_once('x')?;
+        Some(RenderConfig {
+            ascii_width: width.parse().ok()?,
+            ascii_height: height.parse().ok()?,
+        })
+    };
+    let sizes = list.split(',').map(parse).collect::<Option<_>>();
+    sizes.expect("RENDER_BENCH_GRIDS must be a list of WIDTHxHEIGHT")
+}
+
 /// Place the camera for one frame of a 360-degree orbit around `pos`.
-fn set_frame(world: &mut World, pos: [f32; 2], frame: usize) {
+fn set_frame(world: &mut World, pos: [f32; 2], perspective: bool, frame: usize) {
     let yaw = 45.0 + 360.0 * frame as f32 / ORBIT_FRAMES as f32;
-    scene::set_view(world, pos, yaw, false, frame as u64);
+    scene::set_view(world, pos, yaw, perspective, frame as u64);
 }
 
 fn fnv1a(hash: &mut u64, bytes: &[u8]) {
@@ -74,11 +93,12 @@ fn main() {
     // Same thread split as the game (DefaultPlugins), not every core.
     TaskPoolOptions::default().create_default_pools();
     let mut world = scene::load();
+    let perspective = std::env::var_os("RENDER_BENCH_PERSPECTIVE").is_some();
     let mut schedule = Schedule::default();
     schedule.add_systems(render_pipeline_system);
 
     println!(
-        "{:<24} {:>7} {:>7} {:>7} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} | output hash",
+        "{:<32} {:>7} {:>7} {:>7} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} | output hash",
         "scene/mode (ms)",
         "median",
         "p95",
@@ -91,26 +111,33 @@ fn main() {
         "<16.7",
     );
 
+    let grids = grids();
     for (scene, pos) in SCENES {
-        for mode in MODES {
-            let row = format!("{scene}/{}", mode.as_str());
+        for (grid, mode) in grids.iter().flat_map(|grid| MODES.map(|mode| (grid, mode))) {
+            let (width, height) = (grid.ascii_width, grid.ascii_height);
+            let row = format!("{scene}/{width}x{height}/{}", mode.as_str());
             if filter.as_ref().is_some_and(|f| !row.contains(f.as_str())) {
                 continue;
             }
+            world.insert_resource(grid.clone());
+            // The renderer takes its size from the cells.
+            world.insert_resource(AsciiCellGrid::new(width, height));
             world.resource_mut::<ShapeVectorConfig>().mode = mode;
 
             // Warm-up orbit doubles as the output-hash orbit.
             let mut hash = 0xcbf2_9ce4_8422_2325;
             for frame in 0..ORBIT_FRAMES {
-                set_frame(&mut world, pos, frame);
+                set_frame(&mut world, pos, perspective, frame);
                 schedule.run(&mut world);
                 hash_frame(&mut hash, &world);
             }
+            let cells = world.resource::<AsciiCellGrid>();
+            assert_eq!([cells.width, cells.height], [width, height]);
 
             let mut totals = Vec::with_capacity(ORBIT_FRAMES * MEASURED_ORBITS);
             let mut stages = [0u64; 5];
             for i in 0..ORBIT_FRAMES * MEASURED_ORBITS {
-                set_frame(&mut world, pos, i % ORBIT_FRAMES);
+                set_frame(&mut world, pos, perspective, i % ORBIT_FRAMES);
                 let start = Instant::now();
                 schedule.run(&mut world);
                 totals.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -131,7 +158,7 @@ fn main() {
             let within = totals.iter().filter(|&&t| t < BUDGET_MS).count();
             let mean = stages.map(|us| us as f64 / 1000.0 / n as f64);
             println!(
-                "{row:<24} {:>7.2} {:>7.2} {:>7.2} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>5.0}% | {hash:016x}",
+                "{row:<32} {:>7.2} {:>7.2} {:>7.2} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>5.0}% | {hash:016x}",
                 totals[n / 2],
                 totals[n * 95 / 100],
                 totals[n - 1],

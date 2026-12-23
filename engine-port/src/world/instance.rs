@@ -4,9 +4,8 @@
 //! runtime representations with bounding boxes and flag accessors.
 //! Instance flags control visibility and BSP membership.
 
-use crate::asset_loader::a3d_world::WorldInstance;
+use crate::asset_loader::a3d_world::{ItemId, WorldInstance};
 use crate::asset_loader::akm_mesh::AkmMesh;
-use bevy::prelude::*;
 
 // --- Instance Flags (matches C++ INST_FLAGS enum) ---
 
@@ -31,7 +30,6 @@ pub type Bbox = [f64; 6];
 pub enum RuntimeInstance {
     Mesh {
         mesh_id: String,
-        mesh_handle: Handle<AkmMesh>,
         inst_name: String,
         tm: [f64; 16],
         bbox: Bbox,
@@ -48,7 +46,7 @@ pub enum RuntimeInstance {
         flags: i32,
     },
     Item {
-        item_proto_index: i32,
+        item: ItemId,
         count: i32,
         pos: [f32; 3],
         yaw: f32,
@@ -57,8 +55,10 @@ pub enum RuntimeInstance {
     },
 }
 
-/// Small half-extent for point-like instances (sprites, items).
+/// Half-extent of a sprite until it is loaded.
 const POINT_HALF_EXTENT: f64 = 0.5;
+/// Half-extent of an item, and its height.
+const ITEM_HALF_EXTENT: f64 = 2.5;
 
 /// Compute the AABB of model-space points transformed by a 4x4 column-major matrix.
 fn transformed_bbox(tm: &[f64; 16], points: impl Iterator<Item = [f64; 3]>) -> Bbox {
@@ -100,37 +100,20 @@ fn point_bbox(pos: &[f32; 3]) -> Bbox {
 
 impl RuntimeInstance {
     /// Convert a parsed `WorldInstance` into a `RuntimeInstance`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a `WorldInstance::Mesh` has a `tm` vector with length != 16
-    /// (F033 FIX: validate tm length before copying).
-    pub fn from_world_instance(wi: &WorldInstance, asset_server: Option<&AssetServer>) -> Self {
+    pub fn from_world_instance(wi: &WorldInstance) -> Self {
         match wi {
             WorldInstance::Mesh {
                 mesh_id,
                 inst_name,
                 tm,
                 flags,
-                story_id: _,
+                ..
             } => {
-                let tm_arr: [f64; 16] = tm.as_slice().try_into().unwrap_or_else(|_| {
-                    panic!(
-                        "WorldInstance tm must have exactly 16 elements, got {}",
-                        tm.len()
-                    );
-                });
-                let bbox = compute_transformed_unit_cube_bbox(&tm_arr);
-                let mesh_handle = if let Some(server) = asset_server {
-                    server.load(format!("meshes/{mesh_id}"))
-                } else {
-                    Handle::default()
-                };
+                let bbox = compute_transformed_unit_cube_bbox(tm);
                 RuntimeInstance::Mesh {
                     mesh_id: mesh_id.clone(),
-                    mesh_handle,
                     inst_name: inst_name.clone(),
-                    tm: tm_arr,
+                    tm: *tm,
                     bbox,
                     flags: *flags,
                 }
@@ -158,16 +141,18 @@ impl RuntimeInstance {
                 }
             }
             WorldInstance::Item {
-                item_proto_index,
+                item,
                 count,
                 pos,
                 yaw,
                 flags,
                 story_id: _,
             } => {
-                let bbox = point_bbox(pos);
+                let [x, y, z] = pos.map(f64::from);
+                let half = ITEM_HALF_EXTENT;
+                let bbox = [x - half, x + half, y - half, y + half, z, z + half];
                 RuntimeInstance::Item {
-                    item_proto_index: *item_proto_index,
+                    item: *item,
                     count: *count,
                     pos: *pos,
                     yaw: *yaw,
@@ -225,9 +210,10 @@ impl RuntimeInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asset_loader::a3d_world::DEFAULT_MATERIAL_KEY;
 
-    fn identity_tm() -> Vec<f64> {
-        vec![
+    fn identity_tm() -> [f64; 16] {
+        [
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ]
     }
@@ -240,8 +226,10 @@ mod tests {
             tm: identity_tm(),
             flags: INST_VISIBLE | INST_USE_TREE,
             story_id: -1,
+            material_key: DEFAULT_MATERIAL_KEY,
+            uid: 0,
         };
-        let ri = RuntimeInstance::from_world_instance(&wi, None);
+        let ri = RuntimeInstance::from_world_instance(&wi);
         assert!(ri.is_visible());
         assert!(ri.uses_tree());
         assert!(!ri.is_item());
@@ -266,7 +254,7 @@ mod tests {
             flags: INST_VISIBLE,
             story_id: -1,
         };
-        let ri = RuntimeInstance::from_world_instance(&wi, None);
+        let ri = RuntimeInstance::from_world_instance(&wi);
         assert!(ri.is_visible());
         assert!(!ri.uses_tree());
 
@@ -278,30 +266,16 @@ mod tests {
     #[test]
     fn test_item_from_world_instance() {
         let wi = WorldInstance::Item {
-            item_proto_index: 5,
+            item: ItemId::Old(5),
             count: 1,
             pos: [3.0, 4.0, 0.0],
             yaw: 0.0,
             flags: INST_VISIBLE,
             story_id: -1,
         };
-        let ri = RuntimeInstance::from_world_instance(&wi, None);
+        let ri = RuntimeInstance::from_world_instance(&wi);
         assert!(ri.is_item());
-        // Items never have USE_TREE (P5-066 FIX)
         assert!(!ri.uses_tree());
-    }
-
-    #[test]
-    #[should_panic(expected = "WorldInstance tm must have exactly 16 elements")]
-    fn test_mesh_invalid_tm_length_panics() {
-        let wi = WorldInstance::Mesh {
-            mesh_id: "bad.akm".to_string(),
-            inst_name: "bad".to_string(),
-            tm: vec![1.0; 12], // wrong length
-            flags: 0,
-            story_id: -1,
-        };
-        RuntimeInstance::from_world_instance(&wi, None);
     }
 
     #[test]
@@ -312,8 +286,10 @@ mod tests {
             tm: identity_tm(),
             flags: 0,
             story_id: -1,
+            material_key: DEFAULT_MATERIAL_KEY,
+            uid: 0,
         };
-        let ri = RuntimeInstance::from_world_instance(&wi, None);
+        let ri = RuntimeInstance::from_world_instance(&wi);
         assert!(!ri.is_visible());
         assert!(!ri.uses_tree());
         assert_eq!(ri.flags(), 0);
@@ -331,11 +307,13 @@ mod tests {
         let wi = WorldInstance::Mesh {
             mesh_id: "m.akm".to_string(),
             inst_name: "m".to_string(),
-            tm: tm.to_vec(),
+            tm,
             flags: INST_VISIBLE | INST_USE_TREE,
             story_id: -1,
+            material_key: DEFAULT_MATERIAL_KEY,
+            uid: 0,
         };
-        let ri = RuntimeInstance::from_world_instance(&wi, None);
+        let ri = RuntimeInstance::from_world_instance(&wi);
         let bb = ri.bbox();
         // X: 10 + 2*[-1,1] = [8, 12]
         assert!((bb[0] - 8.0).abs() < 1e-9);

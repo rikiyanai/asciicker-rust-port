@@ -108,6 +108,11 @@ impl Mapping {
         &self.inputs
     }
 
+    /// Where an axis is, before its mapping.
+    pub fn raw_axis(&self, axis: usize) -> i16 {
+        self.raw_axes[axis]
+    }
+
     pub fn axis_output(&self, axis: usize) -> i16 {
         self.axis_output[axis]
     }

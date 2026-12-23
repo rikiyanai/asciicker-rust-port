@@ -62,6 +62,16 @@ pub(super) fn update_slide_steps(time: Res<Time>, mut ui: ResMut<UiState>) {
     ui.slide_steps = slide_steps(time.delta());
 }
 
+/// Open or close the inventory. The scene makes room for it.
+pub(super) fn slide_scene(mut ui: ResMut<UiState>) {
+    let steps = if ui.show_inventory {
+        ui.slide_steps
+    } else {
+        -ui.slide_steps
+    };
+    ui.scene_shift = (ui.scene_shift + steps).clamp(0, UiState::INVENTORY_WIDTH);
+}
+
 /// About 120 cells per second. Frames of more than half a second are stalls.
 fn slide_steps(delta: Duration) -> i32 {
     let us = delta.as_micros();

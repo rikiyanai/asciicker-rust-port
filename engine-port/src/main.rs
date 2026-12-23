@@ -1,139 +1,157 @@
-use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+use std::process::ExitCode;
+
+use bevy::app::AppExit;
+use bevy::asset::UnapprovedPathMode;
+use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
 
+use asciicker_engine::actors::ActorsPlugin;
 use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::audio::AsciickerAudioPlugin;
-use asciicker_engine::character::CharacterPlugin;
+use asciicker_engine::cli::{self, Command, Invocation, LaunchOptions};
+use asciicker_engine::commands;
 use asciicker_engine::game::GamePlugin;
-use asciicker_engine::input::{InputPlugin, LocalPlayerPlugin};
+use asciicker_engine::game::state::GameState;
+use asciicker_engine::input::InputPlugin;
+use asciicker_engine::maps::{MapChoice, MapPlugin};
+use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
-use asciicker_engine::physics::PhysicsPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
-use asciicker_engine::render::assembly::register_repo_asset_source;
-use asciicker_engine::render::camera::GameCamera;
-use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorFrameStats};
+use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
+use asciicker_engine::screenshot::ScreenshotPlugin;
+use asciicker_engine::session::{SessionPlugin, hosting};
+use asciicker_engine::settings::{Settings, SettingsPlugin};
+use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
 use asciicker_engine::terrain::TerrainPlugin;
 use asciicker_engine::ui::UiPlugin;
+use asciicker_engine::ui::menu::Session;
+use asciicker_engine::window::{DisplayCommandsPlugin, GridWindowPlugin, primary_window};
 use asciicker_engine::world::WorldPlugin;
 
-const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
-const BUILD_GIT_HASH: &str = env!("ASCIICKER_GIT_HASH");
-const BUILD_ITERATION: &str = env!("ASCIICKER_BUILD_ITERATION");
+fn main() -> ExitCode {
+    let invocation = cli::parse(std::env::args().skip(1), |name| std::env::var(name).ok());
+    let mut options = match invocation {
+        Ok(Invocation::Run(options)) => *options,
+        Ok(Invocation::Help) => {
+            print!("{}", cli::USAGE);
+            return ExitCode::SUCCESS;
+        }
+        Ok(Invocation::Version) => {
+            let commit = env!("ASCIICKER_GIT_HASH");
+            println!("asciicker {} ({commit})", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("asciicker: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match options.command {
+        Command::Menu | Command::Play | Command::Join | Command::Host => play(options),
+        Command::Numabe => commands::choose_numabe(&mut options).and_then(|()| play(options)),
+        Command::Server => hosting::run(&options).map(|()| AppExit::Success),
+        Command::Editor => commands::run_editor().map(|()| AppExit::Success),
+        Command::Launcher => commands::run_launcher()
+            .map(|()| AppExit::Success)
+            .map_err(|error| error.to_string()),
+        Command::Check => commands::check().map(|report| {
+            println!("{report}");
+            AppExit::Success
+        }),
+    };
+    match result {
+        Ok(AppExit::Success) => ExitCode::SUCCESS,
+        Ok(AppExit::Error(code)) => ExitCode::from(code.get()),
+        Err(error) => {
+            eprintln!("asciicker: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
-fn main() {
+fn play(options: LaunchOptions) -> Result<AppExit, String> {
     let mut app = App::new();
-    register_repo_asset_source(&mut app);
+    let assets = AssetPlugin {
+        // Maps may lie anywhere.
+        unapproved_path_mode: UnapprovedPathMode::Allow,
+        ..default()
+    };
+    if options.observe.is_some() {
+        app.add_plugins(HeadlessPlugins {
+            window: options.window_size,
+            assets,
+        });
+    } else if options.terminal {
+        let window = terminal_cells().map_err(|error| format!("not in a terminal: {error}"))?;
+        app.add_plugins(HeadlessPlugins { window, assets });
+    } else {
+        let window = WindowPlugin {
+            primary_window: Some(primary_window(&options)),
+            ..default()
+        };
+        app.add_plugins(DefaultPlugins.set(window).set(assets));
+    }
+
+    let starts_at_once = options.auto_start;
+    let settings = SettingsPlugin {
+        // Recordings must look the same for everyone.
+        is_saved: options.observe.is_none(),
+    };
+    let session = match (&options.server, options.command) {
+        (Some(address), _) => Session::Join {
+            address: address.clone(),
+        },
+        (None, Command::Host) => Session::Host {
+            port: options.port,
+            max_players: options.max_players,
+        },
+        _ => Session::Single,
+    };
+    app.insert_resource(MapChoice::from(&options))
+        .insert_resource(options.clone())
+        .insert_resource(session);
     // IMPORTANT: Each plugin is registered independently.
     // None of these plugins add each other as sub-plugins.
-    // GamePlugin/PhysicsPlugin/CharacterPlugin only add their
-    // own resources and systems -- Bevy panics on duplicate plugins.
+    // Bevy panics on duplicate plugins.
     // CpuRasterizerPlugin BEFORE AsciiOutputPlugin -- AsciiOutputPlugin
     // needs RenderConfig (inserted by CpuRasterizerPlugin.build()).
-    app.add_plugins(DefaultPlugins)
-        .add_plugins((
-            FrameTimeDiagnosticsPlugin::default(),
-            AssetLoaderPlugin,
-            WorldPlugin,
-            TerrainPlugin,
-            CpuRasterizerPlugin,
-            AsciiOutputPlugin,
-            PhysicsPlugin,
-            CharacterPlugin,
-            AsciickerAudioPlugin,
-            GamePlugin,
-            InputPlugin,
-            LocalPlayerPlugin,
-            UiPlugin,
-        ))
-        .add_systems(Update, fps_title_system);
+    app.add_plugins((
+        FrameTimeDiagnosticsPlugin::default(),
+        AssetLoaderPlugin,
+        MapPlugin,
+        WorldPlugin,
+        TerrainPlugin,
+        CpuRasterizerPlugin,
+        AsciiOutputPlugin,
+        ActorsPlugin,
+        AsciickerAudioPlugin,
+        GamePlugin,
+        SessionPlugin,
+        DisplayCommandsPlugin,
+        ScreenshotPlugin,
+        (InputPlugin, UiPlugin, settings),
+    ));
+    if let Some(skin) = &options.skin {
+        app.world_mut().resource_mut::<Settings>().skin = skin.clone();
+    }
+    if options.observe.is_some() {
+        app.add_plugins(ObservePlugin);
+    } else if options.terminal {
+        app.add_plugins(TerminalPlugin);
+    } else {
+        app.add_plugins(GridWindowPlugin);
+    }
+    if options.classic_renderer {
+        app.world_mut().resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
+    }
+    if starts_at_once {
+        app.add_systems(Startup, |mut state: ResMut<NextState<GameState>>| {
+            state.set(GameState::Loading);
+        });
+    }
 
     #[cfg(feature = "schedule_dump")]
     app.add_plugins(bevy_mod_debugdump::CommandLineArgs);
 
-    app.run();
-}
-
-fn fps_title_system(
-    diagnostics: Res<DiagnosticsStore>,
-    camera: Option<Res<GameCamera>>,
-    shape_vector_config: Option<Res<ShapeVectorConfig>>,
-    shape_vector_stats: Option<Res<ShapeVectorFrameStats>>,
-    mut windows: Query<&mut Window>,
-) {
-    if let Some(fps) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FPS)
-        && let Some(value) = fps.smoothed()
-        && let Ok(mut window) = windows.single_mut()
-    {
-        let (cam_x, cam_y, cam_z, yaw, zoom) = if let Some(camera) = camera.as_deref() {
-            (
-                camera.pos[0],
-                camera.pos[1],
-                camera.pos[2],
-                camera.yaw,
-                camera.zoom,
-            )
-        } else {
-            (0.0, 0.0, 0.0, 0.0, 0.0)
-        };
-        let shape_vector_summary = if let (Some(cfg), Some(stats)) = (
-            shape_vector_config.as_deref(),
-            shape_vector_stats.as_deref(),
-        ) {
-            format!(
-                " | sv {} {} th {:.3} ab {:.2} at {} fd {:.3} gc {:.2} dc {:.2} q {} gg {} dg {} sf {} | gate {:.0}% ov {:.0}% fb {:.0}% thr {:.0}% clr {:.0}% uw {:.0}% blank {:.0}% cblank {:.0}%",
-                cfg.mode.as_str(),
-                cfg.alphabet.as_str(),
-                cfg.distance_threshold,
-                cfg.contrast_adaptive_threshold_boost,
-                if cfg.enable_contrast_adaptive_threshold {
-                    "on"
-                } else {
-                    "off"
-                },
-                cfg.structural_fallback_distance_threshold,
-                cfg.global_crunch_exponent,
-                cfg.directional_crunch_exponent,
-                cfg.sampling_quality,
-                if cfg.enable_global_crunch {
-                    "on"
-                } else {
-                    "off"
-                },
-                if cfg.enable_directional_crunch {
-                    "on"
-                } else {
-                    "off"
-                },
-                if cfg.enable_structural_fallback {
-                    "on"
-                } else {
-                    "off"
-                },
-                stats.percent_of_total(stats.semantic_gate_cells),
-                stats.percent_of_total(stats.selector_override_cells),
-                stats.percent_of_total(stats.resolve_fallback_cells),
-                stats.percent_of_total(stats.threshold_skip_cells),
-                stats.percent_of_total(stats.clear_skip_cells),
-                stats.percent_of_total(stats.underwater_skip_cells),
-                stats.percent_of_total(stats.final_space_cells),
-                stats.percent_of_total(stats.colored_space_cells),
-            )
-        } else {
-            String::new()
-        };
-
-        window.title = format!(
-            "asciicker-engine v{} iter {} {} | {:.0} fps | cam {:.2},{:.2},{:.2} | yaw {:.1} | zoom {:.2}{}",
-            BUILD_VERSION,
-            BUILD_ITERATION,
-            BUILD_GIT_HASH,
-            value,
-            cam_x,
-            cam_y,
-            cam_z,
-            yaw,
-            zoom,
-            shape_vector_summary,
-        );
-    }
+    Ok(app.run())
 }

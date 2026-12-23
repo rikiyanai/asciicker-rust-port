@@ -9,6 +9,7 @@
 //! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to all water
 //!   cells in the resolve buffer (xterm-256 palette domain).
 
+use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, debug_flags};
@@ -21,7 +22,6 @@ use crate::render::terrain_shader::render_patches;
 use crate::render::types::AnsiCell;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
-use crate::world::bsp::VisibleInstance;
 use crate::world::instance::RuntimeInstance;
 
 /// Render the world mirrored about the water plane into the water area.
@@ -29,11 +29,13 @@ use crate::world::instance::RuntimeInstance;
 /// Port of C++ render_scene.cpp stage 5. The lake bed was not drawn by the
 /// terrain pass, so mirrored geometry lands on samples that are still clear and
 /// marks them with `REFLECTION`. Where nothing is mirrored, plain water remains.
+/// `placed` are meshes that do not belong to the map.
 pub fn render_water_reflections(
     sample_buffer: &mut SampleBuffer,
     terrain: &RuntimeTerrain,
     world: &RuntimeWorld,
     mesh_registry: &MeshRegistry,
+    placed: &[(&AkmMesh, &[f64; 16])],
     camera: &GameCamera,
     water_z: f32,
 ) {
@@ -53,19 +55,16 @@ pub fn render_water_reflections(
         true,
     );
 
-    let camera_pos = camera.pos.map(f64::from);
     let meshes: Vec<_> = world
-        .query_visible(&planes, camera_pos)
+        .query_visible(&planes)
         .into_iter()
-        .filter_map(|visible| {
-            let VisibleInstance::Mesh(id) = visible else {
-                return None;
-            };
-            let RuntimeInstance::Mesh { mesh_id, tm, .. } = world.instances.get(id.0)? else {
-                return None;
-            };
-            Some((mesh_registry.loaded.get(mesh_id)?, tm))
+        .filter_map(|instance| match instance {
+            RuntimeInstance::Mesh { mesh_id, tm, .. } => {
+                Some((mesh_registry.loaded.get(mesh_id)?, tm))
+            }
+            _ => None,
         })
+        .chain(placed.iter().copied())
         .collect();
     render_meshes(
         &mut sample_buffer.samples,

@@ -1,19 +1,14 @@
 //! Sound: footsteps by surface, jumps, fights and the forest in the background.
 //!
-//! Whoever moves the player's character writes the `step_sounds` of every step, whoever
-//! receives snapshots writes `ActorSound`; both end up as `SoundCue`s on 16 tracks of
-//! `bevy_kira_audio`.
+//! Whoever receives snapshots writes `ActorSound`, which ends up as `SoundCue`s on 16
+//! tracks of `bevy_kira_audio`.
 
 mod actors;
-mod steps;
-mod surface;
 mod tracks;
 
 use bevy::prelude::*;
 
 pub use actors::ActorSound;
-pub use steps::{StepOutcome, step_sounds};
-pub use surface::{Surface, surface_below};
 pub use tracks::Mute;
 
 /// The loudest a sound can be.
@@ -29,19 +24,37 @@ pub struct SoundCue {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
-    Step { foot: Foot, surface: Surface },
+    Step(Surface),
     Jump,
     Attack,
     Hurt,
     Die,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Foot {
-    Left,
-    Right,
-    /// The other one than the last time somebody did not know.
-    Next,
+/// What somebody steps on, in the order of the slices of `footsteps.ogg`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Surface {
+    Rock,
+    Wood,
+    Dirt,
+    #[default]
+    Grass,
+    Bush,
+    Blood,
+    Water,
+}
+
+impl Surface {
+    const ALL: [Surface; 7] = [
+        Surface::Rock,
+        Surface::Wood,
+        Surface::Dirt,
+        Surface::Grass,
+        Surface::Bush,
+        Surface::Blood,
+        Surface::Water,
+    ];
 }
 
 /// Named so because `bevy_kira_audio` has an `AudioPlugin`, which this one adds.

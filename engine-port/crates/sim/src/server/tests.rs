@@ -10,8 +10,8 @@ use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use crate::movement::spherical::Sphere;
 use crate::movement::testing::Flat;
 use crate::protocol::{
-    ClientMessage, Contract, ItemAction, ItemChange, Joined, NPC_ID_BASE, RefuseReason,
-    ServerMessage, Snapshot, item_action, item_change, snapshot_state,
+    ClientMessage, Contract, ItemAction, ItemChange, Joined, MoveInput, NPC_ID_BASE, RefuseReason,
+    ServerMessage, Snapshot, item_action, item_change, move_flags, snapshot_state,
 };
 
 use crate::transport::{
@@ -280,6 +280,27 @@ fn the_world_starts_anew_when_the_last_player_leaves() {
         matches!(m, ServerMessage::ItemChange(c) if c.item_id == 7 && c.kind == item_change::DROP)
     });
     assert!(lies, "the block lies where the map has it");
+}
+
+#[test]
+fn a_jump_counts_even_if_the_next_input_comes_in_the_same_tick() {
+    let (mut server, connector) = start(config(), map());
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    for (seq, flags) in [(1, move_flags::JUMP), (2, 0)] {
+        let input = MoveInput::new([0.0; 3], 0.0, flags, seq);
+        client.send(ClientMessage::Move(input));
+    }
+    let mut highest = 0.0_f32;
+    let mut jumps = 0;
+    for _ in 0..90 {
+        server.tick();
+        let body = &server.player(0).unwrap().body;
+        highest = highest.max(body.pos()[2]);
+        jumps += u32::from(server.player(0).unwrap().intent.jump);
+    }
+    assert!(highest > START[2] + 10.0, "{highest}");
+    assert_eq!(jumps, 1);
 }
 
 #[test]

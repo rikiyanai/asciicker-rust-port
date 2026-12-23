@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Records tests/golden/server/*.scene.gz with the authoritative server of the C++ CP437 runtime.
+# Records what the authoritative server of the C++ CP437 runtime sends: on level ground for the
+# crate asciicker-sim, on the map of the port for tests/server_on_map.rs. Needs all meshes of the map
+# in assets/meshes of the runtime.
 #
 # Usage: record_server.sh RUNTIME_DIR [SCRATCH_DIR]
 #   RUNTIME_DIR  as in record.sh; numabe/server is used, the version that players install
@@ -16,7 +18,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(cd "$1/numabe" && pwd)
-golden=$(cd "$here/../.." && pwd)/crates/sim/tests/golden/server
+port=$(cd "$here/../.." && pwd)
 if [ $# -gt 1 ]; then
   mkdir -p "$2"
   scratch=$(cd "$2" && pwd)
@@ -58,8 +60,13 @@ g++ -std=gnu++17 "${flags[@]}" "-I$here" -c "$here/record_server.cpp" -o "$scrat
 g++ "$scratch"/*.o -lws2_32 -o "$scratch/record_server"
 
 rm -f "$scratch"/*.scene
-"$scratch/record_server" "$scratch"
-mkdir -p "$golden"
+"$scratch/record_server" "$scratch" "$port/../ORIGINALGAMEgame_map_y8.a3d"
 for file in "$scratch"/*.scene; do
-  gzip -9nc "$file" > "$golden/$(basename "$file").gz"
+  name=$(basename "$file")
+  case $name in
+    map_*) golden=$port/tests/golden/cp437_server ;;
+    *) golden=$port/crates/sim/tests/golden/server ;;
+  esac
+  mkdir -p "$golden"
+  gzip -9nc "$file" > "$golden/$name.gz"
 done
