@@ -3,3 +3,4 @@
 //! Nothing here depends on Bevy, so the game, a dedicated server and the tests share it.
 
 pub mod map_data;
+pub mod movement;
