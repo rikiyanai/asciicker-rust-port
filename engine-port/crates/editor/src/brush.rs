@@ -6,7 +6,7 @@ use asciicker_sim::a3d::{HEIGHT_CELLS, VISUAL_CELLS};
 
 use crate::document::Document;
 use crate::math::{FastRand, HEIGHT_SCALE};
-use crate::terrain::PatchId;
+use crate::terrain::{Heights, PatchId, Visuals};
 
 /// A stroke puts a stamp down each time it has gone this part of the radius.
 const SPACING: f64 = 0.5;
@@ -80,43 +80,58 @@ impl Brush {
 impl Document {
     /// Raise or lower the terrain around (x, y).
     pub fn sculpt(&mut self, brush: &Brush, x: f64, y: f64, random: &mut FastRand) {
+        let new = self.sculpted(brush, x, y, random);
+        self.grouped(|document| {
+            for (id, new) in new {
+                document.edit_heights(id, |heights| *heights = new);
+            }
+        });
+    }
+
+    /// The patches that sculpting around (x, y) would change.
+    pub fn sculpted(
+        &self,
+        brush: &Brush,
+        x: f64,
+        y: f64,
+        random: &mut FastRand,
+    ) -> Vec<(PatchId, Heights)> {
         let peak = brush.peak();
         if peak.abs() < 0.499 {
-            return;
+            return Vec::new();
         }
         let radius = f64::from(brush.radius);
         let radius2 = f64::from(brush.radius * brush.radius);
-        self.grouped(|document| {
-            for id in document.terrain.in_circle(x, y, radius * 1.5) {
-                let (low, high) = document.terrain.limits(id);
-                if high == 0 && peak < 0.0 || low == 0xffff && peak > 0.0 {
-                    continue;
-                }
-                let (px, py) = corner(document, id);
-                document.edit_heights(id, |heights| {
-                    for (hy, row) in heights.iter_mut().enumerate() {
-                        let dy = py + CELL * hy as f64 - y;
-                        for (hx, height) in row.iter_mut().enumerate() {
-                            let dx = px + CELL * hx as f64 - x;
-                            let distance = (dx * dx + dy * dy).sqrt();
-                            let part = match brush.shape {
-                                Shape::Square => {
-                                    f64::from(u8::from(dx * dx < radius2 && dy * dy < radius2))
-                                }
-                                _ if distance >= radius => 0.0,
-                                Shape::Gaussian => brush.falloff(distance),
-                                Shape::Noise => {
-                                    brush.falloff(distance)
-                                        * (f64::from(random.draw() & 255) / 255.0)
-                                }
-                            };
-                            let by = (part * part * peak).round() as i32;
-                            *height = raised((*height).into(), by, brush.limit);
-                        }
-                    }
-                });
-            }
+        let mut changed = self.terrain.in_circle(x, y, radius * 1.5);
+        changed.retain(|&id| {
+            let (low, high) = self.terrain.limits(id);
+            !(high == 0 && peak < 0.0 || low == 0xffff && peak > 0.0)
         });
+        let changed = changed.into_iter().map(|id| {
+            let (px, py) = corner(self, id);
+            let mut heights = self.terrain.patch(id).height;
+            for (hy, row) in heights.iter_mut().enumerate() {
+                let dy = py + CELL * hy as f64 - y;
+                for (hx, height) in row.iter_mut().enumerate() {
+                    let dx = px + CELL * hx as f64 - x;
+                    let distance = (dx * dx + dy * dy).sqrt();
+                    let part = match brush.shape {
+                        Shape::Square => {
+                            f64::from(u8::from(dx * dx < radius2 && dy * dy < radius2))
+                        }
+                        _ if distance >= radius => 0.0,
+                        Shape::Gaussian => brush.falloff(distance),
+                        Shape::Noise => {
+                            brush.falloff(distance) * (f64::from(random.draw() & 255) / 255.0)
+                        }
+                    };
+                    let by = (part * part * peak).round() as i32;
+                    *height = raised((*height).into(), by, brush.limit);
+                }
+            }
+            (id, heights)
+        });
+        changed.collect()
     }
 
     /// Smooth the terrain around (x, y), or sharpen it with a negative strength.
@@ -216,41 +231,56 @@ impl Document {
         [x, y]: [f64; 2],
         random: &mut FastRand,
     ) {
-        let radius = f64::from(brush.radius);
+        let new = self.painted(paint, brush, limit, [x, y], random);
         self.grouped(|document| {
-            for id in document.terrain.in_circle(x, y, radius * 1.5) {
-                let (px, py) = corner(document, id);
-                let old = document.terrain.patch(id).visual;
-                let mut new = old;
-                for (v, row) in new.iter_mut().enumerate() {
-                    for (u, visual) in row.iter_mut().enumerate() {
-                        let (dx, dy) = (u as f64 + px - x, v as f64 + py - y);
-                        let near = dx * dx + dy * dy < radius * radius;
-                        let inside = match brush.shape {
-                            Shape::Gaussian => near,
-                            Shape::Square => dx.abs() < radius && dy.abs() < radius,
-                            Shape::Noise => near && random.draw() & 255 > 128,
-                        };
-                        if !inside {
-                            continue;
-                        }
-                        let middle = |cell: usize| (cell as f64 + 0.5) / VISUAL_CELLS as f64;
-                        let height = || document.terrain.height_at(id, middle(u), middle(v));
-                        let allowed = match limit {
-                            None => true,
-                            Some(Limit::From(z)) => height() >= z,
-                            Some(Limit::Below(z)) => height() < z,
-                        };
-                        if allowed {
-                            *visual = paint.apply(*visual);
-                        }
-                    }
-                }
-                if new != old {
-                    document.edit_visuals(id, |visuals| *visuals = new);
-                }
+            for (id, new) in new {
+                document.edit_visuals(id, |visuals| *visuals = new);
             }
         });
+    }
+
+    /// The patches that painting around (x, y) would change.
+    pub fn painted(
+        &self,
+        paint: Paint,
+        brush: &Brush,
+        limit: Option<Limit>,
+        [x, y]: [f64; 2],
+        random: &mut FastRand,
+    ) -> Vec<(PatchId, Visuals)> {
+        let radius = f64::from(brush.radius);
+        let near = self.terrain.in_circle(x, y, radius * 1.5).into_iter();
+        let changed = near.filter_map(|id| {
+            let (px, py) = corner(self, id);
+            let old = self.terrain.patch(id).visual;
+            let mut new = old;
+            for (v, row) in new.iter_mut().enumerate() {
+                for (u, visual) in row.iter_mut().enumerate() {
+                    let (dx, dy) = (u as f64 + px - x, v as f64 + py - y);
+                    let near = dx * dx + dy * dy < radius * radius;
+                    let inside = match brush.shape {
+                        Shape::Gaussian => near,
+                        Shape::Square => dx.abs() < radius && dy.abs() < radius,
+                        Shape::Noise => near && random.draw() & 255 > 128,
+                    };
+                    if !inside {
+                        continue;
+                    }
+                    let middle = |cell: usize| (cell as f64 + 0.5) / VISUAL_CELLS as f64;
+                    let height = || self.terrain.height_at(id, middle(u), middle(v));
+                    let allowed = match limit {
+                        None => true,
+                        Some(Limit::From(z)) => height() >= z,
+                        Some(Limit::Below(z)) => height() < z,
+                    };
+                    if allowed {
+                        *visual = paint.apply(*visual);
+                    }
+                }
+            }
+            (new != old).then_some((id, new))
+        });
+        changed.collect()
     }
 
     /// Add the missing patches in a circle around patch (x, y), or delete those that are there.

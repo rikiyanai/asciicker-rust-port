@@ -211,3 +211,80 @@ pub const PRESETS: [Preset; 26] = [
     Preset { material: "ARABIC", name: "Curves A-Zah", glyphs: &[616, 617, 618, 619, 620, 621, 622, 623, 624, 625, 626, 627, 628, 629, 630, 631], note: "admitted extended material preset" },
     Preset { material: "ARABIC", name: "Wave Bowl", glyphs: &[626, 627, 628, 629, 617, 618, 619, 620], note: "admitted extended material preset" },
 ];
+
+/// Code page 437 as Unicode.
+const CP437: &str = concat!(
+    "\0☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼",
+    " !\"#$%&'()*+,-./0123456789:;<=>?",
+    "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_",
+    "`abcdefghijklmnopqrstuvwxyz{|}~⌂",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒ",
+    "áíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐",
+    "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀",
+    "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}",
+);
+
+/// The number of a glyph and what it is.
+pub fn describe(glyph: u32) -> String {
+    let Ok(byte) = u8::try_from(glyph) else {
+        let name = find(glyph).map_or("extended", |label| label.name);
+        return format!("GlyphId {glyph} {name} fallback 0x{:02X}", fallback(glyph));
+    };
+    let unicode = CP437.chars().nth(byte.into()).unwrap_or('\0') as u32;
+    if (0x20..0x7f).contains(&byte) {
+        format!("0x{byte:02X} '{}' U+{unicode:04X}", char::from(byte))
+    } else {
+        format!("0x{byte:02X} U+{unicode:04X}")
+    }
+}
+
+/// The groups in which one can look for an extended glyph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    Math,
+    Box,
+    Blocks,
+    Shapes,
+    Arrows,
+    Punctuation,
+    Hiragana,
+    Katakana,
+    Cjk,
+    Arabic,
+    Other,
+}
+
+impl Category {
+    pub const ALL: [(Self, &str); 11] = [
+        (Self::Math, "Math"),
+        (Self::Box, "Box"),
+        (Self::Blocks, "Blocks"),
+        (Self::Shapes, "Shapes"),
+        (Self::Arrows, "Arrows"),
+        (Self::Punctuation, "Punct"),
+        (Self::Hiragana, "Hiragana"),
+        (Self::Katakana, "Katakana"),
+        (Self::Cjk, "CJK"),
+        (Self::Arabic, "Arabic"),
+        (Self::Other, "Other"),
+    ];
+
+    pub fn of(glyph: u32) -> Self {
+        let Some(label) = find(glyph) else {
+            return Self::Other;
+        };
+        match label.unicode as u32 {
+            0x2200..=0x23ff => Self::Math,
+            0x2500..=0x257f => Self::Box,
+            0x2580..=0x259f => Self::Blocks,
+            0x25a0..=0x27bf => Self::Shapes,
+            0x2190..=0x21ff | 0x27f0..=0x27ff | 0x2900..=0x297f => Self::Arrows,
+            0x00a0..=0x024f | 0x02b0..=0x036f | 0x2000..=0x206f => Self::Punctuation,
+            0x3040..=0x309f => Self::Hiragana,
+            0x30a0..=0x30ff => Self::Katakana,
+            0x3000..=0x303f => Self::Cjk,
+            0x0600..=0x06ff => Self::Arabic,
+            _ => Self::Other,
+        }
+    }
+}

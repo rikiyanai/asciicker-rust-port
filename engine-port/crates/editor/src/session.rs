@@ -78,7 +78,7 @@ pub struct Editor {
     pub path: Option<PathBuf>,
     pub view: View,
     pub light: Light,
-    /// 0 clear, 1 rain, 2 snow, 3 fog.
+    /// 0 clear, 1 light snow, 2 heavy snow, 3 blizzard.
     pub weather: i32,
     pub grid: f32,
     /// Draw far terrain in less detail.
