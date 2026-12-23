@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the authoritative server of the C++ CP437 runtime as a Windows program, unchanged except for
-# the POSIX calls (windows_server/).
+# the POSIX calls (windows/).
 #
 # Usage: build_server.sh RUNTIME_DIR SCRATCH_DIR [numabe|root]
 #   Makes SCRATCH_DIR/<product>/server.exe with the assets it reads beside it.
@@ -22,7 +22,7 @@ makefile=makefile_server
 mapfile -t sources < <(sed -n '/^SRCS :=/,/^\t*$/p' "$makefile" | grep -oE '[A-Za-z0-9_/.-]+\.(cpp|c)\b' |
   grep -vE 'engine/(audio|stb_vorbis)\.cpp' | while read -r file; do [ ! -f "$file" ] || echo "$file"; done)
 flags=(-O2 -w -DSERVER -DASCIICKER_RENDERER_CLASSIC_CP437=1 -D_USE_MATH_DEFINES -DWIN32_LEAN_AND_MEAN -DNOMINMAX
-  "-I$here/windows_server/include" -include shim.h
+  "-I$here/windows/include" -include shim.h
   -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver)
 export out
 compile() {
@@ -35,13 +35,16 @@ compile() {
   esac
 }
 export -f compile
-export shim=$here/windows_server/include/shim.h
-printf '%s\0' "${sources[@]}" "$here/windows_server/platform.cpp" |
+export shim=$here/windows/include/shim.h
+printf '%s\0' "${sources[@]}" "$here"/windows/{platform,silence}.cpp |
   xargs -0 -P 4 -I{} bash -c 'compile "$@"' _ {} "${flags[@]}"
 g++ "$out"/o/*.o -Wl,--stack,16777216 -lws2_32 -o "$out/server.exe"
 mkdir -p "$out/assets/a3d"
 cp -ru assets/sprites assets/meshes "$out/assets/"
-cp -u assets/a3d/game_map_y8.a3d "$out/assets/a3d/"
+# The maps of numabe have more in them, and the other server reads them, too.
+maps=$runtime/assets/a3d
+[ "$product" = numabe ] || maps=$runtime/numabe/assets/a3d
+cp -u "$maps/game_map_y8.a3d" "$out/assets/a3d/town.a3d"
 # No map has blocks to pick up. This one gets them (420) in place of its helmets (410).
 LC_ALL=C sed 's/\xfe\xff\xff\xff\x9a\x01\x00\x00/\xfe\xff\xff\xff\xa4\x01\x00\x00/g' \
-  assets/a3d/sandbox_20x20.a3d > "$out/assets/a3d/blocks.a3d"
+  "$maps/sandbox_20x20.a3d" > "$out/assets/a3d/blocks.a3d"

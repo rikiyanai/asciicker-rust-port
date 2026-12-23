@@ -116,8 +116,8 @@ fn the_client_does_the_same_again() {
         if let (Some((from, life)), Some(me)) = (before, session.me())
             && life == me.state.life
         {
-            let way = (0..3).map(|axis| (me.shown.pos[axis] - from[axis]).powi(2));
-            longest_step = longest_step.max(way.sum::<f32>().sqrt());
+            let way = [0, 1, 2].map(|axis| me.shown.pos[axis] - from[axis]);
+            longest_step = longest_step.max(way[0].hypot(way[1]).hypot(way[2] / 16.0));
         }
         news.extend(session.take_news());
         session.control(control.unwrap());

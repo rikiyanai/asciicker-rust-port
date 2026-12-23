@@ -15,9 +15,24 @@ use asciicker_sim::protocol::*;
 use asciicker_sim::transport::*;
 
 /// The town: weapons near the start, and enemies.
-const TOWN: &str = "assets/a3d/game_map_y8.a3d";
+const TOWN: &str = "assets/a3d/town.a3d";
 /// Blocks, and nobody else.
 const BLOCKS: &str = "assets/a3d/blocks.a3d";
+
+fn server_folder() -> PathBuf {
+    std::env::var_os("ASCIICKER_CPP_SERVER")
+        .expect("ASCIICKER_CPP_SERVER is not set")
+        .into()
+}
+
+/// The script names the folder after the product.
+fn contract() -> Contract {
+    if server_folder().ends_with("root") {
+        Contract::root()
+    } else {
+        Contract::numabe()
+    }
+}
 
 struct CppServer {
     process: Child,
@@ -83,7 +98,7 @@ impl CppServer {
     }
 
     fn join(&self, name: &str) -> Player {
-        self.join_with(Contract::numabe(), name, "")
+        self.join_with(contract(), name, "")
     }
 
     fn join_with(&self, contract: Contract, name: &str, skin: &str) -> Player {
@@ -139,6 +154,13 @@ impl Player {
         self.control.jump = false;
     }
 
+    fn head_for(&mut self, goal: [f32; 3]) {
+        let at = self.session.me().unwrap().state.pos;
+        self.control.yaw = (at[0] - goal[0]).atan2(goal[1] - at[1]).to_degrees();
+        let force = (distance(at, goal) / 10.0).clamp(0.2, 1.0);
+        self.control.force = [0.0, force, 0.0];
+    }
+
     fn walk_to(&mut self, goal: [f32; 3]) {
         let start = Instant::now();
         loop {
@@ -150,9 +172,7 @@ impl Player {
                 start.elapsed() < Duration::from_secs(20),
                 "the way is blocked at {at:?}"
             );
-            self.control.yaw = (at[0] - goal[0]).atan2(goal[1] - at[1]).to_degrees();
-            let force = (distance(at, goal) / 10.0).clamp(0.2, 1.0);
-            self.control.force = [0.0, force, 0.0];
+            self.head_for(goal);
             self.frame();
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -218,7 +238,7 @@ fn distance(from: [f32; 3], to: [f32; 3]) -> f32 {
 #[ignore = "needs the C++ server"]
 fn two_players_meet() {
     let server = CppServer::start(TOWN, 5);
-    let mut ann = server.join_with(Contract::numabe(), "Ann O'Nym", "witch");
+    let mut ann = server.join_with(contract(), "Ann O'Nym", "witch");
     play_until(&mut [&mut ann], 5, "Ann joins", |players| {
         is_playing(players[0])
     });
@@ -325,14 +345,14 @@ fn refusals_have_their_reasons() {
     let server = CppServer::start(BLOCKS, 3);
     let refused = |reason: RefuseReason| Ending::Refused {
         reason: reason as u8,
-        version: 4,
+        version: contract().version,
     };
-    let good = Contract::numabe();
+    let good = contract();
     let wrong = "0".repeat(64);
     let cases = [
         (
             Contract {
-                version: 3,
+                version: 9,
                 ..good.clone()
             },
             "Ann",
@@ -398,10 +418,12 @@ fn refusals_have_their_reasons() {
     play_until(&mut [&mut ann], 5, "Ann joins", |players| {
         is_playing(players[0])
     });
-    assert_eq!(
-        ending(server.join("Bob")),
-        Ending::Closed(Closed::ServerFull)
-    );
+    // The server does not read the request before it closes, so the system may throw its answer away.
+    let is_told = (0..10).any(|_| {
+        let ending = ending(server.join("Bob"));
+        ending == Ending::Closed(Closed::ServerFull)
+    });
+    assert!(is_told);
 }
 
 #[test]
@@ -442,10 +464,16 @@ fn blocks_are_picked_up_held_and_placed() {
         item(players[0]).state_flags & item_state::EQUIPPED != 0
     });
     assert_eq!(item(&ann).equip_slot, 308);
-    ann.session.place_item(id, 0.0);
-    play_until(&mut [&mut ann], 2, "place", |players| {
-        item(players[0]).kind == item_change::PLACE
-    });
+    // The companion may stand in the way; then somewhere else.
+    for step in 1.. {
+        assert!(step < 10, "no place for the block");
+        ann.session.place_item(id, 0.0);
+        play_for(&mut [&mut ann], 300);
+        if item(&ann).kind == item_change::PLACE {
+            break;
+        }
+        ann.walk_to([block.pos[0], block.pos[1] - 8.0 * step as f32, 0.0]);
+    }
     let placed = item(&ann);
     assert_eq!(placed.owner, NOBODY);
     let flags = item_state::WORLD | item_state::PLACED | item_state::COLLIDABLE;
@@ -464,8 +492,9 @@ fn blocks_are_picked_up_held_and_placed() {
         (placed.pos, placed.state_flags)
     );
 
-    ann.session.pick_up(id);
-    play_until(&mut [&mut ann, &mut bob], 2, "take back", |players| {
+    // The server lets some time pass before the last owner may take it again.
+    play_until(&mut [&mut ann, &mut bob], 10, "take back", |players| {
+        players[0].session.pick_up(id);
         item(players[1]).owner == 0
     });
     ann.session.drop_item(id);
@@ -493,12 +522,26 @@ fn blocks_are_picked_up_held_and_placed() {
 fn a_player_is_killed_and_lives_again() {
     let server = CppServer::start(TOWN, 2);
     let mut ann = server.join("Ann");
+    play_until(&mut [&mut ann], 5, "Ann joins", |players| {
+        is_playing(players[0])
+    });
+    // The enemies of the root server wait where they are; the others come.
+    let waits = contract().wire == WireLayout::Root;
     play_until(&mut [&mut ann], 60, "death", |players| {
+        let world = players[0].session.world();
+        let enemy = world.actors().find(|actor| {
+            let looks = world.appearance(actor.id);
+            looks.is_some_and(|looks| looks.subject_key == "npc_spawn")
+        });
+        if let Some(pos) = enemy.map(|enemy| enemy.state.pos).filter(|_| waits) {
+            players[0].head_for(pos);
+        }
         players[0]
             .news
             .iter()
             .any(|news| matches!(news, News::Died { dead: 0, .. }))
     });
+    ann.control = Control::default();
     let me = ann.session.me().unwrap().state;
     assert_eq!(
         (me.life, me.hp, me.presentation_kind),
@@ -624,7 +667,7 @@ fn record_session() {
         })
     });
     let mut ann = Player {
-        session: ClientSession::new(connect, Contract::numabe(), "Ann", "witch"),
+        session: ClientSession::new(connect, contract(), "Ann", "witch"),
         control: Control::default(),
         news: Vec::new(),
         start: Instant::now(),
@@ -640,7 +683,7 @@ fn record_session() {
             .iter()
             .any(|news| matches!(news, News::Respawned { player: 0, .. }))
     });
-    let mut bob = server.join_with(Contract::numabe(), "Bob", "grandma");
+    let mut bob = server.join_with(contract(), "Bob", "grandma");
     play_until(&mut [&mut ann, &mut bob], 5, "Bob joins", |players| {
         is_playing(players[1])
     });
