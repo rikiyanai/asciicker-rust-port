@@ -102,7 +102,7 @@ impl Server {
         let aim = match hits.first() {
             Some(hit) => hit.pos,
             None => {
-                let (sin, cos) = (facing - 90.0).to_radians().sin_cos();
+                let (sin, cos) = ((facing - 90.0) * std::f32::consts::PI / 180.0).sin_cos();
                 let range = range(order.weapon, false);
                 [from[0] + cos * range, from[1] + sin * range, from[2]]
             }

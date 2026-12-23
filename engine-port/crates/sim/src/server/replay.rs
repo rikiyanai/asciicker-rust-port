@@ -1,5 +1,8 @@
 //! Plays the scenes of `scripts/cp437_reference/record_server.cpp` and compares every message with
-//! what the C++ server sent.
+//! what the C++ server sent, byte by byte.
+//!
+//! Only runs where the scenes were recorded: other systems round sines and angles differently, and
+//! in a fight the smallest difference soon leads to another outcome.
 
 use std::collections::VecDeque;
 use std::io::Read;
@@ -13,9 +16,6 @@ use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use crate::movement::{Area, Soup, Surroundings, TerrainPatch};
 use crate::protocol::{Contract, ServerMessage, SnapshotEntity};
 use crate::transport::{Delivery, Health, ServerEvent, ServerTransport};
-
-/// Largest difference of a position, speed or angle, from the order of additions in the physics.
-const TOLERANCE: f32 = 0.01;
 
 #[derive(Default)]
 struct Wire {
@@ -52,12 +52,24 @@ impl ServerTransport for TestTransport {
 struct Ground(u16);
 
 impl Ground {
+    /// The ground reaches this many patches to all sides.
+    const PATCHES: i32 = 40;
+
+    fn height_at(&self, at: [f64; 2]) -> Option<f32> {
+        let edge = f64::from(Self::PATCHES * 8);
+        at.iter()
+            .all(|v| (-edge..edge).contains(v))
+            .then_some(self.0.into())
+    }
+
     /// Where the tree begins after it grew with the patches as the recorder adds them.
     const TREE_CORNER: [i32; 2] = [-40, -83];
 
     fn place_in_tree(patch: [i32; 2]) -> i32 {
         let [x, y] = [0, 1].map(|i| patch[i] - Self::TREE_CORNER[i]);
-        (0..7).map(|bit| (x >> bit & 1 | (y >> bit & 1) << 1) << (2 * bit)).sum()
+        (0..7)
+            .map(|bit| (x >> bit & 1 | (y >> bit & 1) << 1) << (2 * bit))
+            .sum()
     }
 }
 
@@ -65,9 +77,12 @@ impl Surroundings for Ground {
     fn collect(&self, area: &Area, soup: &mut Soup) {
         let range = |i: usize| {
             let patch = |at: f64| (at / 8.0).floor() as i32;
-            patch(area.center[i] - area.reach[i])..=patch(area.center[i] + area.reach[i])
+            let first = patch(area.center[i] - area.reach[i]).max(-Self::PATCHES);
+            first..=patch(area.center[i] + area.reach[i]).min(Self::PATCHES - 1)
         };
-        let mut patches: Vec<[i32; 2]> = range(1).flat_map(|y| range(0).map(move |x| [x, y])).collect();
+        let mut patches: Vec<[i32; 2]> = range(1)
+            .flat_map(|y| range(0).map(move |x| [x, y]))
+            .collect();
         patches.sort_by_key(|&patch| Self::place_in_tree(patch));
         for patch in patches {
             soup.add_patch(&TerrainPatch {
@@ -79,12 +94,12 @@ impl Surroundings for Ground {
         }
     }
 
-    fn terrain_height(&self, _: f32, _: f32) -> Option<f32> {
-        Some(self.0.into())
+    fn terrain_height(&self, x: f32, y: f32) -> Option<f32> {
+        self.height_at([x.into(), y.into()])
     }
 
-    fn ground_below(&self, _: f64, _: f64) -> Option<f32> {
-        Some(self.0.into())
+    fn ground_below(&self, x: f64, y: f64) -> Option<f32> {
+        self.height_at([x, y])
     }
 }
 
@@ -124,49 +139,11 @@ fn floats<const N: usize>(data: &[u8], at: usize) -> [f32; N] {
     std::array::from_fn(|i| f32_at(data, at + 4 * i))
 }
 
-/// Where a message has numbers that may differ a little: first those of places and speeds, then
-/// those of angles.
-fn inexact_fields(message: &[u8]) -> (Vec<usize>, Vec<usize>) {
-    match message[0] {
-        b'j' => (vec![5, 9, 13], vec![17]),
-        b'i' => (vec![22, 26, 30], vec![]),
-        b'v' => (vec![12, 16, 20], vec![]),
-        b'h' => (vec![7, 11, 15, 23, 27, 31], vec![19]),
-        b'r' => (vec![4, 8, 12], vec![]),
-        b'b' | b'q' => {
-            let entities = || (12..message.len()).step_by(140);
-            let places = [10, 14, 18, 40, 44, 48, 60, 64, 68, 72, 76, 80];
-            let all = |fields: &'static [usize]| {
-                entities().flat_map(|at| fields.iter().map(move |field| at + field))
-            };
-            (places.iter().flat_map(|f| entities().map(move |at| at + f)).collect(), all(&[22, 52]).collect())
-        }
-        _ => (vec![], vec![]),
-    }
-}
-
 fn is_same(expected: &[u8], actual: &[u8]) -> bool {
     if expected.len() != actual.len() || expected[0] != actual[0] {
         return false;
     }
     let (mut expected, mut actual) = (expected.to_vec(), actual.to_vec());
-    let (places, angles) = inexact_fields(&expected);
-    for (at, is_angle) in places
-        .into_iter()
-        .map(|at| (at, false))
-        .chain(angles.into_iter().map(|at| (at, true)))
-    {
-        let mut difference = (f32_at(&expected, at) - f32_at(&actual, at)).abs();
-        if is_angle {
-            // Angles that C++ does not bring into the range of a circle.
-            difference = difference.min((difference % 360.0 - 360.0).abs()).min(difference % 360.0);
-        }
-        if difference > TOLERANCE {
-            return false;
-        }
-        expected[at..at + 4].fill(0);
-        actual[at..at + 4].fill(0);
-    }
     if matches!(expected[0], b'b' | b'q') {
         // A placed block is a mesh as well in C++, which comes first.
         for entity in (12..expected.len()).step_by(140) {
@@ -192,7 +169,7 @@ fn differences(expected: Option<&&[u8]>, actual: Option<&&[u8]>) -> String {
             if a.entities.len() == b.entities.len() && a.full == b.full =>
         {
             let entities = a.entities.iter().zip(&b.entities);
-            let different = entities.filter(|(a, b)| !is_near(a, b));
+            let different = entities.filter(|(a, b)| !is_same_entity(a, b));
             different
                 .map(|(a, b)| format!("C++  {a:?}\nport {b:?}\n"))
                 .collect()
@@ -201,7 +178,7 @@ fn differences(expected: Option<&&[u8]>, actual: Option<&&[u8]>) -> String {
     }
 }
 
-fn is_near(a: &SnapshotEntity, b: &SnapshotEntity) -> bool {
+fn is_same_entity(a: &SnapshotEntity, b: &SnapshotEntity) -> bool {
     let encode = |entity: &SnapshotEntity| {
         let entities = vec![*entity];
         ServerMessage::Snapshot(Contract::numabe().snapshot(true, 0, 0, entities)).encode()
@@ -210,7 +187,10 @@ fn is_near(a: &SnapshotEntity, b: &SnapshotEntity) -> bool {
 }
 
 fn replay(name: &str) {
-    let path = format!("{}/tests/golden/server/{name}.scene.gz", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/golden/server/{name}.scene.gz",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let mut bytes = Vec::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
         .read_to_end(&mut bytes)

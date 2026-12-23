@@ -281,7 +281,10 @@ impl Server {
         if is_full && worn.is_none() {
             return;
         }
-        if !self.events.has_room_for_items(1 + usize::from(worn.is_some())) {
+        if !self
+            .events
+            .has_room_for_items(1 + usize::from(worn.is_some()))
+        {
             return;
         }
         if let Some(worn) = worn {
@@ -389,8 +392,7 @@ impl Server {
         let body = &player.body;
         let facing = body.actor.state.facing;
         let map = &*self.surroundings;
-        let mut pos =
-            blocks::target_position(map, &placed, kind, body.pos(), facing, body.mount);
+        let mut pos = blocks::target_position(map, &placed, kind, body.pos(), facing, body.mount);
         pos[2] += lift;
         let players = self.players_in_world().map(|(_, player)| &player.body);
         let npcs = self.npcs.iter().filter(|npc| npc.is_alive());

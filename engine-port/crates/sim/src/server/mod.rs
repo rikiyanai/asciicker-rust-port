@@ -13,7 +13,7 @@ mod player;
 mod rng;
 mod snapshot;
 
-#[cfg(test)]
+#[cfg(all(test, windows, target_env = "gnu"))]
 mod replay;
 #[cfg(test)]
 mod tests;
@@ -250,7 +250,7 @@ impl Server {
         let blocks: Vec<Block> = self.blocks.iter().flatten().copied().collect();
         let tick_end = u64::from(self.tick) * TICK_US;
         let surroundings = self.surroundings.clone();
-        let sphere = self.config.sphere.clone();
+        let sphere = self.config.sphere;
         let world = StepWorld {
             map: &*surroundings,
             blocks: &blocks,
@@ -304,8 +304,7 @@ impl Server {
         for player in self.players.iter_mut().flatten() {
             if matches!(player.phase, Phase::Dead | Phase::Respawning { .. }) {
                 let elapsed = self.tick.saturating_sub(player.body.death_tick);
-                player.body.actor.state.pos[2] =
-                    timeline::body_z(player.death_ground_z, elapsed);
+                player.body.actor.state.pos[2] = timeline::body_z(player.death_ground_z, elapsed);
             }
         }
     }
@@ -313,10 +312,7 @@ impl Server {
     fn remove_leavers(&mut self) {
         let mut has_anybody_left = false;
         for slot in 0..MAX_PLAYERS as u16 {
-            if self
-                .player(slot)
-                .is_some_and(|p| p.phase == Phase::Leaving)
-            {
+            if self.player(slot).is_some_and(|p| p.phase == Phase::Leaving) {
                 self.remove_player(slot);
                 has_anybody_left = true;
             }

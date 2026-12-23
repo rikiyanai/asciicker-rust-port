@@ -145,8 +145,7 @@ impl Server {
     }
 
     pub(super) fn send(&mut self, slot: u16, message: &ServerMessage) -> bool {
-        self.transport
-            .send(slot, message.encode(), Delivery::Event)
+        self.transport.send(slot, message.encode(), Delivery::Event)
     }
 
     pub(super) fn remove_player(&mut self, slot: u16) {

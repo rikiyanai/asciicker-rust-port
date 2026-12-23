@@ -27,15 +27,13 @@ fi
 
 cd "$runtime"
 sed -e '/^#include <poll.h>/,$d' -e 's|"../engine/|"engine/|' \
-  -e 's|npc->intent_force\[0\] = \(.*dx \* inv\);|const float ahead[2] = { \1, AHEAD_Y }; RaptureNpcIntentFromWorld(ahead, npc->intent_force, \&npc->intent_dir);|' \
+  -e 's|npc->intent_force\[0\] = \(.*\)dx \* inv;|PushAhead(\1dx, \1dy, inv, npc->intent_force);|' \
   -e 's|npc->intent_force\[1\] = .*dy \* inv;||' \
   -e 's|const float yaw_rad = ps->dir \* |const float yaw_rad = (ps->dir - 90.0f) * |' \
   -e 's|dist = 5.0f;|& npc->vel[0] = npc->vel[1] = npc->vel[2] = 0;|' \
   -e 's|npc->dir = npc->intent_dir;|& SetPhysicsDir(npc->physics, npc->dir);|' \
-  server/server_tick.cpp |
-  sed -e 's|\(best_\)dx \* inv, AHEAD_Y|best_dx * inv, best_dy * inv|' -e 's|dx \* inv, AHEAD_Y|dx * inv, dy * inv|' \
-    > "$scratch/server_rules.inc"
-[ "$(grep -c 'const float ahead\[2\]' "$scratch/server_rules.inc")" = 2 ]
+  server/server_tick.cpp > "$scratch/server_rules.inc"
+[ "$(grep -c 'PushAhead(.*dx, .*dy, inv, npc' "$scratch/server_rules.inc")" = 2 ]
 [ "$(grep -c 'dist = 5.0f; npc->vel' "$scratch/server_rules.inc")" = 1 ]
 [ "$(grep -c 'SetPhysicsDir(npc->physics, npc->dir)' "$scratch/server_rules.inc")" = 1 ]
 [ "$(grep -c 'ps->dir - 90.0f' "$scratch/server_rules.inc")" = 1 ]

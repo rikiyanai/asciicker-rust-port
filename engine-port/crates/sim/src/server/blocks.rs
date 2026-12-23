@@ -106,4 +106,3 @@ pub fn is_free(
     };
     !blocks.iter().any(hits_block) && !bodies.any(hits_body)
 }
-

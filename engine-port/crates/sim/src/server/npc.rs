@@ -79,6 +79,11 @@ impl Npc {
         self.force = force;
         self.facing = facing_degrees(force[0], force[1]);
     }
+
+    fn walk_towards(&mut self, offset: [f32; 2], distance: f32) {
+        self.force = offset.map(|d| d * (WALK / distance));
+        self.facing = facing_degrees(offset[0], offset[1]);
+    }
 }
 
 impl Server {
@@ -152,8 +157,10 @@ impl Server {
     pub(super) fn add_companion(&mut self, slot: u16, owner: [f32; 3]) {
         let pos = self.beside_owner(owner);
         let mut npc = Npc::new(pos, pos, Some(slot), 0);
-        npc.body
-            .dress(profile_id::GROMIT, LookOrigin::Scene(Some("gromit_companion")));
+        npc.body.dress(
+            profile_id::GROMIT,
+            LookOrigin::Scene(Some("gromit_companion")),
+        );
         npc.body.refresh_presentation(self.tick, false);
         // A player who takes over a slot takes over the companion's id as well.
         match self.npcs.iter().position(|npc| npc.owner == Some(slot)) {
@@ -234,7 +241,7 @@ impl Server {
             npc.is_following = false;
         }
         if npc.is_following {
-            npc.walk([dx * (WALK / distance), dy * (WALK / distance)]);
+            npc.walk_towards([dx, dy], distance);
         } else {
             npc.stand();
         }
@@ -283,7 +290,7 @@ impl Server {
             facing_degrees(dx, dy)
         };
         if distance > range * APPROACH && distance < SIGHT {
-            npc.walk([dx * (WALK / distance), dy * (WALK / distance)]);
+            npc.walk_towards([dx, dy], distance);
             return;
         }
         npc.stand();

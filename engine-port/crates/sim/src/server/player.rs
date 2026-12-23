@@ -218,8 +218,7 @@ impl Offences {
     /// True if the client has to go.
     pub fn add(&mut self, tick: u32) -> bool {
         self.ticks.push_back(tick);
-        self.ticks
-            .retain(|&then| tick - then <= Self::WINDOW_TICKS);
+        self.ticks.retain(|&then| tick - then <= Self::WINDOW_TICKS);
         self.ticks.len() >= Self::MAX
     }
 

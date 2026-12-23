@@ -41,8 +41,7 @@ impl Events {
     }
 
     pub fn has_room_for_items(&self, count: usize) -> bool {
-        self.queue.len() + count <= MAX_EVENTS
-            && self.bytes + count * ITEM_CHANGE_SIZE <= MAX_BYTES
+        self.queue.len() + count <= MAX_EVENTS && self.bytes + count * ITEM_CHANGE_SIZE <= MAX_BYTES
     }
 }
 

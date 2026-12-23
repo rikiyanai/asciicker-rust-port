@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/rapture_standoff.h"
 #include "engine/world.h"
 #include "engine/terrain.h"
 #include "engine/enemygen.h"
@@ -49,6 +50,15 @@ static void SceneQueryWorldItems(World*, WorldItemInstCB cb, void* cookie)
         item->visual_style_id = it.style;
         cb(0, item, it.pos, 0, it.story_id, cookie);
     }
+}
+
+// What the chase and the follow code should do, see record_server.sh.
+static void PushAhead(float dx, float dy, float inv, float force[2])
+{
+    const float r = (float)(RaptureFacingDegFromWorld(dx, dy) * (M_PI / 180.0));
+    const float x = dx * inv, y = dy * inv;
+    force[0] = x * cosf(r) + y * sinf(r);
+    force[1] = -x * sinf(r) + y * cosf(r);
 }
 
 #define rand scene_rand

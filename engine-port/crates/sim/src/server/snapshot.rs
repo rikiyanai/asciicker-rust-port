@@ -1,7 +1,7 @@
 //! Tells every client in every tick where everybody is.
 
-use super::player::{Body, MAX_HP, Player};
 use super::npc::{self, Npc};
+use super::player::{Body, MAX_HP, Player};
 use super::{Server, distance_squared};
 use crate::appearance::Life;
 use crate::movement::Support;
@@ -22,7 +22,11 @@ impl Server {
         let players = self
             .players_in_world()
             .map(|(slot, player)| player_entity(slot, player, self.tick));
-        let npcs = self.npcs.iter().enumerate().filter(|(_, npc)| npc.is_active);
+        let npcs = self
+            .npcs
+            .iter()
+            .enumerate()
+            .filter(|(_, npc)| npc.is_active);
         let npcs = npcs.map(|(index, npc)| npc_entity(NPC_ID_BASE + index as u16, npc, self.tick));
         let entities: Vec<SnapshotEntity> = players.chain(npcs).collect();
 
