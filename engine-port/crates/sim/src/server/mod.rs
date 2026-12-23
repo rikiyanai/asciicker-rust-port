@@ -397,12 +397,13 @@ fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 impl Player {
     /// A client that fell silent stands still.
     fn resolve_input(&mut self, tick: u32, fly: bool) {
+        let missed_jump = std::mem::take(&mut self.missed_jump);
         match self.latest_input {
             Some((received, input)) if tick - received <= INPUT_LIFETIME => {
                 self.intent = movement::MoveInput {
                     force: input.force(),
                     yaw: input.yaw(),
-                    jump: input.flags & move_flags::JUMP != 0,
+                    jump: missed_jump || input.flags & move_flags::JUMP != 0,
                     fly: fly && input.flags & move_flags::FLY != 0,
                 };
                 self.applied_seq = input.seq;

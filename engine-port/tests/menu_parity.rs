@@ -188,6 +188,8 @@ fn the_gamepad_screen_looks_like_in_cpp() {
     let mut now = Duration::ZERO;
     let mut set_ps5 = |screen: &mut GamepadScreen, mapping: &mut Mapping, is_ps5| {
         if screen.is_ps5() != is_ps5 {
+            // An earlier change has to be over before the next one.
+            now += Duration::from_secs(1);
             let mut cells = ui_recording::pattern_cells(45, 36);
             screen.paint(&mut cells, mapping, now, 0);
             screen.input(mapping, ScreenInput::Char(b'z'));
@@ -604,7 +606,8 @@ fn the_main_menu_reacts_like_in_cpp() {
                 Command::ZoomIn | Command::ZoomOut | Command::Fullscreen | Command::GamepadScreen
             );
             if command == Command::Continue {
-                menu = Menu::new(Style::Main, true);
+                // Mouse and fingers leave nothing selected.
+                menu = Menu::new(Style::Main, matches!(words[0], "key" | "pad"));
             }
         }
         let mut cells = ui_recording::pattern_cells(45, 36);

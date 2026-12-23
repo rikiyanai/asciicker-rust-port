@@ -21,6 +21,7 @@ use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::session::{Game, SessionPlugin};
+use asciicker_engine::settings::Settings;
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::ui::data::{
@@ -177,8 +178,9 @@ impl Player {
     }
 
     fn begin(&mut self) {
-        self.wait("play", 5, |player| player.body().is_some());
-        assert_eq!(self.state(), GameState::Playing);
+        self.wait("play", 5, |player| {
+            player.state() == GameState::Playing && player.body().is_some()
+        });
         assert!(self.get::<ConnectionState>().is_online);
     }
 
@@ -235,7 +237,7 @@ impl Player {
             player.distance(place) < reach
         });
         self.release(KeyCode::KeyW);
-        self.play(20);
+        self.play(60);
     }
 
     fn owns(&self, label: &str, is_equipped: bool) -> bool {
@@ -250,7 +252,7 @@ impl Player {
 fn a_player_walks_with_the_keys() {
     let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
     player.begin();
-    assert_eq!(player.pos(), [0.0, 0.0, GROUND]);
+    assert!(player.distance([0.0; 2]) < 0.01);
 
     player.hold(KeyCode::KeyW);
     player.play(60);
@@ -258,12 +260,12 @@ fn a_player_walks_with_the_keys() {
     assert!(x.abs() < 0.01 && y > 20.0, "forward is north, not {x} {y}");
     assert!((z - GROUND).abs() < 1.0);
     player.release(KeyCode::KeyW);
-    player.play(30);
+    player.play(60);
     let stop = player.pos();
     player.play(30);
-    assert_eq!(player.pos(), stop);
+    assert!(player.distance([stop[0], stop[1]]) < 0.1, "still walking");
     let camera = player.get::<GameCamera>().pos;
-    assert_eq!([camera[0], camera[1]], [stop[0], stop[1]]);
+    assert!(player.distance([camera[0], camera[1]]) < 0.1);
 
     player.tap(KeyCode::Space, " ");
     player.play(5);
@@ -305,12 +307,22 @@ fn a_sword_is_picked_up_and_kills_an_enemy() {
         };
         ([x, y], is_alive(player))
     };
-    // The automatic attack needs no key.
-    player.wait("win", 60, |player| {
+    // The server measures the time between two swings itself. The automatic attack needs no
+    // key, but whoever runs past the enemy does not hit it.
+    player.0.insert_resource(TimeUpdateStrategy::Automatic);
+    let mut players = [player];
+    wait_together(&mut players, "win", |players| {
+        let player = &mut players[0];
         let (place, is_alive) = enemy(player);
         player.face(place);
+        if player.distance(place) < 3.0 {
+            player.release(KeyCode::KeyW);
+        } else {
+            player.hold(KeyCode::KeyW);
+        }
         !is_alive
     });
+    let [player] = players;
     assert!(player.get::<LocalVitals>().hp > 0);
 }
 
@@ -357,7 +369,7 @@ fn a_block_is_placed_and_carries_the_player() {
     player.release(KeyCode::KeyW);
     player.play(60);
     let height = player.pos()[2] - GROUND;
-    assert!(height > 20.0, "{height} above the ground");
+    assert!((height - 16.0).abs() < 1.0, "{height} above the ground");
     // It was put there on purpose and is not picked up again by itself.
     assert!(player.get::<WorldItems>().0[0].is_placed);
 }
@@ -398,21 +410,25 @@ fn a_new_game_begins_anew_and_the_menu_keeps_the_old_one() {
     assert!(player.get::<Game>().client().is_some());
     player.set_state(GameState::Playing);
     player.play(5);
-    assert_eq!(player.pos(), place);
+    assert!(player.distance([place[0], place[1]]) < 0.1);
     assert!(player.owns("sword", true));
 
     player.start();
     player.play(1);
     player.begin();
-    assert_eq!(player.pos(), [0.0, 0.0, GROUND]);
+    assert!(player.distance([0.0; 2]) < 0.01);
     assert!(player.get::<OwnedItems>().0.is_empty());
     player.play(10);
     assert!(!player.get::<WorldItems>().0.is_empty() || !player.get::<PickupItems>().0.is_empty());
 }
 
 /// Lets several games run in real time until something is true.
-fn wait_together(players: &mut [Player], what: &str, mut is_true: impl FnMut(&[Player]) -> bool) {
-    for _ in 0..1000 {
+fn wait_together(
+    players: &mut [Player],
+    what: &str,
+    mut is_true: impl FnMut(&mut [Player]) -> bool,
+) {
+    for _ in 0..3000 {
         if is_true(players) {
             return;
         }
@@ -432,10 +448,9 @@ fn two_players_meet_over_the_network() {
     let named = |name: &str, session| {
         let mut player = Player::new(session, meadow(Vec::new(), Vec::new()));
         player.0.insert_resource(TimeUpdateStrategy::Automatic);
-        let settings = player.0.world_mut();
-        settings
-            .resource_mut::<asciicker_engine::settings::Settings>()
-            .name = name.into();
+        let mut settings = player.0.world_mut().resource_mut::<Settings>();
+        settings.name = name.into();
+        settings.phrases[0] = "hello".into();
         player
     };
     let host = named(

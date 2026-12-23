@@ -8,6 +8,7 @@ pub mod navigation;
 pub mod screen;
 pub mod tree;
 
+use std::path::Path;
 use std::process;
 
 use asciicker_sim::transport::ServerAddress;
@@ -218,12 +219,42 @@ impl Effects<'_> {
         self.next_state.set(GameState::Loading);
     }
 
-    fn start_tool(&mut self, result: std::io::Result<process::Child>, name: &str) {
+    /// Start a program that lies beside this one.
+    fn start_tool(&mut self, name: &str, argument: &str) {
+        let result = std::env::current_exe().and_then(|own| {
+            let file = own
+                .with_file_name(name)
+                .with_extension(std::env::consts::EXE_EXTENSION);
+            // The console would start, and only then fail.
+            file.metadata()?;
+            in_console(&file, argument).spawn()
+        });
         if let Err(error) = result {
             warn!("{name}: {error}");
             self.notice.0 = format!("{name}: {error}");
         }
     }
+}
+
+/// The tools talk to the user in a console, which a game in a window does not have.
+#[cfg(windows)]
+fn in_console(program: &Path, argument: &str) -> process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = process::Command::new("cmd");
+    let program = program.display();
+    command
+        .raw_arg(format!("/C start \"asciicker\" \"{program}\" {argument}"))
+        .creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// The tools talk to the user in the terminal the game was started from.
+#[cfg(not(windows))]
+fn in_console(program: &Path, argument: &str) -> process::Command {
+    let mut command = process::Command::new(program);
+    command.args(argument.split_whitespace());
+    command
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -387,18 +418,8 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
             entries.ui.menu = false;
             entries.ui.gamepad_screen = true;
         }
-        Command::MapEditor => {
-            let editor = std::env::current_exe()
-                .and_then(|program| process::Command::new(program).arg("editor").spawn());
-            effects.start_tool(editor, "map editor");
-        }
-        Command::ContractViewer => {
-            let viewer = std::env::current_exe().and_then(|program| {
-                let name = format!("contract_viewer{}", std::env::consts::EXE_SUFFIX);
-                process::Command::new(program.with_file_name(name)).spawn()
-            });
-            effects.start_tool(viewer, "contract viewer");
-        }
+        Command::MapEditor => effects.start_tool("asciicker", "editor"),
+        Command::ContractViewer => effects.start_tool("source_layer_contract_viewer", ""),
         Command::Exit => {
             effects.exit.write(AppExit::Success);
         }
@@ -469,17 +490,10 @@ fn paint(
 mod tests {
     use super::*;
     use crate::input::{ScreenInput, ScreenKey};
-    use crate::output::ascii_cell_grid::AsciiCellGrid;
-    use crate::ui::UiPlugin;
     use ScreenKey::*;
-    use bevy::state::app::StatesPlugin;
 
     fn app(state: GameState) -> App {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin))
-            .insert_state(state)
-            .insert_resource(AsciiCellGrid::new(106, 60))
-            .add_plugins(UiPlugin);
+        let mut app = crate::ui::tests::app(state);
         app.update();
         app
     }
@@ -526,6 +540,27 @@ mod tests {
             max_players: 5,
         };
         assert_eq!(*app.world().resource::<Session>(), expected);
+    }
+
+    #[test]
+    fn a_chosen_map_is_loaded_with_the_next_game() {
+        let mut app = app(GameState::MainMenu);
+        let entry = |title: &str, map: Option<&str>| MapEntry {
+            title: title.into(),
+            map: map.map(String::from),
+        };
+        app.insert_resource(Maps {
+            entries: vec![entry("ONE", None), entry("TWO", Some("two.a3d"))],
+            titles: vec!["ONE".into(), "TWO".into()],
+            chosen: None,
+        });
+        // MAP, TWO
+        press(&mut app, &[Down, Enter, Down, Enter]);
+        assert_eq!(app.world().resource::<MapChoice>().map, None);
+        press(&mut app, &[Escape, Up, Enter]);
+        assert_eq!(state(&app), GameState::Loading);
+        let map = app.world().resource::<MapChoice>().map.as_deref();
+        assert_eq!(map, Some("two.a3d"));
     }
 
     #[test]
