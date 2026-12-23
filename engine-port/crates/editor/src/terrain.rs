@@ -368,7 +368,7 @@ impl Terrain {
                 _ => self.get(px + x as i32 - 1, py + y as i32 - 1),
             })
         });
-        const W: usize = HEIGHT_CELLS + 4;
+        const W: usize = HEIGHT_CELLS + 5;
         let samples: [[i32; W]; W] = std::array::from_fn(|y| {
             std::array::from_fn(|x| {
                 let (px, u) = locate(x as i32 - 2, CELLS + 1);

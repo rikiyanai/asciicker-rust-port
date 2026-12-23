@@ -42,11 +42,11 @@ impl Default for Bake {
             height: true,
             material: true,
             vertex_colors: true,
-            overwrite_height: false,
+            overwrite_height: true,
             overwrite_material: true,
             solid_only: false,
-            ray_top: 65535.0,
-            material_id: 1,
+            ray_top: 70000.0,
+            material_id: 0,
         }
     }
 }

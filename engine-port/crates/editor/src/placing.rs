@@ -1,5 +1,7 @@
 //! Putting meshes, sprites, items and generators of enemies on the map.
 
+use std::f64::consts::PI;
+
 use asciicker_sim::a3d::{DEFAULT_MATERIAL_KEY, Instance, ItemId};
 use asciicker_sim::map_data::EnemyGenerator;
 
@@ -40,7 +42,7 @@ impl MeshPlacing {
             size[i * 5] = 2f64.powf(power);
         }
         let turn = f64::from(self.turn) + f64::from(360.0 * self.turn_random) * spread(random);
-        let turn = rotation([0.0, 0.0, 1.0], turn.to_radians());
+        let turn = rotation([0.0, 0.0, 1.0], turn * PI / 180.0);
 
         let mut axis = [0.0; 3];
         for i in 0..2 {
@@ -51,7 +53,7 @@ impl MeshPlacing {
         if half_turns != 0.0 {
             axis = axis.map(|v| v / half_turns);
         }
-        let lean = rotation(axis, half_turns.min(1.0) * std::f64::consts::PI);
+        let lean = rotation(axis, half_turns.min(1.0) * PI);
 
         let up = transform(&lean, [0.0, 0.0, 1.0]);
         let mut axis = cross(up, normal);

@@ -187,6 +187,10 @@ impl Ray {
 pub struct FastRand(u32);
 
 impl FastRand {
+    pub fn new(seed: i32) -> Self {
+        Self(seed as u32)
+    }
+
     pub const MAX: i32 = 0x7fff;
 
     pub fn draw(&mut self) -> i32 {

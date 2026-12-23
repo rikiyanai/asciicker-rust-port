@@ -30,15 +30,27 @@ pub enum Request {
 pub type Rect = [i32; 4];
 
 /// Where the panels for extended glyphs are, as far as they are visible.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct GlyphPanel {
-    /// Number of the sidebar's tab.
+    /// Number of the sidebar's tab, or -1 before it was shown.
     pub tab: i32,
     /// How many frames have shown the panel.
     pub frames: u32,
     pub presets: Vec<Option<Rect>>,
     pub first_glyph: Option<(u32, Rect)>,
     pub fill: Option<Rect>,
+}
+
+impl Default for GlyphPanel {
+    fn default() -> Self {
+        Self {
+            tab: -1,
+            frames: 0,
+            presets: Vec::new(),
+            first_glyph: None,
+            fill: None,
+        }
+    }
 }
 
 pub trait Window {

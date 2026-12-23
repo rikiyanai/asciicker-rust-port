@@ -16,6 +16,13 @@ use crate::world::{InstId, World};
 /// Lowest version of the world section that has the start of the player.
 const VERSION: u32 = 4;
 
+/// Maps with the materials that new maps start with; the first one that is there counts.
+const MATERIAL_MAPS: [&str; 3] = [
+    "a3d/game_map_y8_original_game_map.a3d",
+    "a3d/game_map_y8.a3d",
+    "a3d/game_map_y7.a3d",
+];
+
 /// Everything that undo and redo change, and what they need for it.
 #[derive(Debug, Default)]
 pub struct Content {
@@ -61,7 +68,7 @@ impl Document {
     /// An empty map.
     pub fn new(library: Library) -> Self {
         let manifest = Manifest::of_editor(&library);
-        Self {
+        let mut document = Self {
             content: Content {
                 materials: materials::defaults(),
                 library,
@@ -71,6 +78,23 @@ impl Document {
             geometry: Geometry::Flat,
             version: VERSION,
             manifest,
+        };
+        let root = document.library.root().unwrap_or(Path::new(""));
+        let found = MATERIAL_MAPS
+            .iter()
+            .find_map(|name| Map::read(&std::fs::read(root.join(name)).ok()?).ok());
+        if let Some(map) = found {
+            document.set_materials(&map);
+        }
+        document
+    }
+
+    fn set_materials(&mut self, map: &Map) {
+        for (material, cells) in self.content.materials.iter_mut().zip(&map.materials) {
+            *material = Material {
+                cells: *cells,
+                ..Material::default()
+            };
         }
     }
 
@@ -109,14 +133,9 @@ impl Document {
         self.clear();
         self.geometry = map.geometry;
         self.version = map.version.max(VERSION);
+        self.set_materials(map);
         let content = &mut self.content;
         content.terrain = Terrain::load(&map.patches);
-        for (material, cells) in content.materials.iter_mut().zip(&map.materials) {
-            *material = Material {
-                cells: *cells,
-                ..Material::default()
-            };
-        }
         content.start = map.start;
         content.generators = map.generators.clone().unwrap_or_default();
         content.markers = map.markers.clone().unwrap_or_default();
@@ -311,12 +330,12 @@ impl Document {
         sidecar::display_glyph(self.manifest.coverage(glyph))
     }
 
-    /// Give a material the glyphs of a preset. Fails with the glyph that is missing, or 0 if
-    /// there is no such material or preset.
+    /// Give a material the glyphs of a preset. Fails with the glyph that is missing, or
+    /// `u32::MAX` if there is no such material or preset.
     pub fn apply_glyph_preset(&mut self, material: usize, preset: usize) -> Result<(), u32> {
-        let preset = PRESETS.get(preset).ok_or(0u32)?;
+        let preset = PRESETS.get(preset).ok_or(u32::MAX)?;
         if material >= self.materials.len() {
-            return Err(0);
+            return Err(u32::MAX);
         }
         self.missing_glyph(preset).map_or(Ok(()), Err)?;
         self.edit_material(material, |material| material.set_glyphs(preset.glyphs));

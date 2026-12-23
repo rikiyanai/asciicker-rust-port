@@ -25,8 +25,8 @@ use crate::world::{InstId, moved, position};
 
 /// Height of the water in the game.
 const WATER: i32 = 55;
-/// Coordinates of simulated mouse events must be below this.
-const FARTHEST_CLICK: i32 = 32768;
+/// Largest coordinate of a simulated mouse event.
+const FARTHEST_CLICK: i32 = 1_000_000;
 /// Cells that a batch command can have.
 const LONGEST_BATCH: i32 = 10000;
 
@@ -130,8 +130,7 @@ impl Editor {
             "SCALE_INSTANCE" => self.scale_instance(args),
             "SELECT_INSTANCE" => self.select_instance(args),
             "CLEAR_SELECTION" => {
-                self.selection.clear();
-                self.picked = None;
+                self.deselect();
                 Ok(mcp!("Success: selection cleared"))
             }
             "GET_SELECTED" => Ok(self.list_selected()),
@@ -636,12 +635,7 @@ impl Editor {
     fn bake(&mut self, mut args: Scan) -> Answer {
         let help = "BAKE_MESH_TO_TERRAIN <bake_height> <bake_material> <bake_vertex_colors> \
                     <overwrite_height> <overwrite_material> <solid_only> <ray_top> <material_id>";
-        let mut bake = Bake {
-            overwrite_height: true,
-            ray_top: 70000.0,
-            material_id: 0,
-            ..Bake::default()
-        };
+        let mut bake = Bake::default();
         if !args.rest().is_empty() {
             let read = |args: &mut Scan| Some((args.ints::<6>()?, args.double()?, args.int()?));
             let (flags, ray_top, material) = read(&mut args).ok_or_else(|| usage(help))?;
@@ -694,11 +688,16 @@ impl Editor {
 
     /// The instance that a command names by its number.
     fn instance(&self, index: i32) -> Result<InstId, String> {
+        self.listed(index)
+            .map_err(|error| format!("Instance {error}"))
+    }
+
+    fn listed(&self, index: i32) -> Result<InstId, String> {
         let ids = self.document.world.listed_order();
         let found = usize::try_from(index).ok().and_then(|i| ids.get(i));
         found.copied().ok_or_else(|| {
             let last = ids.len() as i32 - 1;
-            format!("Instance index {index} out of range (0-{last})")
+            format!("index {index} out of range (0-{last})")
         })
     }
 
@@ -755,7 +754,7 @@ impl Editor {
         let index = args
             .int()
             .ok_or_else(|| usage("SELECT_INSTANCE <idx> [add]"))?;
-        let id = self.instance(index)?;
+        let id = self.listed(index)?;
         if args.int().unwrap_or(0) == 0 {
             self.selection.clear();
         }
@@ -934,9 +933,10 @@ impl Editor {
         let library = &mut self.document.content.library;
         if !Path::new(path).is_absolute() {
             let known = library.sprite(path).is_some();
-            return known
-                .then(|| path.to_string())
-                .ok_or_else(|| format!("LoadSprite failed for '{path}'"));
+            return known.then(|| path.to_string()).ok_or_else(|| {
+                let assets = library.root().unwrap_or(Path::new("")).display();
+                format!("LoadSprite failed for '{assets}/sprites/{path}'")
+            });
         }
         let name = Path::new(path).file_name().and_then(|name| name.to_str());
         let sprite = std::fs::read(path)
@@ -1408,7 +1408,7 @@ impl Editor {
                 preset.material,
                 preset.name,
                 i32::from(missing.is_none()),
-                missing.unwrap_or(0),
+                missing.unwrap_or(u32::MAX),
                 preset.glyphs.len()
             );
         }
@@ -1559,7 +1559,10 @@ fn read_clicks<const N: usize>(
     let clicks = args
         .ints()
         .ok_or_else(|| format!("{name} requires {help}"))?;
-    if clicks.iter().any(|v: &i32| v.abs() > FARTHEST_CLICK) {
+    if clicks
+        .iter()
+        .any(|v: &i32| v.unsigned_abs() > FARTHEST_CLICK as u32)
+    {
         return Err(format!(
             "{name} coordinates out of bounds max_abs={FARTHEST_CLICK}"
         ));
@@ -1596,13 +1599,13 @@ fn drag(mut args: Scan, window: &mut dyn Window, command: &str, name: &str) -> A
 fn capture(args: Scan, window: &mut dyn Window, command: &str) -> Answer {
     let path = args.rest();
     if path.is_empty() {
-        let kind = if command == "CAPTURE_FRAME" {
-            "path"
+        let (kind, example) = if command == "CAPTURE_FRAME" {
+            ("path", "/path/to/output.ppm")
         } else {
-            "directory path"
+            ("directory path", "<dir>")
         };
         return Err(format!(
-            "{command} requires {kind}. Usage: {command} <path>"
+            "{command} requires {kind}. Usage: {command} {example}"
         ));
     }
     let folder = PathBuf::from(path);
@@ -1652,7 +1655,7 @@ fn list_picker_buttons(window: &dyn Window) -> String {
         "FL4131_EXTENDED_PICKER_UI_RECTS sidebar_tab={} extended_frames={} first_glyph_id={} {} {}",
         panel.tab,
         panel.frames,
-        glyph.unwrap_or(0),
+        glyph.unwrap_or(u32::MAX),
         rect_text("first_", first),
         rect_text("fill_", panel.fill)
     )

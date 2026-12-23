@@ -11,9 +11,11 @@ use asciicker_sim::map_data::{EnemyGenerator, PlayerStart};
 use crate::assets::Library;
 use crate::brush::Brush;
 use crate::document::{Document, FileError};
+use crate::images;
 use crate::math::FastRand;
 use crate::placing::{MeshPlacing, SpritePlacing};
 use crate::projection::Projection;
+use crate::themes::Themes;
 use crate::view::{self, View};
 use crate::world::{self, InstId};
 
@@ -86,6 +88,8 @@ pub struct Editor {
     /// Height to paint and build at.
     pub probe_height: i32,
     pub material: u8,
+    pub palette: usize,
+    pub themes: Themes,
     pub mesh: Option<String>,
     pub sprite: Option<String>,
     pub mesh_placing: BTreeMap<String, MeshPlacing>,
@@ -119,6 +123,8 @@ impl Editor {
             brush: Brush::default(),
             probe_height: 0,
             material: 0,
+            palette: 0,
+            themes: Themes::default(),
             mesh: None,
             sprite: None,
             mesh_placing: BTreeMap::new(),
@@ -135,16 +141,22 @@ impl Editor {
             projection: None,
             skin: SKINS[0].profile,
         };
+        editor.document.content.palettes = images::palettes(&editor.document.library);
         editor.mesh = editor.mesh_names().into_iter().next();
         editor.set_sprite(editor.sprite_names().into_iter().next());
-        editor.document.set_map(&island());
+        editor.document.set_map(&island(&mut editor.random));
         let middle = (START_SIZE * VISUAL_CELLS as i32 / 2) as f32;
         editor.view.pos = [middle, middle, START_HEIGHT.into()];
         editor
     }
 
-    /// Forget what refers to instances of the old map.
-    fn deselect(&mut self) {
+    /// Forget what refers to the old map.
+    fn forget_map(&mut self) {
+        self.deselect();
+        self.themes = Themes::default();
+    }
+
+    pub fn deselect(&mut self) {
         self.selection.clear();
         self.picked = None;
     }
@@ -152,14 +164,19 @@ impl Editor {
     /// Start an empty map.
     pub fn clear(&mut self) {
         self.document.clear();
-        self.deselect();
+        let root = self.document.library.root();
+        if let Some(image) = root.and_then(images::new_map) {
+            self.document.add_image(&image);
+            self.document.history.clear();
+        }
+        self.forget_map();
         self.path = None;
         self.projection = None;
     }
 
     pub fn load(&mut self, path: &Path) -> Result<(), FileError> {
         self.document.load(path)?;
-        self.deselect();
+        self.forget_map();
         self.path = Some(path.to_path_buf());
         self.projection = Projection::beside(path);
         self.look_at_start();
@@ -359,10 +376,18 @@ impl Editor {
     }
 }
 
-/// The map that the editor starts with.
-fn island() -> Map {
+/// The map that the editor starts with. C++ adds the patches in a random order, which decides
+/// where the root of their tree is and with that their order in files.
+fn island(random: &mut FastRand) -> Map {
     let inside = START_WATER..START_SIZE - START_WATER;
-    let patches = (0..START_SIZE * START_SIZE).map(|i| {
+    let mut places: Vec<i32> = (0..START_SIZE * START_SIZE).collect();
+    // It has filled its palettes with random colors before.
+    for _ in 0..256 * 256 * 3 {
+        random.draw();
+    }
+    let patches = (1..=START_SIZE * START_SIZE).rev().map(|left| {
+        let place = (random.draw() + random.draw() * (FastRand::MAX + 1)) % left;
+        let i = places.swap_remove(place as usize);
         let (x, y) = (i % START_SIZE, i / START_SIZE);
         let grass = inside.contains(&x) && inside.contains(&y);
         TerrainPatch {
