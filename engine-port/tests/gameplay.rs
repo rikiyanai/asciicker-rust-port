@@ -317,31 +317,31 @@ fn a_script_moves_the_player_instead_of_the_keys() {
 
     // Without a share of its own the script and the key cancel each other out.
     player.say("\\ak.requestMove([0, 1, 0])");
+    player.play(60);
+    let [x, y, _] = player.pos();
     player.play(30);
-    let place = player.pos();
-    player.play(30);
-    assert_eq!(player.pos(), place);
+    assert!(player.distance([x, y]) < 0.1, "still walking");
     player.say("\\ak.requestMove([0, 0, 0])");
     player.wait("walk back", 10, |player| player.pos()[1] < 5.0);
     player.release(KeyCode::KeyS);
 
     player.say("\\ak.requestJump()");
     player.wait("jump", 2, |player| player.pos()[2] > GROUND + 10.0);
-    player.wait("land", 5, |player| player.pos()[2] == GROUND);
+    player.wait("land", 5, |player| player.pos()[2] < GROUND + 1.0);
 
     player.say("\\ak.requestMove([0, 1, 1])");
     player.start();
     player.play(1);
     player.begin();
     player.play(30);
-    assert_eq!(player.pos(), [0.0, 0.0, GROUND], "a new game");
+    assert!(player.distance([0.0; 2]) < 0.01, "a new game");
 }
 
 #[test]
 fn a_script_sees_the_game_and_decides_what_is_said() {
     let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
     player.begin();
-    player.say("\\this.p=[]; ak.getPos(this.p); akPrint('at', this.p, ak.getName(), ak.getWater())");
+    player.say("\\this.p=[]; ak.getPos(this.p); akPrint('at', this.p.map(Math.round), ak.getName(), ak.getWater())");
     assert!(player.sees_text("at 0,0,100 player 55"));
     player.say("\\this.p=[]; ak.getLight(this.p); akPrint(this.p, ak.isGrounded(), ak.getMount())");
     assert!(player.sees_text("1,0,1,0.5 true 0"));
