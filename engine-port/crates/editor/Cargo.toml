@@ -1,0 +1,12 @@
+[package]
+name = "asciicker-editor"
+version = "0.1.0"
+edition = "2024"
+description = "The map editor of Asciicker without its window: documents, operations, undo and commands"
+
+[dependencies]
+asciicker-sim = { path = "../sim" }
+flate2 = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2.0"
