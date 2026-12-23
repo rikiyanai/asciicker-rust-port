@@ -1,15 +1,13 @@
 //! Game state machine: Loading/Playing/Paused FSM using Bevy States.
 //!
-//! Maps to the C++ mainmenu.cpp loading FSM (3 stages: init, terrain_patches,
-//! world_rebuild, done). Bevy's `States` derive provides OnEnter/OnExit
+//! Bevy's `States` derive provides OnEnter/OnExit
 //! schedules and `in_state()` run conditions.
 
 use bevy::prelude::*;
 
+use crate::maps::MapStatus;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
-use crate::render::assembly::AssemblyState;
 use crate::render::font::{Font1, FontSkin};
-use crate::terrain::RuntimeTerrain;
 
 // ---------------------------------------------------------------------------
 // GameState
@@ -36,88 +34,18 @@ pub enum GameState {
 }
 
 // ---------------------------------------------------------------------------
-// LoadingProgress
-// ---------------------------------------------------------------------------
-
-/// Tracks the 3-stage C++ loading FSM.
-///
-/// Stages mirror C++ mainmenu.cpp:
-/// - 3: init (start loading)
-/// - 2: terrain_patches
-/// - 1: world_rebuild
-/// - 0: done (transition to Playing)
-///
-/// `items_loaded` / `items_total` provide progress feedback for the loading screen.
-#[derive(Resource, Debug)]
-pub struct LoadingProgress {
-    /// Current loading stage (3=init, 2=terrain, 1=world, 0=done).
-    pub stage: u8,
-    /// Number of items loaded so far.
-    pub items_loaded: u32,
-    /// Total number of items to load.
-    pub items_total: u32,
-}
-
-impl Default for LoadingProgress {
-    fn default() -> Self {
-        Self {
-            stage: 3,
-            items_loaded: 0,
-            items_total: 0,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Transition systems
 // ---------------------------------------------------------------------------
 
-/// Insert LoadingProgress when entering Loading state.
-pub fn on_enter_loading(mut commands: Commands) {
-    commands.insert_resource(LoadingProgress::default());
-    info!("Entering Loading state: LoadingProgress inserted (stage=3)");
-}
-
-/// Remove LoadingProgress when exiting Loading state.
-pub fn on_exit_loading(mut commands: Commands) {
-    commands.remove_resource::<LoadingProgress>();
-    info!("Exiting Loading state: LoadingProgress removed");
-}
-
-/// Bridge between Phase 5 assembly and Phase 7 loading FSM.
-///
-/// Reads AssemblyState.assembled (set by Plan 05-05's a3d_assembly_system)
-/// and RuntimeTerrain.root (set when terrain quadtree is built).
-/// When BOTH are ready, sets LoadingProgress.stage = 0 to trigger
-/// the Loading -> Playing transition.
-///
-/// R19-004 FIX: Requires terrain to be loaded before transitioning to Playing,
-/// preventing players from spawning at fallback height above the terrain.
-pub fn advance_loading_progress_system(
-    assembly: Option<Res<AssemblyState>>,
-    terrain: Option<Res<RuntimeTerrain>>,
-    progress: Option<ResMut<LoadingProgress>>,
-) {
-    let Some(mut progress) = progress else { return };
-    let Some(assembly) = assembly else { return };
-    let Some(terrain) = terrain else { return };
-
-    if assembly.assembled && terrain.root.is_some() && progress.stage > 0 {
-        progress.stage = 0; // Both assembly AND terrain ready
-        info!("Loading complete: assembly assembled + terrain loaded -> stage=0");
-    }
-}
-
-/// Transition to Playing when loading is complete (stage == 0).
+/// Start playing when the map is there, or go back to the menu if it cannot be loaded.
 pub fn check_loading_complete(
-    progress: Option<Res<LoadingProgress>>,
+    status: Res<MapStatus>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if let Some(progress) = progress
-        && progress.stage == 0
-    {
-        next_state.set(GameState::Playing);
-        info!("Loading complete (stage=0): transitioning to Playing");
+    match *status {
+        MapStatus::Ready => next_state.set(GameState::Playing),
+        MapStatus::Failed(_) => next_state.set(GameState::MainMenu),
+        MapStatus::Nothing | MapStatus::Loading(_) => {}
     }
 }
 
@@ -156,47 +84,33 @@ pub fn toggle_pause(
     }
 }
 
-/// Render a loading screen to AsciiCellGrid during Loading state.
-///
-/// R19-003 FIX: Without this, the player sees a blank/frozen screen between
-/// pressing "Start Game" and entering gameplay (render_pipeline_system is gated
-/// on Playing, render_menu is gated on MainMenu — nothing renders during Loading).
+/// The word LOADING above ten points, which turn gold with the progress.
 pub fn render_loading_screen(
     grid: Option<ResMut<AsciiCellGrid>>,
-    progress: Option<Res<LoadingProgress>>,
+    status: Res<MapStatus>,
     font: Option<Res<Font1>>,
 ) {
     let Some(mut grid) = grid else { return };
-    let Some(progress) = progress else { return };
     let fallback_font = Font1::default();
     let font = font.as_deref().unwrap_or(&fallback_font);
 
-    let w = grid.width as usize;
-    let h = grid.height as usize;
+    grid.char_indices.fill(b' ' as u16);
+    grid.fg_colors.fill([0, 0, 0, 255]);
+    grid.bg_colors.fill([0, 0, 0, 255]);
 
-    // Clear the grid
-    for i in 0..(w * h) {
-        grid.char_indices[i] = b' ' as u16;
-        grid.fg_colors[i] = [0, 0, 0, 255];
-        grid.bg_colors[i] = [0, 0, 0, 255];
+    const POINTS: usize = 10;
+    let row = grid.height / 2;
+    font.paint_centered(&mut grid, row, "LOADING", FontSkin::Pink);
+    let first = grid.width.saturating_sub(POINTS as u32) / 2;
+    let gold = (status.progress() * POINTS as f32).round() as usize;
+    for point in 0..POINTS {
+        let skin = if point < gold {
+            FontSkin::Gold
+        } else {
+            FontSkin::Grey
+        };
+        font.paint_char(&mut grid, first + point as u32, row + 2, b'.', skin);
     }
-
-    // Center "LOADING..." text through Font1.
-    let text = "LOADING...";
-    let row = h / 2;
-    font.paint_centered(&mut grid, row as u32, text, FontSkin::Grey);
-
-    // Progress indicator below loading text: show stage number
-    let stage_text: &[u8] = match progress.stage {
-        3 => b"Initializing...",
-        2 => b"Loading terrain...",
-        1 => b"Building world...",
-        0 => b"Ready!",
-        _ => b"Loading...",
-    };
-    let stage_text = std::str::from_utf8(stage_text).unwrap_or("Loading...");
-    let stage_row = row + 2;
-    font.paint_centered(&mut grid, stage_row as u32, stage_text, FontSkin::Grey);
 }
 
 // ---------------------------------------------------------------------------
@@ -211,29 +125,6 @@ mod tests {
     fn test_game_state_default_is_main_menu() {
         let state = GameState::default();
         assert_eq!(state, GameState::MainMenu);
-    }
-
-    #[test]
-    fn test_loading_progress_default_values() {
-        let progress = LoadingProgress::default();
-        assert_eq!(progress.stage, 3);
-        assert_eq!(progress.items_loaded, 0);
-        assert_eq!(progress.items_total, 0);
-    }
-
-    #[test]
-    fn test_loading_progress_stage_logic() {
-        // R17-F227 FIX: Verify advance_loading_progress sets stage=0 when assembled
-        let mut progress = LoadingProgress::default();
-        assert_eq!(progress.stage, 3, "Initial stage should be 3");
-
-        // Simulate advance_loading_progress_system behavior when assembly complete
-        // (Direct field mutation matching the system logic)
-        progress.stage = 0;
-        assert_eq!(
-            progress.stage, 0,
-            "After assembly complete, stage should be 0"
-        );
     }
 
     #[test]
@@ -257,39 +148,5 @@ mod tests {
         let state = GameState::Playing;
         let copy = state; // Copy
         assert_eq!(state, copy); // Both still valid
-    }
-
-    #[test]
-    fn test_loading_screen_writes_to_grid() {
-        let mut grid = AsciiCellGrid::new(80, 24);
-        let progress = LoadingProgress::default();
-
-        // Simulate render_loading_screen logic
-        let w = grid.width as usize;
-        let h = grid.height as usize;
-
-        // Clear
-        for i in 0..(w * h) {
-            grid.char_indices[i] = b' ' as u16;
-        }
-
-        // Write loading text
-        let text = b"LOADING...";
-        let start_col = w.saturating_sub(text.len()) / 2;
-        let row = h / 2;
-        for (i, &ch) in text.iter().enumerate() {
-            let idx = row * w + start_col + i;
-            grid.char_indices[idx] = ch as u16;
-        }
-
-        // Verify loading text was written
-        let check_idx = row * w + start_col;
-        assert_eq!(grid.char_indices[check_idx], b'L' as u16);
-        assert_eq!(grid.char_indices[check_idx + 1], b'O' as u16);
-
-        // Verify stage text
-        let stage_text = b"Initializing...";
-        assert_eq!(progress.stage, 3); // Matches "Initializing..." branch
-        let _ = stage_text; // Just verify stage is 3 for the branch
     }
 }

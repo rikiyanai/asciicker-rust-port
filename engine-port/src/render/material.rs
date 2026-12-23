@@ -6,21 +6,10 @@
 //!
 //! This module implements both data types and the LUT generation.
 
-/// A single material cell, matching C++ `render.h:53`.
-///
-/// Encodes foreground RGB, background RGB, a CP437 glyph, and blend flags.
-/// Total size: 8 bytes.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MatCell {
-    /// Foreground color (RGB888).
-    pub fg: [u8; 3],
-    /// CP437 glyph for dithering/pattern.
-    pub gl: u8,
-    /// Background color (RGB888).
-    pub bg: [u8; 3],
-    /// Flags: bits 0-1 = fg_blend, bit 2 = gl_mask, bits 3-4 = bg_blend.
-    pub flags: u8,
-}
+use asciicker_sim::a3d::MaterialCells;
+
+pub use crate::asset_loader::a3d_terrain::MatCell;
+use crate::asset_loader::glyph_profile::MaterialGlyphs;
 
 /// A terrain material with shade lookup tables, matching C++ `render.h:82`.
 ///
@@ -31,6 +20,17 @@ pub struct Material {
     pub shade: [[MatCell; 16]; 4],
     /// Animation mode flags.
     pub mode: i32,
+    /// Glyphs outside of code page 437 that replace those of `shade`.
+    pub extended: Option<Box<MaterialGlyphs>>,
+}
+
+impl From<MaterialCells> for Material {
+    fn from(shade: MaterialCells) -> Self {
+        Self {
+            shade,
+            ..Default::default()
+        }
+    }
 }
 
 impl Material {

@@ -148,7 +148,7 @@ fn transform_mesh_vertex(tm: &[f64; 16], x: f32, y: f32, z: f32) -> [f32; 3] {
 mod tests {
     use super::*;
     use crate::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
-    use crate::asset_loader::a3d_world::{A3dWorld, WorldInstance};
+    use crate::asset_loader::a3d_world::{A3dWorld, DEFAULT_MATERIAL_KEY, WorldInstance};
     use crate::asset_loader::akm_mesh::{AkmFace, AkmMesh, AkmVertex};
     use crate::asset_loader::constants::HEIGHT_CELLS_PLUS_ONE;
     use crate::render::assembly::MeshRegistry;
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn test_collect_world_triangles_real_mesh() {
         // Create a world with one mesh instance
-        let mut tm = vec![0.0; 16];
+        let mut tm = [0.0; 16];
         tm[0] = 1.0;
         tm[5] = 1.0;
         tm[10] = 1.0;
@@ -267,9 +267,11 @@ mod tests {
                 tm,
                 flags: INST_VISIBLE | INST_USE_TREE,
                 story_id: -1,
+                material_key: DEFAULT_MATERIAL_KEY,
+                uid: 0,
             }],
         };
-        let world = RuntimeWorld::build_from_parsed(&world_data, None);
+        let world = RuntimeWorld::build_from_parsed(&world_data);
         let mut registry = MeshRegistry::default();
         registry.loaded.insert(
             "test.akm".to_string(),
@@ -347,7 +349,7 @@ mod tests {
 
     #[test]
     fn test_collect_world_triangles_unloaded_mesh_is_skipped() {
-        let mut tm = vec![0.0; 16];
+        let mut tm = [0.0; 16];
         tm[0] = 1.0;
         tm[5] = 1.0;
         tm[10] = 1.0;
@@ -361,9 +363,11 @@ mod tests {
                 tm,
                 flags: INST_VISIBLE | INST_USE_TREE,
                 story_id: -1,
+                material_key: DEFAULT_MATERIAL_KEY,
+                uid: 0,
             }],
         };
-        let world = RuntimeWorld::build_from_parsed(&world_data, None);
+        let world = RuntimeWorld::build_from_parsed(&world_data);
         let registry = MeshRegistry::default();
 
         let mut soup = Soup::new(1.0, 1.0, 0.0);
@@ -382,7 +386,7 @@ mod tests {
 
     #[test]
     fn test_collect_world_triangles_far_mesh_excluded() {
-        let mut tm = vec![0.0; 16];
+        let mut tm = [0.0; 16];
         tm[0] = 1.0;
         tm[5] = 1.0;
         tm[10] = 1.0;
@@ -399,9 +403,11 @@ mod tests {
                 tm,
                 flags: INST_VISIBLE | INST_USE_TREE,
                 story_id: -1,
+                material_key: DEFAULT_MATERIAL_KEY,
+                uid: 0,
             }],
         };
-        let world = RuntimeWorld::build_from_parsed(&world_data, None);
+        let world = RuntimeWorld::build_from_parsed(&world_data);
         let registry = MeshRegistry::default();
 
         let mut soup = Soup::new(1.0, 1.0, 0.0);

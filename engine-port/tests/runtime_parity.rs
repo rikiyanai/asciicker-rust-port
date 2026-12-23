@@ -5,17 +5,17 @@
 //! the foreground and background palette index of each cell. `scripts/cp437_reference` records
 //! them.
 
+#[path = "common/cells.rs"]
+mod cells;
 #[path = "common/scene.rs"]
 mod scene;
 
-use std::io::Read;
 use std::path::PathBuf;
 
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::render_pipeline_system;
-use asciicker_engine::render::resolve_bridge::XTERM_256_PALETTE;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::terrain::RuntimeTerrain;
@@ -38,12 +38,7 @@ fn golden(name: &str) -> PathBuf {
 }
 
 fn read_gz(name: &str) -> Vec<u8> {
-    let file = std::fs::File::open(golden(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let mut bytes = Vec::new();
-    flate2::read::GzDecoder::new(file)
-        .read_to_end(&mut bytes)
-        .expect("golden file");
-    bytes
+    cells::read_gz(&golden(name))
 }
 
 /// The lines of a table, split into fields.
@@ -97,28 +92,6 @@ fn check_shadows(world: &World) {
     assert!(wrong <= TOLERATED_SHADOWS, "{wrong} wrong shadows");
 }
 
-/// Descriptions of the cells that look different.
-fn differing_cells(grid: &AsciiCellGrid, expected: &[u8], width: usize) -> Vec<String> {
-    let rgb = |index: u8| XTERM_256_PALETTE[index as usize];
-    let mut differing = Vec::new();
-    for (i, cell) in expected.chunks(3).enumerate() {
-        let (glyph, fg, bg) = (cell[0] as u16, rgb(cell[1]), rgb(cell[2]));
-        let actual = grid.char_indices[i];
-        let [actual_fg, actual_bg] =
-            [grid.fg_colors[i], grid.bg_colors[i]].map(|[r, g, b, _]| [r, g, b]);
-        // The foreground of a blank can not be seen.
-        let is_blank = glyph == 0 || glyph == 32;
-        if actual != glyph || actual_bg != bg || (actual_fg != fg && !is_blank) {
-            differing.push(format!(
-                "({}, {}): {actual} {actual_fg:?} {actual_bg:?} instead of {glyph} {fg:?} {bg:?}",
-                i % width,
-                i / width,
-            ));
-        }
-    }
-    differing
-}
-
 #[test]
 fn frames_match_the_cp437_runtime() {
     let mut world = scene::load();
@@ -158,7 +131,7 @@ fn frames_match_the_cp437_runtime() {
         let expected = read_gz(&format!("{name}.cells.gz"));
         let grid = world.resource::<AsciiCellGrid>();
         assert_eq!(expected.len(), 3 * grid.char_indices.len(), "{name}");
-        let differing = differing_cells(grid, &expected, width);
+        let differing = cells::differing(grid, &expected, width);
         println!("{name}: {} cells differ", differing.len());
         if differing.len() > TOLERATED_CELLS {
             let first = &differing[..differing.len().min(10)];

@@ -65,15 +65,3 @@ pub const VISUAL_CELLS: usize = 8;
 
 /// Height scaling factor for terrain vertex heights.
 pub const HEIGHT_SCALE: u16 = 16;
-
-/// Magic number for A3D file format: "AS3D" as little-endian u32.
-pub const A3D_MAGIC: u32 = 0x4433_5341;
-
-/// Expected header size for A3D files (16 bytes).
-pub const A3D_HEADER_SIZE: u32 = 16;
-
-/// Size of a single FilePatch record in bytes.
-pub const FILE_PATCH_SIZE: usize = 188;
-
-/// Total size of the material table in bytes (256 materials x 512 bytes each).
-pub const MATERIAL_TABLE_SIZE: usize = 131_072;

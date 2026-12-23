@@ -11,6 +11,8 @@
 
 use thiserror::Error;
 
+use crate::map_data::{EnemyGenerator, PlayerStart};
+
 pub const VISUAL_CELLS: usize = 8;
 pub const HEIGHT_CELLS: usize = 4;
 /// Newest version of the world section.
@@ -162,29 +164,6 @@ pub enum Instance {
 
 /// Material key of meshes without one.
 pub const DEFAULT_MATERIAL_KEY: (u8, bool) = (200, false);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PlayerStart {
-    pub pos: [f32; 3],
-    pub yaw: f32,
-    pub dir: f32,
-}
-
-/// A place where enemies appear and come back after their death.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EnemyGenerator {
-    pub pos: [f32; 3],
-    pub alive_max: i32,
-    /// They come back after 2^n seconds. `sandbox_20x20.a3d` has 1000 and 2000 here.
-    pub revive_min: i32,
-    pub revive_max: i32,
-    /// Chances from 0 to 10, or more for always.
-    pub armor: i32,
-    pub helmet: i32,
-    pub shield: i32,
-    pub sword: i32,
-    pub crossbow: i32,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MinimapMarker {

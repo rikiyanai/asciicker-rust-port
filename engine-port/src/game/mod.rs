@@ -16,8 +16,10 @@ pub mod weather;
 
 use bevy::prelude::*;
 
+use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::character::equipment::{Mount, SpriteReq};
 use crate::character::state_machine::Character;
+use crate::maps::CurrentMap;
 use crate::physics::{PhysicsIO, PhysicsState};
 use crate::render::WaterConfig;
 use crate::render::camera::GameCamera;
@@ -122,62 +124,29 @@ fn sync_mount_to_physics(mut physics_io: ResMut<PhysicsIO>, q: Query<&SpriteReq,
     }
 }
 
-/// F234+F235 FIX: Teleport player to terrain surface when terrain first loads.
-///
-/// Character spawns at Startup before terrain loads async. By the time terrain
-/// assembles, the character has been falling for 100+ frames. This one-shot
-/// system detects terrain load and teleports player + camera to surface.
-fn teleport_to_terrain_system(
+/// Put the player at the start of a map that has just been loaded.
+fn place_player_at_start(
+    map: Option<Res<CurrentMap>>,
     terrain: Res<RuntimeTerrain>,
     mut physics_io: ResMut<PhysicsIO>,
     mut physics_state: ResMut<PhysicsState>,
     mut camera: ResMut<GameCamera>,
-    water_level: Res<WaterLevel>,
-    mut initialized: Local<bool>,
+    mut water_level: ResMut<WaterLevel>,
 ) {
-    if *initialized || terrain.root.is_none() {
+    let Some(map) = map.filter(|map| map.is_changed()) else {
         return;
-    }
-    *initialized = true;
-
-    let x = physics_io.pos[0];
-    let y = physics_io.pos[1];
-
-    // Find terrain height at player position
-    let terrain_z = terrain
-        .interpolate_height(x as f64, y as f64)
-        .map(|h| h as f32)
-        .unwrap_or_else(|| {
-            // Fallback: find nearest patch center height (raw u16 -> world units)
-            let mut best_z = 0.0f32;
-            let mut best_dist = f64::MAX;
-            terrain.for_each_patch(|patch| {
-                let cells = crate::asset_loader::constants::VISUAL_CELLS as f64;
-                let dx = (patch.x as f64 + 0.5) * cells - x as f64;
-                let dy = (patch.y as f64 + 0.5) * cells - y as f64;
-                let d = dx * dx + dy * dy;
-                if d < best_dist {
-                    best_dist = d;
-                    best_z = patch.height[2][2] as f32
-                        / crate::asset_loader::constants::HEIGHT_SCALE as f32;
-                }
-            });
-            best_z // world units: raw / HEIGHT_SCALE
-        });
-
-    let spawn_z = (terrain_z + 2.0).max(water_level.0 + 2.0); // Clamp above water
+    };
+    water_level.0 = map.water / HEIGHT_SCALE as f32;
+    let [x, y, z] = map.start.pos;
+    let ground = terrain.interpolate_height(x as f64, y as f64);
+    let ground = ground.map_or(z / HEIGHT_SCALE as f32, |height| height as f32);
+    let spawn_z = (ground + 2.0).max(water_level.0 + 2.0);
 
     physics_io.pos = [x, y, spawn_z];
-    // Reset velocity (stop falling)
+    physics_io.yaw = map.start.yaw;
     physics_state.vel = [0.0, 0.0, 0.0];
     physics_state.accum_contact = 5.0; // Start grounded
-
-    camera.pos = [x, y, spawn_z];
-
-    info!(
-        "F234 FIX: Teleported player to terrain surface z={:.1} (terrain_z={:.1}, water={:.1}) at ({:.1}, {:.1})",
-        spawn_z, terrain_z, water_level.0, x, y
-    );
+    camera.pos = [x, y, spawn_z * HEIGHT_SCALE as f32];
 }
 
 // ---------------------------------------------------------------------------
@@ -194,21 +163,13 @@ impl Plugin for GamePlugin {
         app.init_state::<GameState>();
         app.init_resource::<MainMenu>();
 
-        // OnEnter/OnExit for Loading state
-        app.add_systems(OnEnter(GameState::Loading), state::on_enter_loading);
-        app.add_systems(OnExit(GameState::Loading), state::on_exit_loading);
-
         // OnEnter for Playing state
         app.add_systems(OnEnter(GameState::Playing), state::on_enter_playing);
 
-        // Loading state systems: advance progress + check completion + render loading screen
+        // Loading state systems: check completion + render loading screen
         app.add_systems(
             Update,
-            (
-                state::advance_loading_progress_system,
-                state::check_loading_complete,
-                state::render_loading_screen,
-            )
+            (state::check_loading_complete, state::render_loading_screen)
                 .chain()
                 .run_if(in_state(GameState::Loading)),
         );
@@ -282,11 +243,11 @@ impl Plugin for GamePlugin {
                 .run_if(in_state(GameState::Playing)),
         );
 
-        // Update: water -> render config, terrain teleport
+        // Update: water -> render config, start of the player
         // All gated on Playing state.
         app.add_systems(
             Update,
-            (teleport_to_terrain_system, sync_water_to_render)
+            (place_player_at_start, sync_water_to_render)
                 .chain()
                 .run_if(in_state(GameState::Playing)),
         );
@@ -365,7 +326,6 @@ mod tests {
 
     #[test]
     fn test_water_level_syncs_to_render() {
-        use crate::asset_loader::constants::HEIGHT_SCALE;
         // WaterLevel is in world units. Render needs raw u16 (multiply by HEIGHT_SCALE).
         let water_level = WaterLevel(10.0);
         let mut water_config = WaterConfig {

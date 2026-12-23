@@ -2,6 +2,7 @@ pub mod assembly;
 pub mod camera;
 pub mod config;
 pub mod debug_cells;
+pub mod extended_cells;
 pub mod font;
 pub mod glyph_coverage;
 pub mod material;
@@ -24,10 +25,7 @@ pub mod water;
 
 use bevy::prelude::*;
 
-use assembly::{
-    AssemblyState, MeshRegistry, a3d_assembly_system, load_a3d_scene, poll_akm_meshes,
-    poll_sprites, update_shadows_when_loaded,
-};
+use assembly::{MeshRegistry, poll_sprites};
 use camera::{GameCamera, camera_input_system, camera_update_system, has_characters};
 use config::RenderConfig;
 use debug_cells::RenderDebugGrid;
@@ -91,10 +89,10 @@ impl Plugin for CpuRasterizerPlugin {
         app.init_resource::<RenderConfig>()
             .init_resource::<SampleBuffer>()
             .init_resource::<GameCamera>()
-            .init_resource::<AssemblyState>()
             .init_resource::<PipelineTiming>()
             .init_resource::<MeshRegistry>()
             .init_resource::<SpriteQueue>()
+            .init_resource::<extended_cells::ExtendedCells>()
             .init_resource::<SpriteRegistry>()
             .init_resource::<RenderDebugGrid>()
             .init_resource::<Font1>()
@@ -107,7 +105,7 @@ impl Plugin for CpuRasterizerPlugin {
             })
             .insert_resource(ShapeVectorMatcher::new_default());
 
-        app.add_systems(Startup, (load_a3d_scene, verify_plugin_prerequisites));
+        app.add_systems(Startup, verify_plugin_prerequisites);
 
         // R19-F01 FIX: Chain split -- camera+assembly+mesh loading+terrain init stay in Update.
         // render_pipeline_system moves to PostUpdate for character sprite visibility.
@@ -117,10 +115,7 @@ impl Plugin for CpuRasterizerPlugin {
                 camera_input_system.run_if(not(has_characters)),
                 camera_update_system,
                 shape_vector_tuning_input_system,
-                a3d_assembly_system.run_if(|assembly: Res<AssemblyState>| !assembly.assembled),
-                poll_akm_meshes,
                 poll_sprites,
-                update_shadows_when_loaded,
                 camera_terrain_init_system,
             )
                 .chain(),

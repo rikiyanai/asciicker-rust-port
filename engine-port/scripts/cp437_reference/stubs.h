@@ -19,6 +19,12 @@ Item* CreateItem() { return (Item*)calloc(1, sizeof(Item)); }
 void DestroyItem(Item* item) { free(item); }
 void AudioWalk(int, int, int, int) {}
 void AudioJump(int, int) {}
+#ifndef NUMABE
+// Glyphs outside of code page 437 by cell.
+#include <map>
+static std::map<int, uint32_t> extended_glyphs;
+extern "C" void NativeRenderGlyphSidecarWrite(int x, int y, int width, int, uint32_t id) { extended_glyphs[y * width + x] = id; }
+#endif
 #ifdef NUMABE
 bool ObserveRenderEnabled() { return false; }
 #endif

@@ -23,6 +23,8 @@ else
     https://github.com/rikiyanai/AsciickerY92-CP437-runtime.git "$scratch"
   git -C "$scratch" sparse-checkout set --no-cone \
     '/assets/meshes/*.akm' '/assets/meshes/fixtures/*.akm' \
+    '/numabe/assets/meshes/fl4131_*.akm' '/numabe/assets/meshes/pieta*.akm' \
+    '/numabe/assets/meshes/osm-tree-pole.akm' \
     '/assets/a3d/*.a3d' '/numabe/assets/a3d/*.a3d' '/numabe/assets/a3d/*.glyph_profile.json'
   git -C "$scratch" checkout --quiet "$commit"
   source=$scratch
@@ -40,7 +42,8 @@ add() {
 }
 
 mkdir -p "$assets/a3d/numabe"
-for file in "$source"/assets/meshes/*.akm "$source"/assets/meshes/fixtures/*.akm; do
+for file in "$source"/assets/meshes/*.akm "$source"/assets/meshes/fixtures/*.akm \
+  "$source"/numabe/assets/meshes/{fl4131_*,pieta*,osm-tree-pole}.akm; do
   # Some meshes are links to those in fixtures. Git on Windows writes a link as a file with the name.
   if [ "$(head -c 3 -- "$file")" = ply ]; then
     add "$file" "$assets/meshes"

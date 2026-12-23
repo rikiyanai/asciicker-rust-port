@@ -5,11 +5,11 @@ use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::audio::AsciickerAudioPlugin;
 use asciicker_engine::character::CharacterPlugin;
 use asciicker_engine::game::GamePlugin;
+use asciicker_engine::maps::MapPlugin;
 use asciicker_engine::network::NetworkPlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::physics::PhysicsPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
-use asciicker_engine::render::assembly::register_repo_asset_source;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorFrameStats};
 use asciicker_engine::terrain::TerrainPlugin;
@@ -21,7 +21,6 @@ const BUILD_ITERATION: &str = env!("ASCIICKER_BUILD_ITERATION");
 
 fn main() {
     let mut app = App::new();
-    register_repo_asset_source(&mut app);
     // IMPORTANT: Each plugin is registered independently.
     // None of these plugins add each other as sub-plugins.
     // GamePlugin/PhysicsPlugin/CharacterPlugin only add their
@@ -32,6 +31,7 @@ fn main() {
         .add_plugins((
             FrameTimeDiagnosticsPlugin::default(),
             AssetLoaderPlugin,
+            MapPlugin,
             WorldPlugin,
             TerrainPlugin,
             CpuRasterizerPlugin,
