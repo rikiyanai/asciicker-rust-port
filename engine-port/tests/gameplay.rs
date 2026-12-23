@@ -186,16 +186,16 @@ impl Player {
     }
 
     fn key(&mut self, code: KeyCode, text: Option<&str>, state: ButtonState) {
-        self.0.world_mut().write_message(WindowEvent::KeyboardInput(
-            KeyboardInput {
+        self.0
+            .world_mut()
+            .write_message(WindowEvent::KeyboardInput(KeyboardInput {
                 key_code: code,
                 logical_key: Key::Character(text.unwrap_or_default().into()),
                 state,
                 text: text.map(Into::into),
                 repeat: false,
                 window: Entity::PLACEHOLDER,
-            },
-        ));
+            }));
     }
 
     fn hold(&mut self, code: KeyCode) {
@@ -414,7 +414,11 @@ fn a_block_is_placed_and_carries_the_player() {
     player.tap(KeyCode::KeyP, "p");
     player.tap(KeyCode::KeyI, "i");
     player.wait("see the block", 2, |player| {
-        player.get::<WorldItems>().0.iter().any(|item| item.is_placed)
+        player
+            .get::<WorldItems>()
+            .0
+            .iter()
+            .any(|item| item.is_placed)
     });
     let block = player.get::<WorldItems>().0[0];
     assert_eq!(block.pos, place, "it stands where the preview was");
@@ -536,7 +540,7 @@ fn two_players_meet_over_the_network() {
     let sees = |player: &Player, name: &str| {
         let all = &player.get::<RemoteActors>().0;
         all.iter()
-            .find(|actor| actor.kind == ActorKind::Player && actor.name == name.into())
+            .find(|actor| actor.kind == ActorKind::Player && actor.name == name.as_bytes())
             .map(|actor| actor.pos)
     };
     wait_together(&mut players, "see each other", |players| {

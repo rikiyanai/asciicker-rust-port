@@ -97,7 +97,10 @@ fn measure_server(players: u8) {
         times.push(measure(|| server.update(Duration::from_micros(TICK_US))));
     }
     assert!(clients.iter().all(|client| client.me().is_some()));
-    report(&format!("a tick of the server with {players} players"), times);
+    report(
+        &format!("a tick of the server with {players} players"),
+        times,
+    );
 }
 
 fn measure_frames() {

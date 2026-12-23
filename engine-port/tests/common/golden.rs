@@ -10,9 +10,9 @@ use asciicker_engine::render::resolve_bridge::XTERM_256_PALETTE;
 /// Cells of a frame, of 32,400, that may differ. Where meshes overlap or their edges are
 /// equally far away, the result depends on the order in which they are drawn. That of C++
 /// follows from how the C library sorts.
-const TOLERATED_CELLS: usize = 20;
+pub const TOLERATED_CELLS: usize = 20;
 
-fn golden(name: &str) -> PathBuf {
+pub fn golden(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(name)

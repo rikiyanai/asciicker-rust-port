@@ -13,9 +13,7 @@ use asciicker_sim::movement::Surroundings;
 use asciicker_sim::movement::spherical::Sphere;
 use asciicker_sim::protocol::{Contract, TICK_US};
 use asciicker_sim::server::{Rng, Server, ServerConfig, WATER};
-use asciicker_sim::transport::{
-    Limits, ServerAddress, ServerTransport, WsServer, WsServerConfig,
-};
+use asciicker_sim::transport::{Limits, ServerAddress, ServerTransport, WsServer, WsServerConfig};
 
 use crate::asset_loader::constants::VISUAL_CELLS;
 use crate::cli::LaunchOptions;
@@ -56,13 +54,7 @@ impl Rules {
         transport: Box<dyn ServerTransport>,
     ) -> Server {
         let seed = RandomState::new().hash_one(()) as u32;
-        Server::new(
-            self.0,
-            map.clone(),
-            surroundings,
-            transport,
-            Rng::new(seed),
-        )
+        Server::new(self.0, map.clone(), surroundings, transport, Rng::new(seed))
     }
 }
 

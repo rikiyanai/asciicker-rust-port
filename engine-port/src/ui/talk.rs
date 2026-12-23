@@ -268,18 +268,11 @@ fn draw_keyboard(
 mod tests {
     use super::*;
     use crate::input::Cursor;
-    use crate::output::ascii_cell_grid::AsciiCellGrid;
-    use crate::ui::UiPlugin;
     use crate::ui::data::Speech;
-    use bevy::state::app::StatesPlugin;
+    use crate::ui::tests::WIDTH;
 
     fn app() -> App {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin))
-            .insert_state(GameState::Playing)
-            .insert_resource(AsciiCellGrid::new(100, 60))
-            .add_plugins(UiPlugin);
-        app
+        crate::ui::tests::app(GameState::Playing)
     }
 
     fn send(app: &mut App, actions: &[Action]) {
@@ -358,20 +351,19 @@ mod tests {
         app.update();
         let hidden = |app: &App| app.world().resource::<KeyboardSlide>().0;
         let start = hidden(&app).unwrap();
-        assert!(start < KeyboardPainter::height(100));
+        assert!(start < KeyboardPainter::height(WIDTH as i32));
         (0..60).for_each(|_| app.update());
         assert_eq!(hidden(&app), Some(0));
         let areas = app.world().resource::<UiAreas>();
-        // The lower left key is the left shift key.
-        let hit = areas.hit([10, 3], |_| true);
-        assert_eq!(hit, Some(UiTarget::KeyCap { row: 2, column: 0 }));
+        let key = |cell| areas.hit(cell, |_| true);
+        let bottom_row: Vec<_> = (0..WIDTH as i32).filter_map(|x| key([x, 2])).collect();
+        let first = UiTarget::KeyCap { row: 2, column: 0 };
+        assert_eq!(bottom_row.first(), Some(&first));
 
         app.world_mut().resource_mut::<UiState>().keyboard = false;
         (0..60).for_each(|_| app.update());
-        assert_eq!(hidden(&app), Some(KeyboardPainter::height(100)));
-        assert_eq!(
-            app.world().resource::<UiAreas>().hit([10, 3], |_| true),
-            None
-        );
+        assert_eq!(hidden(&app), Some(KeyboardPainter::height(WIDTH as i32)));
+        let areas = app.world().resource::<UiAreas>();
+        assert!((0..WIDTH as i32).all(|x| areas.hit([x, 2], |_| true).is_none()));
     }
 }
