@@ -8,6 +8,7 @@ pub mod navigation;
 pub mod screen;
 pub mod tree;
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process;
 
@@ -38,7 +39,10 @@ pub enum Session {
     #[default]
     Single,
     /// The same, but open to others.
-    Host { port: u16, max_players: u8 },
+    Host {
+        address: SocketAddr,
+        max_players: u8,
+    },
     /// On the server at this address, see `asciicker_sim::transport::ServerAddress`.
     Join { address: String },
 }
@@ -386,7 +390,7 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
         Command::Continue => effects.next_state.set(GameState::Playing),
         Command::NewGame => effects.play(Session::Single),
         Command::Host => effects.play(Session::Host {
-            port: settings.port,
+            address: (Ipv4Addr::UNSPECIFIED, settings.port).into(),
             max_players: settings.max_players,
         }),
         Command::MainMenu => {
@@ -536,7 +540,7 @@ mod tests {
         press(&mut app, &[Down, Down, Enter, Down, Enter]);
         assert_eq!(state(&app), GameState::Loading);
         let expected = Session::Host {
-            port: 8080,
+            address: (Ipv4Addr::UNSPECIFIED, 8080).into(),
             max_players: 5,
         };
         assert_eq!(*app.world().resource::<Session>(), expected);
