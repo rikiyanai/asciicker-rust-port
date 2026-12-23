@@ -4,9 +4,10 @@
 # Usage: blended_cells.sh RUNTIME_DIR OUT_DIR
 #   OUT_DIR  gets classic_product_adapter.cpp and render_resolve.cpp
 #
-# In numabe such cells are finished like terrain: the color of a mesh is taken for the number
-# of a material, whose glyph is shown. engine/ mixes the colors and shows halves of cells, and
-# so does the port. The code of engine/ is put in the place of the call.
+# In numabe such cells are finished like terrain, by mistake (see docs/PARITY.md): with the glyph
+# of the material of the mesh, 200 as a rule, which is blank in most shades. engine/ mixes the
+# colors and shows halves of cells, and so does the port. The code of engine/ is put in the place
+# of the call.
 #
 # Where the world is upside down, numabe turns the glyphs around. The halves of cells show
 # samples that are upside down already, so only the glyphs of materials are turned.

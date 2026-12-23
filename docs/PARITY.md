@@ -24,7 +24,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Terminal client | Windows, Linux, macOS | in work |
 | Source contract viewers | layer contract viewer, UV/body inspector | in work |
 | Browser client | | open |
-| Spherical world | drawing, first person | open |
+| Spherical world | drawing, first person | done: compared cell by cell with the CPU renderer of `numabe/engine`, corrected as `scripts/cp437_reference/record_sphere_frames.sh` says (`tests/sphere_parity.rs`); not compared: terrain drawn by the graphics card |
 | Native map editor (`asciiid`) | | open |
 | Player scripts (`ak.*`) | | open |
 
@@ -32,5 +32,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 
 - C++ gives every player one of four fixed skins, which cannot use gear, mounts or weapons. The port keeps that rule for these skins and adds the `adventurer` skin, which can, as the default.
 - C++ bugs are fixed, not copied. NPCs, for example, walk straight to their target.
+- Cells with meshes, mirrored meshes and shores look as in `engine/`: mixed colors and halves of cells. `numabe/engine`, which players install, paints them like terrain, with the glyph of the material of the mesh (200 as a rule, blank in most shades). That is a mistake of a refactoring, asciicker-Y9-2 `9caa8993b` (2026-09-24): until then the terrain was painted if a cell was not mixed (`if (use_auto_mat) … else`). Since then the `else` belongs to a new `if (product_automap)` inside of that branch, which was false for the Classic game, so the terrain is painted over the mixed cell. The check after it compared with this version, and `8b8e8ca96` made the result the rule (`ClassicResolveAutomapCell`).
+- Animated sprites of the map, such as campfires, move as in `engine/`. In `numabe/engine` they stand still: it draws the frame that the world gives, and nothing there advances it.
 - The default map is the original map, which the C++ runtime no longer loads. Its old items are mapped to the current catalog.
 - Code that cannot be reached in C++ is not ported.
