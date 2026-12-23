@@ -181,6 +181,10 @@ int main(int argc, char* argv[])
 			break;
 		const uint64_t now = MakeStamp();
 		game->Render(now, cells.data(), width, height);
+		// Root goes back to its menu when the first snapshot comes after the map; numabe goes on.
+		if (server && game->ui.main_menu && game->physics &&
+			LocalPlayerAuthoritativePoseReady(game->player, true))
+			game->OnKeyb(KEYB_CHAR, '\n');
 		if (server && now >= next_report)
 		{
 			next_report = now + 100000;
