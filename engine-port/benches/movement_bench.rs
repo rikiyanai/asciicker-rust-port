@@ -67,7 +67,7 @@ fn main() {
                     let input = MoveInput {
                         force: [0.0, force, 0.0],
                         // Turn now and then, so that nobody ends at a wall for good.
-                        yaw: (i * 40 + tick / 50 * 100) as f32,
+                        yaw: ((i * 40 + tick / 50 * 100) % 360) as f32 - 180.0,
                         ..Default::default()
                     };
                     full_steps += actor.step_player(&input, Mount::None, &world) as usize;

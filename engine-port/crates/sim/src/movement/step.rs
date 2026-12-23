@@ -43,8 +43,7 @@ pub fn step(
     });
     rise_or_sink(&mut next, input, mount, world);
 
-    let motion = [STEP_FRAMES * next.vel[0], STEP_FRAMES * next.vel[1]];
-    let soup = collect(world, next.pos, motion, radius, height);
+    let soup = collect(world, next.pos, next.vel, radius, height);
     let sweep = sweep(prev, &next, input, mount, &soup);
     let mut ground = sweep.ground;
     next.vel = [
@@ -67,7 +66,7 @@ pub fn step(
     let mut retried = None;
     let mut support = support_at(&soup, next.pos, 2.0 * HEIGHT_SCALE);
     if support.is_none() {
-        let around = retried.insert(collect(world, next.pos, [0.0; 2], radius, height));
+        let around = retried.insert(collect(world, next.pos, [0.0; 3], radius, height));
         support = support_at(around, next.pos, 2.0 * HEIGHT_SCALE);
         if support.is_none() && next.pos[2] < world.water - HEIGHT_SCALE {
             support = support_at(around, next.pos, height);
@@ -264,9 +263,12 @@ fn stand_at(state: &mut MoveState, ground: &mut f32, z: f32) {
     *ground = ground.max(1.0);
 }
 
-fn collect(world: &StepWorld, pos: [f32; 3], motion: [f32; 2], radius: f32, height: f32) -> Soup {
-    let area = Area::around_path(pos, motion, radius);
-    let mut soup = Soup::new(radius, height, world.water);
+fn collect(world: &StepWorld, pos: [f32; 3], vel: [f32; 3], radius: f32, height: f32) -> Soup {
+    let [vx, vy, vz] = vel.map(|v| v * STEP_FRAMES);
+    // C++ leaves out the unit of the horizontal speed here and looks further than needed.
+    let area = Area::around_path(pos, [vx, vy], radius);
+    let motion = [XY_SPEED * vx, XY_SPEED * vy, vz * 2.0 / height * radius];
+    let mut soup = Soup::new(radius, height, world.water, pos, motion);
     world.map.collect(&area, &mut soup);
     for block in world.blocks {
         soup.add_block(block, &area);
