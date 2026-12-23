@@ -74,6 +74,12 @@ fn transformed_bbox(tm: &[f64; 16], points: impl Iterator<Item = [f64; 3]>) -> B
     bbox
 }
 
+/// Bounds of a mesh that has vertices.
+pub fn mesh_bbox(mesh: &AkmMesh, tm: &[f64; 16]) -> Bbox {
+    let points = mesh.vertices.iter();
+    transformed_bbox(tm, points.map(|v| [v.x as f64, v.y as f64, v.z as f64]))
+}
+
 /// Placeholder bounds until the mesh is loaded: the unit cube `[-1,1]^3`.
 fn compute_transformed_unit_cube_bbox(tm: &[f64; 16]) -> Bbox {
     let corner = |i: usize, bit: usize| if i & bit != 0 { 1.0 } else { -1.0 };
@@ -168,8 +174,7 @@ impl RuntimeInstance {
         if let RuntimeInstance::Mesh { tm, bbox, .. } = self
             && !mesh.vertices.is_empty()
         {
-            let points = mesh.vertices.iter();
-            *bbox = transformed_bbox(tm, points.map(|v| [v.x as f64, v.y as f64, v.z as f64]));
+            *bbox = mesh_bbox(mesh, tm);
         }
     }
 

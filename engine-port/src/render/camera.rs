@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 
 use super::config::RenderConfig;
+use super::spherical::{Planet, SphereView};
 
 /// Scale factor for DBL mode (always active — we use 2x supersampling).
 /// In C++: `#ifdef DBL float scale = 3.0; #else float scale = 1.5; #endif`
@@ -43,7 +44,13 @@ pub struct GameCamera {
     /// Scene shift in ASCII cells (screen shake). Multiplied by 2 in sample space (TRAP-R06).
     pub scene_shift: [i32; 2],
 
+    /// Set where the map covers a sphere, which has a camera of its own.
+    pub planet: Option<Planet>,
+
     // --- Derived state (recomputed each frame by `update`) ---
+    /// The camera on `planet`.
+    pub sphere_view: Option<SphereView>,
+
     /// Focal length for perspective mode. `max(dw, dh) * 2.0`.
     pub focal: f32,
 
@@ -97,6 +104,8 @@ impl Default for GameCamera {
             zoom: 1.0,
             perspective: false,
             scene_shift: [0, 0],
+            planet: None,
+            sphere_view: None,
             focal: 0.0,
             view_tm: [0.0; 16],
             inv_tm: [0.0; 16],
@@ -120,6 +129,9 @@ impl GameCamera {
     /// `dw` and `dh` are SAMPLE buffer dimensions (e.g., 484x274), NOT ASCII dimensions.
     /// This ports C++ render.cpp:2966-3034.
     pub fn update(&mut self, dw: f64, dh: f64) {
+        self.sphere_view = self.planet.map(|planet| {
+            SphereView::new(&planet, self.pos[2], self.yaw, [dw, dh], self.scene_shift)
+        });
         self.update_snapping([dw, dh]);
         let ds = self.samples_per_unit();
 
@@ -245,6 +257,9 @@ impl GameCamera {
     /// `None` if it is behind a perspective camera.
     pub fn project_point(&self, world: [f64; 3]) -> Option<[f32; 2]> {
         let [wx, wy, wz] = world;
+        if let Some(view) = &self.sphere_view {
+            return Some(view.project(map_position(world))?.0);
+        }
         let sample = [
             self.mul[0] * wx + self.mul[2] * wy + self.add[0],
             self.mul[1] * wx + self.mul[3] * wy + self.mul[5] * wz + self.add[1],
@@ -265,6 +280,10 @@ impl GameCamera {
     /// `None` if it is behind a perspective camera.
     pub fn project_to_sample(&self, world: [f64; 3]) -> Option<[i32; 2]> {
         let [x, y, z] = world;
+        if let Some(view) = &self.sphere_view {
+            let (sample, _) = view.project(map_position(world))?;
+            return Some(sample.map(|v| (v + 0.5).floor() as i32));
+        }
         let point = [
             self.mul[0] * x + self.mul[2] * y,
             self.mul[1] * x + self.mul[3] * y + self.mul[5] * z,
@@ -311,6 +330,9 @@ impl GameCamera {
     /// Each plane `[a, b, c, d]` satisfies: `ax + by + cz + d >= 0` means inside.
     pub fn extract_frustum_planes(&mut self, dw: f64, dh: f64) {
         self.frustum_planes.clear();
+        if self.sphere_view.is_some() {
+            return; // everything is in front of the camera one way or the other
+        }
 
         let a = (self.yaw as f64) * std::f64::consts::PI / 180.0;
         let sinyaw = a.sin();
@@ -463,6 +485,12 @@ impl GameCamera {
         self.frustum_planes
             .push(plane_from_points(&focus_node, &corner_lr, &corner_ll));
     }
+}
+
+/// Position on the map of a render-space point.
+fn map_position([x, y, z]: [f64; 3]) -> [f32; 3] {
+    let cells = HEIGHT_CELLS as f64;
+    [x / cells, y / cells, z].map(|v| v as f32)
 }
 
 // --- Bevy Systems ---

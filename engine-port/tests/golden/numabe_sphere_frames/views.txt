@@ -1,0 +1,15 @@
+# Views of maps as spheres: name map kappa anchor(x y z) x y up yaw turn first_person pitch
+# up: raw height above the ground. turn: degrees by which the frame of the player was carried around.
+start numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 -2.8 -73.6 0 0 0 0 0
+start_left numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 -2.8 -73.6 0 75 0 0 0
+start_eyes numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 -2.8 -73.6 0 0 0 1 0
+start_eyes_up numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 -2.8 -73.6 0 200 0 1 60
+start_eyes_down numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 -2.8 -73.6 0 -120 0 1 -45
+anchor numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 26 26 0 -57.4 0 0 0
+carried numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 120 90 0 130 37 0 0
+jump numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 -100 140 400 300 0 0 0
+far numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 200 -120 0 20 0 0 0
+far_eyes numabe/assets/a3d/game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55 200 -120 0 20 -80 1 15
+village numabe/assets/a3d/game_map_y8_original_game_map.a3d 2.7777778e-4 0 0 55 0 15 0 45 0 0 0
+village_eyes numabe/assets/a3d/game_map_y8_original_game_map.a3d 2.7777778e-4 0 0 55 0 15 0 -100 0 1 5
+camp numabe/assets/a3d/game_map_y8_original_game_map.a3d 2.7777778e-4 0 0 55 60 40 0 210 90 0 0

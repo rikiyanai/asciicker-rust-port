@@ -11,6 +11,7 @@ use crate::asset_loader::constants::{
 use crate::render::camera::{COS30, GameCamera};
 use crate::render::glyph_coverage::{average_glyph, lighten_color};
 use crate::render::sample_buffer::{Sample, SampleBuffer};
+use crate::render::spherical::flipped_glyph;
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::types::AnsiCell;
 
@@ -149,6 +150,9 @@ pub struct ProjectedSprite<'a> {
     /// Raw height of the anchor.
     pub height: i32,
     dissolve: u8,
+    /// Screen cells per cell of the sheet.
+    scale: i32,
+    is_upside_down: bool,
     pub health: Option<[i32; 2]>,
     pub is_reflection: bool,
     /// Distance along the view direction, for the drawing order.
@@ -168,32 +172,28 @@ impl<'a> ProjectedSprite<'a> {
         if mirror.is_some() && !atlas.has_reflection {
             return None;
         }
-        let [x, y, z] = entry.pos;
-        let hc = HEIGHT_CELLS as f32;
-        let point = [x * hc, y * hc, z].map(f64::from);
-        let dist = camera.view_distance(point);
-        let in_range = (1.0 / MAX_SCALE..=MAX_SCALE).contains(&dist);
-        if camera.perspective && !entry.is_character && !in_range {
-            return None;
-        }
-        let sample = camera.project_to_sample(point)?;
+        let place = match &camera.sphere_view {
+            Some(view) => view.project_sprite(entry.pos)?,
+            None => place_on_plane(entry, camera, mirror)?,
+        };
         let anim = if entry.anim < atlas.anims.len() {
             entry.anim
         } else {
             0
         };
-        let above = (z + 0.5).floor() as i32 + LIFT;
         Some(Self {
             atlas,
             anim,
             frame: entry.frame % atlas.anims[anim],
             angle: angle_index(entry.yaw - camera.yaw, atlas.angles),
-            cell: sample.map(|v| (v - 1) >> 1),
-            height: mirror.map_or(above, |water| (2.0 * water) as i32 - above),
+            cell: place.sample.map(|v| (v - 1) >> 1),
+            height: place.height,
+            scale: place.scale,
+            is_upside_down: place.is_upside_down,
             dissolve: entry.dissolve,
             health: entry.health,
             is_reflection: mirror.is_some(),
-            dist,
+            dist: place.dist,
         })
     }
 
@@ -205,13 +205,21 @@ impl<'a> ProjectedSprite<'a> {
         let frame = self
             .atlas
             .frame(self.anim, self.frame, self.angle, self.is_reflection);
-        let left = self.cell[0] - anchor_x / 2;
-        let bottom = self.cell[1] - anchor_y / 2;
+        let scale = self.scale;
+        let left = self.cell[0] - anchor_x / 2 * scale;
+        let bottom = self.cell[1] - anchor_y / 2 * scale;
         let [columns, rows] = canvas.size();
 
-        for y in bottom.max(0)..(bottom + frame_h).min(rows) {
-            for x in left.max(0)..(left + frame_w).min(columns) {
-                let src = &frame[((y - bottom) * frame_w + x - left) as usize];
+        for y in bottom.max(0)..(bottom + frame_h * scale).min(rows) {
+            let mut row = (y - bottom) / scale;
+            if self.is_upside_down {
+                row = frame_h - 1 - row;
+            }
+            for x in left.max(0)..(left + frame_w * scale).min(columns) {
+                let mut src = frame[(row * frame_w + (x - left) / scale) as usize];
+                if self.is_upside_down {
+                    src.gl = flipped_glyph(src.gl);
+                }
                 let height = (2 * src.spare as i32 + anchor_z) as f32 * 0.5 * SPRITE_CELL_HEIGHT
                     + self.height as f32;
                 let is_above = height >= water;
@@ -227,7 +235,7 @@ impl<'a> ProjectedSprite<'a> {
                 let cell = canvas.index([x, y]);
                 if blit_cell(
                     &mut canvas.cells[cell],
-                    &dissolved(src, self.dissolve),
+                    &dissolved(&src, self.dissolve),
                     &mut canvas.samples.samples,
                     quadrants,
                     height,
@@ -237,6 +245,42 @@ impl<'a> ProjectedSprite<'a> {
             }
         }
     }
+}
+
+/// Where a sprite is on the screen.
+pub(super) struct SpritePlace {
+    pub sample: [i32; 2],
+    /// Raw height, or what takes its place in the samples.
+    pub height: i32,
+    /// For the drawing order.
+    pub dist: f32,
+    /// Screen cells per cell of the sheet.
+    pub scale: i32,
+    pub is_upside_down: bool,
+}
+
+/// `None` if it can not be seen. `mirror` is the water surface for reflections.
+fn place_on_plane(
+    entry: &SpriteRenderEntry,
+    camera: &GameCamera,
+    mirror: Option<f32>,
+) -> Option<SpritePlace> {
+    let [x, y, z] = entry.pos;
+    let hc = HEIGHT_CELLS as f32;
+    let point = [x * hc, y * hc, z].map(f64::from);
+    let dist = camera.view_distance(point);
+    let in_range = (1.0 / MAX_SCALE..=MAX_SCALE).contains(&dist);
+    if camera.perspective && !entry.is_character && !in_range {
+        return None;
+    }
+    let above = (z + 0.5).floor() as i32 + LIFT;
+    Some(SpritePlace {
+        sample: camera.project_to_sample(point)?,
+        height: mirror.map_or(above, |water| (2.0 * water) as i32 - above),
+        dist,
+        scale: 1,
+        is_upside_down: false,
+    })
 }
 
 /// A cell of a body that fades into the beam.

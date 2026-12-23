@@ -17,6 +17,7 @@ pub mod resolve;
 pub mod resolve_bridge;
 pub mod sample_buffer;
 pub mod shape_vector;
+pub mod spherical;
 pub mod sprite_atlas;
 pub mod sprite_blit;
 pub mod terrain_shader;
