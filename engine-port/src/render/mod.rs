@@ -2,6 +2,7 @@ pub mod assembly;
 pub mod camera;
 pub mod config;
 pub mod debug_cells;
+pub mod effects;
 pub mod glyph_coverage;
 pub mod material;
 pub mod math;

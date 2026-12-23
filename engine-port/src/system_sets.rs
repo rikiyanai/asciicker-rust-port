@@ -28,10 +28,10 @@ pub fn debug_keys_enabled(keys: Option<Res<ButtonInput<KeyCode>>>) -> bool {
 /// Character system sets.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CharacterSet {
-    /// PreUpdate: clear_sprite_queue, accumulate_player_input
+    /// PreUpdate: accumulate_player_input
     PreUpdateInput,
-    /// PostUpdate: query_character_sprites
+    /// PostUpdate: actors, items and shots are queued for the renderer
     SpritePush,
-    /// PostUpdate: sync_physics_to_character (registered by GamePlugin, Phase 7)
+    /// PostUpdate: characters take over the result of the physics
     PhysicsSync,
 }

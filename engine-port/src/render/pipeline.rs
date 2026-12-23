@@ -12,12 +12,14 @@ use std::time::Instant;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::WaterConfig;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
+use crate::render::effects::{self, Effects};
 use crate::render::math::mat4_mul_vec4;
 use crate::render::mesh_shader::render_meshes;
 use crate::render::parallel::{par_fill_cells, par_rows};
@@ -31,7 +33,9 @@ use crate::render::shape_vector::{
     ShapeVectorSkipReason, optimize_glyph_colors,
 };
 use crate::render::sprite_atlas::SpriteRegistry;
-use crate::render::sprite_blit::{ProjectedSprite, SpriteQueue, SpriteRenderEntry, animate};
+use crate::render::sprite_blit::{
+    Canvas, ProjectedSprite, SpriteQueue, SpriteRenderEntry, animate,
+};
 use crate::render::types::AnsiCell;
 use crate::render::water;
 use crate::terrain::RuntimeTerrain;
@@ -578,6 +582,8 @@ pub fn render_pipeline_system(
     // Every stage below works with the water level that is actually drawn.
     let water_level = camera.water_surface(water_config.water_z);
 
+    let placed = sprites.placed_meshes(&mesh_registry);
+
     // STEP 4: Destructure for render stages (field borrows)
     // Read width/height BEFORE taking &mut samples to avoid borrow conflict.
     let buf_w = sample_buffer.width as i32;
@@ -620,6 +626,7 @@ pub fn render_pipeline_system(
                 meshes.push((mesh, tm));
             }
         }
+        meshes.extend(&placed);
         render_meshes(buf, [buf_w, buf_h], &meshes, &camera, water_z, false);
         timing.world_us = t2.elapsed().as_micros() as u64;
 
@@ -639,6 +646,7 @@ pub fn render_pipeline_system(
             &terrain,
             &world_data,
             &mesh_registry,
+            &placed,
             &camera,
             water_level,
         );
@@ -913,17 +921,35 @@ pub fn render_pipeline_system(
             order.then(b.is_reflection.cmp(&a.is_reflection))
         });
 
-        let mut drawn = Vec::new();
-        for sprite in &visible {
-            sprite.blit(
-                &mut resolve_buf,
-                config.ascii_width as usize,
-                &mut sample_buffer,
-                water_level,
-                |cell| drawn.push(cell),
-            );
+        let raptures = sprites.effects.as_ref().map_or(&[][..], |e| &e.raptures);
+        let bolts = sprites.effects.as_ref().map_or(&[][..], |e| &e.bolts);
+        let mut canvas = Canvas {
+            cells: &mut resolve_buf,
+            width: config.ascii_width as usize,
+            samples: &mut sample_buffer,
+            drawn: Vec::new(),
+        };
+        for bolt in bolts {
+            effects::draw_bolt(&mut canvas, &camera, bolt);
         }
-        for i in drawn {
+        let before_sprites = (!raptures.is_empty()).then(|| canvas.cells.to_vec());
+        for sprite in &visible {
+            sprite.blit(&mut canvas, water_level);
+        }
+        if let Some(before_sprites) = before_sprites {
+            for rapture in raptures {
+                effects::draw_beam(&mut canvas, &camera, rapture, &before_sprites);
+            }
+        }
+        if let Some(saucer) = sprites.registry.loaded.get(effects::SAUCER) {
+            for rapture in raptures {
+                effects::draw_saucer(&mut canvas, &camera, rapture, saucer, water_level);
+            }
+        }
+        for sprite in &visible {
+            effects::draw_health_bar(&mut canvas, sprite);
+        }
+        for i in canvas.drawn {
             let cell = resolve_buf[i];
             let rgba = |color: u8| {
                 let [r, g, b] = XTERM_256_PALETTE[color as usize];
@@ -956,7 +982,26 @@ pub struct SpriteParams<'w> {
     queue: ResMut<'w, SpriteQueue>,
     registry: Res<'w, SpriteRegistry>,
     time: Option<Res<'w, Time>>,
+    effects: Option<Res<'w, Effects>>,
+    placed: Option<Res<'w, PlacedMeshes>>,
 }
+
+impl SpriteParams<'_> {
+    fn placed_meshes<'a>(
+        &'a self,
+        registry: &'a MeshRegistry,
+    ) -> Vec<(&'a AkmMesh, &'a [f64; 16])> {
+        let placed = self.placed.iter().flat_map(|placed| &placed.0);
+        placed
+            .filter_map(|(name, tm)| Some((registry.loaded.get(name)?, tm)))
+            .collect()
+    }
+}
+
+/// Meshes that do not belong to the map: name in the `MeshRegistry` and transform. Heights are
+/// raw.
+#[derive(Resource, Default)]
+pub struct PlacedMeshes(pub Vec<(String, [f64; 16])>);
 
 /// Append the visible sprites of the world to `entries` and return their bounds.
 fn queue_world_sprites<'a>(
@@ -993,7 +1038,7 @@ fn queue_world_sprites<'a>(
             yaw: *yaw,
             anim,
             frame: animate(atlas.anims[anim], *frame, *reps, time_us),
-            is_character: false,
+            ..default()
         });
         bounds.push(bbox);
     }

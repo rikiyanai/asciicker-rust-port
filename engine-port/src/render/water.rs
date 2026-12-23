@@ -9,6 +9,7 @@
 //! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to all water
 //!   cells in the resolve buffer (xterm-256 palette domain).
 
+use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, debug_flags};
@@ -29,11 +30,13 @@ use crate::world::instance::RuntimeInstance;
 /// Port of C++ render_scene.cpp stage 5. The lake bed was not drawn by the
 /// terrain pass, so mirrored geometry lands on samples that are still clear and
 /// marks them with `REFLECTION`. Where nothing is mirrored, plain water remains.
+/// `placed` are meshes that do not belong to the map.
 pub fn render_water_reflections(
     sample_buffer: &mut SampleBuffer,
     terrain: &RuntimeTerrain,
     world: &RuntimeWorld,
     mesh_registry: &MeshRegistry,
+    placed: &[(&AkmMesh, &[f64; 16])],
     camera: &GameCamera,
     water_z: f32,
 ) {
@@ -66,6 +69,7 @@ pub fn render_water_reflections(
             };
             Some((mesh_registry.loaded.get(mesh_id)?, tm))
         })
+        .chain(placed.iter().copied())
         .collect();
     render_meshes(
         &mut sample_buffer.samples,

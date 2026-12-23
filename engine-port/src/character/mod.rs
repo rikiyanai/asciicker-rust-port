@@ -1,4 +1,4 @@
-//! Character module: state machine, equipment, animation, input, sprite query.
+//! Character module: state machine, equipment, animation, input.
 //!
 //! Port of C++ game.cpp/game.h character subsystem. Provides CharacterPlugin
 //! that registers all character systems and components.
@@ -6,10 +6,10 @@
 //! CRITICAL: CharacterPlugin does NOT add PhysicsPlugin as a sub-plugin.
 //! main.rs registers all plugins independently to avoid duplicate registration panic.
 
+pub mod actor;
 pub mod animation;
 pub mod equipment;
 pub mod input;
-pub mod sprite_query;
 pub mod state_machine;
 
 use bevy::prelude::*;
@@ -18,21 +18,13 @@ pub use animation::AnimationState;
 pub use equipment::SpriteReq;
 pub use state_machine::{ActionState, Character};
 
+use crate::actors::LocalPlayer;
 use crate::physics::PhysicsIO;
-use crate::render::sprite_blit::SpriteQueue;
 use crate::system_sets::CharacterSet;
 use crate::terrain::RuntimeTerrain;
 
+use actor::sync_actor;
 use input::accumulate_player_input;
-use sprite_query::{load_character_sprites, query_character_sprites};
-
-/// Clear the sprite queue each frame before new entries are pushed.
-///
-/// OWNERSHIP: Registered by CharacterPlugin only. CpuRasterizerPlugin and
-/// GamePlugin do NOT register it.
-fn clear_sprite_queue_system(mut sprite_queue: ResMut<SpriteQueue>) {
-    sprite_queue.clear();
-}
 
 /// Leave actions whose animation is over.
 fn update_character_state(mut q: Query<(&mut ActionState, &AnimationState), With<Character>>) {
@@ -84,12 +76,12 @@ fn spawn_player(
     // MUST set PhysicsIO.pos to spawn coords (physics starts at [0,0,0] otherwise)
     physics_io.pos = [spawn_x, spawn_y, spawn_z];
 
-    let _entity = spawn_character(
+    let player = spawn_character(
         &mut commands,
         Vec3::new(spawn_x, spawn_y, spawn_z),
         SpriteReq::default(),
     );
-    // Entity ID used in Phase 7 for player-specific tagging (Replication component)
+    commands.entity(player).insert(LocalPlayer);
 }
 
 /// Character plugin. Registers all character systems and components.
@@ -100,14 +92,12 @@ pub struct CharacterPlugin;
 impl Plugin for CharacterPlugin {
     fn build(&self, app: &mut App) {
         // Startup: spawn player
-        app.add_systems(Startup, (spawn_player, load_character_sprites));
+        app.add_systems(Startup, spawn_player);
 
         // PreUpdate (input consumed by FixedUpdate in same frame)
         app.add_systems(
             PreUpdate,
-            (clear_sprite_queue_system, accumulate_player_input)
-                .chain()
-                .in_set(CharacterSet::PreUpdateInput),
+            accumulate_player_input.in_set(CharacterSet::PreUpdateInput),
         );
 
         // PostUpdate (after physics, before render)
@@ -116,7 +106,7 @@ impl Plugin for CharacterPlugin {
             (
                 update_character_state,
                 advance_animation_system,
-                query_character_sprites.in_set(CharacterSet::SpritePush),
+                sync_actor.in_set(CharacterSet::PhysicsSync),
             )
                 .chain(),
         );
