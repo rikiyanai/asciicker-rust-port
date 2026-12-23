@@ -34,7 +34,10 @@ struct Occluder {
     triangles: Vec<Triangle>,
 }
 
-/// Recompute the `dark` bits of every patch.
+/// How many patches are done between two calls of `on_step`.
+pub const PATCHES_PER_STEP: usize = 512;
+
+/// Recompute the `dark` bits of every patch, on all processors.
 ///
 /// `light_dir` points toward the light and must point up. Meshes missing from
 /// `meshes` and sprites missing from `sprites` cast no shadow.
@@ -44,6 +47,7 @@ pub fn update_terrain_dark(
     meshes: &HashMap<String, AkmMesh>,
     sprites: &HashMap<String, SpriteAtlas>,
     light_dir: [f64; 3],
+    on_step: impl Fn(),
 ) {
     assert!(light_dir[2] > 0.0, "the light must be above the terrain");
     let dir = [
@@ -51,26 +55,69 @@ pub fn update_terrain_dark(
         light_dir[1],
         light_dir[2] * HEIGHT_SCALE as f64,
     ];
-    let occluders = collect_occluders(world, meshes);
+    let occluders = Lanes::new(collect_occluders(world, meshes), dir);
     let sprites = collect_sprites(world, sprites, dir);
 
     let mut patches = Vec::new();
-    let mut top = 0;
-    terrain.for_each_patch(|patch| {
-        top = top.max(patch.hi);
-        patches.push((patch.x, patch.y));
-    });
+    terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
     let mut dark = vec![0u64; patches.len()];
     let shared = &*terrain;
-    par_fill_cells(&mut dark, 1, |_, i| {
-        let (x, y) = patches[i];
-        shared.get_patch_at(x, y).map_or(0, |patch| {
-            patch_dark(shared, patch, &occluders, &sprites, dir, top as f64)
-        })
-    });
+    let steps = patches.chunks(PATCHES_PER_STEP);
+    for (patches, dark) in steps.zip(dark.chunks_mut(PATCHES_PER_STEP)) {
+        par_fill_cells(dark, 1, |_, i| {
+            let (x, y) = patches[i];
+            shared.get_patch_at(x, y).map_or(0, |patch| {
+                patch_dark(shared, patch, &occluders, &sprites, dir)
+            })
+        });
+        on_step();
+    }
 
     let mut dark = dark.into_iter();
     terrain.for_each_patch_mut(|patch| patch.dark = dark.next().unwrap_or(0));
+}
+
+/// Occluders by the lane they stand in. The lanes run along the light, seen from above,
+/// so that rays from a patch can only meet what is in its lane.
+struct Lanes {
+    occluders: Vec<Occluder>,
+    /// Numbers of the occluders that rays from patches with their middle in the lane can reach.
+    lanes: HashMap<i64, Vec<usize>>,
+    /// Horizontal direction across the lanes, for a position in lanes.
+    across: [f64; 2],
+}
+
+impl Lanes {
+    fn new(occluders: Vec<Occluder>, dir: [f64; 3]) -> Self {
+        let width = VISUAL_CELLS as f64;
+        let length = dir[0].hypot(dir[1]).max(f64::MIN_POSITIVE) * width;
+        let mut lanes = Self {
+            occluders,
+            lanes: HashMap::new(),
+            across: [-dir[1] / length, dir[0] / length],
+        };
+        for (i, occluder) in lanes.occluders.iter().enumerate() {
+            let [x0, x1, y0, y1, ..] = occluder.bbox;
+            let corners = [[x0, y0], [x0, y1], [x1, y0], [x1, y1]].map(|at| lanes.position(at));
+            let first = corners.into_iter().fold(f64::INFINITY, f64::min);
+            let last = corners.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            // A corner of a patch is less than a lane away from its middle.
+            for lane in (first - 1.0).floor() as i64..=(last + 1.0).floor() as i64 {
+                lanes.lanes.entry(lane).or_default().push(i);
+            }
+        }
+        lanes
+    }
+
+    fn position(&self, at: [f64; 2]) -> f64 {
+        at[0] * self.across[0] + at[1] * self.across[1]
+    }
+
+    /// Occluders that rays from the patch with this middle may meet.
+    fn at(&self, middle: [f64; 2]) -> impl Iterator<Item = &Occluder> {
+        let lane = self.lanes.get(&(self.position(middle).floor() as i64));
+        lane.into_iter().flatten().map(|&i| &self.occluders[i])
+    }
 }
 
 fn collect_occluders(world: &RuntimeWorld, meshes: &HashMap<String, AkmMesh>) -> Vec<Occluder> {
@@ -197,31 +244,36 @@ impl SpriteOccluder<'_> {
 fn patch_dark(
     terrain: &RuntimeTerrain,
     patch: &RuntimePatch,
-    occluders: &[Occluder],
+    occluders: &Lanes,
     sprites: &[SpriteOccluder],
     dir: [f64; 3],
-    top: f64,
 ) -> u64 {
     let inv_dir = dir.map(|d| 1.0 / d);
 
-    // Skip occluders that no ray from this patch can reach. A ray may start anywhere
-    // in the patch, which is the same as growing the occluder by the patch's size.
-    // Cell centers can lie outside the patch's height range, but by less than its size.
+    // Skip what no ray from this patch can reach. A ray may start anywhere in the patch,
+    // which is the same as growing the obstacle by the patch's size. Cell centers can lie
+    // outside the patch's height range, but by less than its size.
     let size = VISUAL_CELLS as f64;
     let (lo, hi) = (patch.lo as f64, patch.hi as f64);
     let corner = [patch.x as f64 * size, patch.y as f64 * size, lo - (hi - lo)];
-    let nearby: Vec<&Occluder> = occluders
-        .iter()
-        .filter(|occluder| {
-            let mut bbox = occluder.bbox;
-            bbox[0] -= size;
-            bbox[2] -= size;
-            bbox[4] -= 3.0 * (hi - lo);
-            ray_intersects_bbox(&bbox, corner, inv_dir, f64::INFINITY).is_some()
-        })
-        .collect();
+    let is_reached = |[x0, x1, y0, y1, z0, z1]: Bbox, min_rise: f64| {
+        let grown = [x0 - size, x1, y0 - size, y1, z0 - 3.0 * (hi - lo), z1];
+        z1 > corner[2] + min_rise
+            && ray_intersects_bbox(&grown, corner, inv_dir, f64::INFINITY).is_some()
+    };
 
+    let mut ground = Vec::new();
+    terrain.visit_where(&|bbox| is_reached(bbox, TERRAIN_TOLERANCE), &mut |patch| {
+        let triangles = patch_triangles(patch);
+        ground.extend(triangles.filter(|t| is_reached(bounds(t), TERRAIN_TOLERANCE)));
+    });
     let middle = [corner[0] + size / 2.0, corner[1] + size / 2.0];
+    let meshes: Vec<_> = occluders
+        .at(middle)
+        .filter(|occluder| is_reached(occluder.bbox, 0.0))
+        .flat_map(|occluder| &occluder.triangles)
+        .filter(|triangle| is_reached(bounds(triangle), 0.0))
+        .collect();
     let nearby_sprites: Vec<_> = sprites
         .iter()
         .filter(|sprite| sprite.is_near_line(middle, dir, size))
@@ -231,11 +283,8 @@ fn patch_dark(
     for v in 0..VISUAL_CELLS {
         for u in 0..VISUAL_CELLS {
             let center = patch.sample_cell_center(u, v);
-            if terrain_blocks(terrain, center, dir, top)
-                || nearby.iter().any(|occluder| {
-                    ray_intersects_bbox(&occluder.bbox, center, inv_dir, f64::INFINITY).is_some()
-                        && blocks(occluder.triangles.iter().copied(), center, dir, 0.0)
-                })
+            if blocks(ground.iter(), center, dir, TERRAIN_TOLERANCE)
+                || blocks(meshes.iter().copied(), center, dir, 0.0)
                 || nearby_sprites
                     .iter()
                     .any(|sprite| sprite.blocks(center, dir))
@@ -247,34 +296,11 @@ fn patch_dark(
     dark
 }
 
-/// Follow a ray from patch to patch until it is above all terrain.
-fn terrain_blocks(terrain: &RuntimeTerrain, origin: [f64; 3], dir: [f64; 3], top: f64) -> bool {
-    let size = VISUAL_CELLS as f64;
-    let mut patch_pos = [origin[0], origin[1]].map(|v| (v / size).floor() as i32);
-    let mut entry = 0.0;
-    while origin[2] + dir[2] * entry <= top {
-        if let Some(patch) = terrain.get_patch_at(patch_pos[0], patch_pos[1])
-            && origin[2] + dir[2] * entry <= patch.hi as f64
-            && blocks(patch_triangles(patch), origin, dir, TERRAIN_TOLERANCE)
-        {
-            return true;
-        }
-        // Leave through whichever side comes first.
-        let exits: [f64; 2] = std::array::from_fn(|axis| {
-            let side = patch_pos[axis] + i32::from(dir[axis] > 0.0);
-            match dir[axis] {
-                0.0 => f64::INFINITY,
-                d => (side as f64 * size - origin[axis]) / d,
-            }
-        });
-        let axis = usize::from(exits[1] < exits[0]);
-        if exits[axis].is_infinite() {
-            return false; // straight up
-        }
-        entry = exits[axis];
-        patch_pos[axis] += if dir[axis] > 0.0 { 1 } else { -1 };
-    }
-    false
+fn bounds(triangle: &Triangle) -> Bbox {
+    let [a, b, c] = triangle;
+    let low = |axis: usize| a[axis].min(b[axis]).min(c[axis]);
+    let high = |axis: usize| a[axis].max(b[axis]).max(c[axis]);
+    [low(0), high(0), low(1), high(1), low(2), high(2)]
 }
 
 /// The 32 triangles the patch is drawn with, with raw heights.
@@ -300,14 +326,13 @@ fn patch_triangles(patch: &RuntimePatch) -> impl Iterator<Item = Triangle> + '_ 
 }
 
 /// Whether the ray passes through one of the triangles more than `min_rise` above its origin.
-fn blocks(
-    mut triangles: impl Iterator<Item = Triangle>,
+fn blocks<'a>(
+    mut triangles: impl Iterator<Item = &'a Triangle>,
     origin: [f64; 3],
     dir: [f64; 3],
     min_rise: f64,
 ) -> bool {
-    triangles
-        .any(|triangle| line_hit(origin, dir, &triangle).is_some_and(|t| dir[2] * t > min_rise))
+    triangles.any(|triangle| line_hit(origin, dir, triangle).is_some_and(|t| dir[2] * t > min_rise))
 }
 
 /// Where the line through `origin` crosses the triangle, in multiples of `dir`.
@@ -347,7 +372,7 @@ fn line_hit(origin: [f64; 3], dir: [f64; 3], [v0, v1, v2]: &Triangle) -> Option<
 mod tests {
     use super::*;
     use crate::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
-    use crate::asset_loader::a3d_world::WorldInstance;
+    use crate::asset_loader::a3d_world::{DEFAULT_MATERIAL_KEY, WorldInstance};
     use crate::asset_loader::akm_mesh::parse_akm;
     use crate::asset_loader::constants::HEIGHT_CELLS_PLUS_ONE;
 
@@ -371,6 +396,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             LIGHT_DIR,
+            || {},
         );
         move |x, y| terrain.get_patch_at(x, y).expect("patch").dark
     }
@@ -423,12 +449,12 @@ mod tests {
         .unwrap();
         let meshes = HashMap::from([("wall.akm".to_string(), wall)]);
         let dark = |flags| {
-            let mut tm = vec![0.0; 16];
+            let mut tm = [0.0; 16];
             for i in 0..4 {
                 tm[i * 5] = 1.0;
             }
-            let mut world = RuntimeWorld::build_from_parsed(
-                &crate::asset_loader::a3d_world::A3dWorld {
+            let mut world =
+                RuntimeWorld::build_from_parsed(&crate::asset_loader::a3d_world::A3dWorld {
                     format_version: 1,
                     instances: vec![WorldInstance::Mesh {
                         mesh_id: "wall.akm".into(),
@@ -436,15 +462,22 @@ mod tests {
                         tm,
                         flags,
                         story_id: -1,
+                        material_key: DEFAULT_MATERIAL_KEY,
+                        uid: 0,
                     }],
-                },
-                None,
-            );
+                });
             world.fit_mesh_bounds(&meshes);
             let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
                 patches: vec![flat(0, 0, 0)],
             });
-            update_terrain_dark(&mut terrain, &world, &meshes, &HashMap::new(), LIGHT_DIR);
+            update_terrain_dark(
+                &mut terrain,
+                &world,
+                &meshes,
+                &HashMap::new(),
+                LIGHT_DIR,
+                || {},
+            );
             terrain.get_patch_at(0, 0).unwrap().dark
         };
         use crate::world::instance::INST_VISIBLE;

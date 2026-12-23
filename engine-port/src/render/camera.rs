@@ -2,14 +2,6 @@
 //!
 //! Ports the view matrix construction from C++ render.cpp:2966-3034.
 //! Provides `GameCamera` resource with view matrix, frustum planes, and input systems.
-//!
-//! # Cast Boundary (P5-126)
-//! `GameCamera.pos` is `[f32; 3]` for input/physics compatibility.
-//! When passing `camera_pos` to `RuntimeWorld::query_visible` or `query_world_frustum`
-//! (which require `[f64; 3]`), cast at the call site:
-//! ```ignore
-//! let camera_pos: [f64; 3] = camera.pos.map(|x| x as f64);
-//! ```
 
 use bevy::prelude::*;
 

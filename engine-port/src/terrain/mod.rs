@@ -4,8 +4,6 @@
 //! The quadtree is built from parsed `A3dTerrain` patches and supports
 //! frustum-culled traversal, coordinate lookup, and height interpolation.
 
-use std::collections::HashMap;
-
 use bevy::prelude::*;
 
 pub mod patch_runtime;
@@ -14,9 +12,12 @@ pub mod shadow;
 
 use crate::asset_loader::a3d_terrain::A3dTerrain;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
+use crate::world::instance::Bbox;
 
 use patch_runtime::RuntimePatch;
-use quadtree::{QuadNode, build_quadtree, query_terrain_frustum, query_terrain_ray};
+use quadtree::{
+    QuadNode, build_quadtree, find_patch, query_terrain_frustum, query_terrain_ray, visit_where,
+};
 
 // ---------------------------------------------------------------------------
 // RuntimeTerrain Resource
@@ -38,8 +39,6 @@ pub struct RuntimeTerrain {
     pub base_y: i32,
     /// Total number of terrain patches.
     pub patch_count: usize,
-    /// O(1) patch lookup by (x, y) coordinates. Cloned from quadtree leaves.
-    patch_map: HashMap<(i32, i32), RuntimePatch>,
 }
 
 impl RuntimeTerrain {
@@ -53,19 +52,12 @@ impl RuntimeTerrain {
         let patch_count = terrain.patches.len();
         let (root, level, base_x, base_y) = build_quadtree(&terrain.patches);
 
-        // Build O(1) lookup map from quadtree leaves
-        let mut patch_map = HashMap::with_capacity(patch_count);
-        if let Some(ref r) = root {
-            Self::collect_into_map(r, &mut patch_map);
-        }
-
         Self {
             root,
             level,
             base_x,
             base_y,
             patch_count,
-            patch_map,
         }
     }
 
@@ -114,18 +106,14 @@ impl RuntimeTerrain {
         if let Some(ref mut root) = self.root {
             Self::walk_mutable(root, &mut callback);
         }
-        // Sync patch_map after mutation (e.g., shadow dark values).
-        self.patch_map.clear();
-        if let Some(ref root) = self.root {
-            Self::collect_into_map(root, &mut self.patch_map);
-        }
     }
 
-    /// Look up a patch by its world coordinates. O(1) via HashMap.
+    /// Look up a patch by its world coordinates.
     ///
     /// Returns `Some(&RuntimePatch)` if a patch exists at `(x, y)`, else `None`.
     pub fn get_patch_at(&self, x: i32, y: i32) -> Option<&RuntimePatch> {
-        self.patch_map.get(&(x, y))
+        let root = self.root.as_ref()?;
+        find_patch(root, self.level, [self.base_x, self.base_y], [x, y])
     }
 
     /// Bilinear height interpolation at arbitrary world coordinates.
@@ -213,21 +201,18 @@ impl RuntimeTerrain {
         }
     }
 
-    // --- Private helpers ---
-
-    /// Collect all patches from the quadtree into a HashMap for O(1) lookup.
-    fn collect_into_map(node: &QuadNode, map: &mut HashMap<(i32, i32), RuntimePatch>) {
-        match node {
-            QuadNode::Leaf(patch) => {
-                map.insert((patch.x, patch.y), patch.clone());
-            }
-            QuadNode::Interior { children, .. } => {
-                for child_node in children.iter().flatten() {
-                    Self::collect_into_map(child_node, map);
-                }
-            }
+    /// Visit the patches whose bounds pass the test, as do those of the areas around them.
+    pub fn visit_where<'a>(
+        &'a self,
+        test: &impl Fn(Bbox) -> bool,
+        visit: &mut impl FnMut(&'a RuntimePatch),
+    ) {
+        if let Some(root) = &self.root {
+            visit_where(root, self.level, [self.base_x, self.base_y], test, visit);
         }
     }
+
+    // --- Private helpers ---
 
     fn walk_immutable<F>(node: &QuadNode, callback: &mut F)
     where
