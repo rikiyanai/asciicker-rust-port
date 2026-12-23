@@ -43,7 +43,7 @@ use asciicker_engine::render::resolve_bridge::{
 use asciicker_engine::render::sample_buffer::SampleBuffer;
 use asciicker_engine::render::terrain_shader::render_patch;
 use asciicker_engine::terrain::RuntimeTerrain;
-use asciicker_engine::terrain::shadow::{default_light_dir, update_terrain_dark};
+use asciicker_engine::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 
 // ---------------------------------------------------------------------------
 // Helper: create minimal test terrain
@@ -88,17 +88,7 @@ fn run_pipeline(
     let buf_h = buf.height as i32;
 
     terrain.for_each_patch(|patch| {
-        render_patch(
-            &mut buf.samples,
-            buf_w,
-            buf_h,
-            patch,
-            patch.x,
-            patch.y,
-            &camera,
-            None,
-            false,
-        );
+        render_patch(&mut buf.samples, buf_w, buf_h, patch, &camera, None);
     });
 
     // Stage 6: RESOLVE
@@ -371,7 +361,12 @@ fn test_pipeline_budget_240x135() {
     // P5-314 FIX: Shadow computation is load-time precomputation,
     // NOT included in the per-frame timing loop.
     // update_terrain_dark called ONCE here (load-time cost, not included in frame budget)
-    update_terrain_dark(&mut terrain, default_light_dir());
+    update_terrain_dark(
+        &mut terrain,
+        &Default::default(),
+        &Default::default(),
+        LIGHT_DIR,
+    );
 
     // Full 256-material table (use test_materials padded to 256)
     let mut materials: Vec<Material> = test_materials();

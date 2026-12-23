@@ -191,7 +191,7 @@ fn collect_mesh_triangles(
 
         soup.push(SoupItem {
             tri: [sv0, sv1, sv2],
-            material: face.visual as i32,
+            material: 0,
             nrm,
         });
     }
@@ -356,7 +356,6 @@ mod tests {
                 ],
                 faces: vec![AkmFace {
                     indices: [0, 1, 2],
-                    visual: 7,
                     freestyle: false,
                 }],
                 edges: vec![],
@@ -374,10 +373,6 @@ mod tests {
             1,
             "One loaded AKM face should produce one collision triangle, got {}",
             soup.len()
-        );
-        assert_eq!(
-            soup[0].material, 7,
-            "Real mesh triangle should preserve face visual"
         );
     }
 

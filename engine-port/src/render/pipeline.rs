@@ -17,6 +17,7 @@ use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
+use crate::render::math::mat4_mul_vec4;
 use crate::render::mesh_shader::render_meshes;
 use crate::render::parallel::{par_fill_cells, par_rows};
 use crate::render::quantize::rgb2pal;
@@ -77,15 +78,6 @@ fn ensure_buffer_size(buf: &mut SampleBuffer, config: &RenderConfig) {
     if buf.width != expected_sample_w || buf.height != expected_sample_h {
         *buf = SampleBuffer::new(config.ascii_width, config.ascii_height);
     }
-}
-
-fn mat4_mul_vec4(m: &[f64; 16], v: [f64; 4]) -> [f64; 4] {
-    [
-        m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],
-        m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13] * v[3],
-        m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14] * v[3],
-        m[3] * v[0] + m[7] * v[1] + m[11] * v[2] + m[15] * v[3],
-    ]
 }
 
 fn pack_rgb888_to_rgb555(rgb: [u8; 3]) -> u16 {
@@ -360,7 +352,9 @@ fn apply_player_shadow(
             let Some(material) = materials.get(mat_idx) else {
                 continue;
             };
-            let bg_rgb = material.lookup(1, sample.diffuse).bg;
+            // C++ takes the shade from the material word, not from the light.
+            let shade = ((sample.visual >> 8) & 0x7F).min(15) as usize;
+            let bg_rgb = material.shade[1][shade].bg;
             sample.visual = pack_rgb888_to_rgb555(bg_rgb);
             sample.spare |= crate::render::sample_buffer::spare_bits::MESH_FLAG;
             sample.spare &= !(crate::render::sample_buffer::spare_bits::GRID
@@ -372,43 +366,12 @@ fn apply_player_shadow(
 
 /// Project a world-space position to screen-space ASCII cell coordinates.
 ///
-/// Applies architectural perspective division matching C++ render.cpp:1804-1846.
-///
 /// Returns `Some((screen_x, screen_y))` if the position is in front of the camera,
 /// or `None` if behind.
 pub fn project_world_to_screen(pos: &[f32; 3], camera: &GameCamera) -> Option<(i32, i32)> {
     let hc = crate::asset_loader::constants::HEIGHT_CELLS as f64;
-
-    // Convert game position to visual-cell units (matching terrain/mesh shaders)
-    let wx = pos[0] as f64 * hc;
-    let wy = pos[1] as f64 * hc;
-    let wz = pos[2] as f64;
-
-    // Eye-to-vertex vector
-    let eye_x = wx as f32 - camera.view_pos[0];
-    let eye_y = wy as f32 - camera.view_pos[1];
-    let eye_z = wz as f32 - camera.view_pos[2];
-
-    // Distance along view direction (view_dir normalized by focal)
-    let viewer_dist =
-        eye_x * camera.view_dir[0] + eye_y * camera.view_dir[1] + eye_z * camera.view_dir[2];
-
-    if viewer_dist <= 0.0 {
-        return None; // behind camera
-    }
-
-    let recp_dist = 1.0 / viewer_dist;
-
-    // Base screen position WITHOUT translation, scaled by 1/distance
-    let fx = (camera.mul[0] * wx + camera.mul[2] * wy) as f32 * recp_dist;
-    let fy = (camera.mul[1] * wx + camera.mul[3] * wy + camera.mul[5] * wz) as f32 * recp_dist;
-
-    // Translated offset with perspective
-    let qx = (camera.add[0] as f32 - camera.view_ofs[0]) * recp_dist + camera.view_ofs[0];
-    let qy = (camera.add[1] as f32 - camera.view_ofs[1]) * recp_dist + camera.view_ofs[1];
-
-    let sx = fx + qx;
-    let sy = fy + qy;
+    let [x, y, z] = pos.map(f64::from);
+    let [sx, sy] = camera.project_point([x * hc, y * hc, z])?;
 
     // Convert from sample-space to ASCII cell coordinates
     let ascii_x = ((sx - 2.0) / 2.0) as i32;
@@ -604,6 +567,9 @@ pub fn render_pipeline_system(
         }
     }
 
+    // Every stage below works with the water level that is actually drawn.
+    let water_level = camera.water_surface(water_config.water_z);
+
     // STEP 4: Destructure for render stages (field borrows)
     // Read width/height BEFORE taking &mut samples to avoid borrow conflict.
     let buf_w = sample_buffer.width as i32;
@@ -613,9 +579,10 @@ pub fn render_pipeline_system(
 
         // Stage 2: TERRAIN (real rasterization with frustum culling)
         let t1 = Instant::now();
-        let water_z = (water_config.water_z > f32::NEG_INFINITY).then_some(water_config.water_z);
+        let water_z = (water_level > f32::NEG_INFINITY).then_some(water_level);
         let mut patches = Vec::new();
-        terrain.query_visible(&camera.frustum_planes, |patch| patches.push(patch));
+        let planes = camera.planes_above_water(water_level);
+        terrain.query_visible(&planes, |patch| patches.push(patch));
         crate::render::terrain_shader::render_patches(
             buf, buf_w, buf_h, &patches, &camera, water_z, false,
         );
@@ -626,7 +593,7 @@ pub fn render_pipeline_system(
         let t2 = Instant::now();
 
         let visible_instances = world_data.query_visible(
-            &camera.frustum_planes,
+            &planes,
             [
                 camera.pos[0] as f64,
                 camera.pos[1] as f64,
@@ -712,14 +679,14 @@ pub fn render_pipeline_system(
 
     // Stage 5: REFLECTION (water)
     let t4 = Instant::now();
-    if water_config.water_z > f32::NEG_INFINITY {
+    if water_level > f32::NEG_INFINITY {
         water::render_water_reflections(
             &mut sample_buffer,
             &terrain,
             &world_data,
             &mesh_registry,
             &camera,
-            water_config.water_z,
+            water_level,
         );
     }
     timing.reflection_us = t4.elapsed().as_micros() as u64;
@@ -735,7 +702,7 @@ pub fn render_pipeline_system(
                 .iter()
                 .filter(|s| {
                     s.height > crate::render::sample_buffer::Sample::CLEAR_HEIGHT
-                        && s.height < water_config.water_z
+                        && s.height < water_level
                 })
                 .count();
             let reflected = sample_buffer
@@ -748,7 +715,7 @@ pub fn render_pipeline_system(
                 .count();
             info!(
                 "F242 water: water_z={} camera_z={} underwater_samples={} reflected_samples={} reflection_us={}",
-                water_config.water_z, camera.pos[2], underwater, reflected, timing.reflection_us,
+                water_level, camera.pos[2], underwater, reflected, timing.reflection_us,
             );
         }
     }
@@ -777,17 +744,17 @@ pub fn render_pipeline_system(
             &mats.0,
             &mut resolve_buf,
             &mut debug_grid.cells,
-            water_config.water_z,
+            water_level,
         );
 
         // Step 2: Water ripple modifies palette indices BEFORE RGBA conversion
-        if water_config.water_z > f32::NEG_INFINITY {
+        if water_level > f32::NEG_INFINITY {
             water::apply_water_ripple_pass(
                 &sample_buffer.samples,
                 &mut resolve_buf,
                 ascii_w as i32,
                 &camera,
-                water_config.water_z,
+                water_level,
                 water_config.ripple_time,
                 &mut debug_grid.cells,
             );
@@ -818,7 +785,7 @@ pub fn render_pipeline_system(
                 alphabet,
                 config,
                 &matcher,
-                water_config.water_z,
+                water_level,
             );
             par_rows(&mut decisions, ascii_w, 2, |first_row, rows| {
                 for (i, row) in rows.chunks_exact_mut(ascii_w).enumerate() {
@@ -1195,7 +1162,6 @@ mod tests {
             ],
             faces: vec![AkmFace {
                 indices: [0, 1, 2],
-                visual: 0,
                 freestyle: false,
             }],
             edges: vec![],
@@ -1216,9 +1182,10 @@ mod tests {
         let buf_w = buf.width as i32;
         let buf_h = buf.height as i32;
 
-        // Scale mesh up: vertices (0,0,0),(1,0,0),(0,1,0) -> (10,10,0),(110,10,0),(10,110,0)
+        // Scale mesh up: vertices (0,0,0),(1,0,0),(0,1,0) -> (10,10,0),(60,10,0),(10,60,0).
+        // Much larger ones are dropped by the rasterizer, as in C++.
         let instance_tm: [f64; 16] = [
-            100.0, 0.0, 0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 100.0, 0.0, 10.0, 10.0, 0.0, 1.0,
+            50.0, 0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 10.0, 10.0, 0.0, 1.0,
         ];
 
         // Camera behind the mesh looking toward +Y (yaw=0)

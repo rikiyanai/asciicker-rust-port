@@ -35,7 +35,7 @@ use asciicker_engine::render::shape_vector::{
 };
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::terrain::RuntimeTerrain;
-use asciicker_engine::terrain::shadow::{default_light_dir, update_terrain_dark};
+use asciicker_engine::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use asciicker_engine::world::RuntimeWorld;
 use bevy::app::TaskPoolOptions;
 use bevy::prelude::*;
@@ -79,13 +79,12 @@ fn build_world() -> World {
     let world_data = parse_world_section(&bytes[t_len + m_len..]).expect("world section");
 
     let mut terrain = RuntimeTerrain::build_from_parsed(&terrain);
-    update_terrain_dark(&mut terrain, default_light_dir());
-
     let mut world = World::new();
-    world.insert_resource(terrain);
     let meshes = load_meshes(&manifest.join("assets/meshes"));
     let mut runtime_world = RuntimeWorld::build_from_parsed(&world_data, None);
     runtime_world.fit_mesh_bounds(&meshes.loaded);
+    update_terrain_dark(&mut terrain, &runtime_world, &meshes.loaded, LIGHT_DIR);
+    world.insert_resource(terrain);
     world.insert_resource(runtime_world);
     world.insert_resource(RuntimeMaterials(convert_material_table(&materials)));
     world.insert_resource(meshes);

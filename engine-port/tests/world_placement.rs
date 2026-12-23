@@ -10,7 +10,7 @@ use asciicker_engine::asset_loader::akm_mesh::{AkmMesh, parse_akm};
 use asciicker_engine::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use asciicker_engine::render::assembly::MeshRegistry;
 use asciicker_engine::render::camera::GameCamera;
-use asciicker_engine::render::math::transform_vertex_perspective;
+use asciicker_engine::render::math::project_vertex;
 use asciicker_engine::render::mesh_shader::render_meshes;
 use asciicker_engine::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
 use asciicker_engine::render::terrain_shader::render_patches;
@@ -184,8 +184,8 @@ fn mirror_image_touches_the_original_at_the_water_line() {
     let scale = HEIGHT_CELLS as f64;
     for [x, y] in [[0.0, 15.0], [20.0, 30.0], [-25.0, 5.0]] {
         let point = [x * scale, y * scale, WATER_Z as f64];
-        let direct = transform_vertex_perspective(point, &camera, W, H).unwrap();
-        let mirror = transform_vertex_perspective(point, &mirrored, W, H).unwrap();
+        let direct = project_vertex(point, &camera, W, H).unwrap();
+        let mirror = project_vertex(point, &mirrored, W, H).unwrap();
         for axis in 0..3 {
             assert!(
                 (direct[axis] - mirror[axis]).abs() <= 1,

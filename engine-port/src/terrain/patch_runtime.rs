@@ -65,66 +65,36 @@ impl RuntimePatch {
         }
     }
 
-    /// Compute world-space coordinates of the center of visual cell (u, v).
+    /// Center of visual cell (u, v) on the terrain, with its raw height.
     ///
-    /// Each patch covers `VISUAL_CELLS` (8) visual cells per edge. The visual
-    /// cell grid maps onto the height grid via `HEIGHT_CELLS / VISUAL_CELLS`
-    /// ratio. World position is offset by `(px, py)` which are the patch
-    /// world coordinates scaled by `VISUAL_CELLS`.
-    ///
-    /// Returns `[world_x, world_y, world_z]` where Z is the interpolated
-    /// height at the cell center, scaled by `HEIGHT_SCALE`.
-    pub fn sample_cell_center(&self, u: usize, v: usize, px: i32, py: i32) -> [f64; 3] {
-        // FIX TERRAIN-002/003: C++ used wrong variable in boundary check.
-        // Both u and v must be checked against VISUAL_CELLS independently.
-        let u_clamped = if u < VISUAL_CELLS {
-            u
-        } else {
-            VISUAL_CELLS - 1
+    /// Port of C++ `QueryTerrainSample` including its flaws: on cells without the diag
+    /// bit it picks a triangle by comparing `u` with the patch's world y, and
+    /// one formula mixes two edges. Shadows start here, so they depend on it.
+    pub fn sample_cell_center(&self, u: usize, v: usize) -> [f64; 3] {
+        let split = |cell: usize| {
+            let pos = (cell as f64 + 0.5) * HEIGHT_CELLS as f64 / VISUAL_CELLS as f64;
+            (pos.floor() as usize, pos.fract())
         };
-        let v_clamped = if v < VISUAL_CELLS {
-            v
+        let ((hx, fu), (hy, fv)) = (split(u), split(v));
+        let [px, py] = [self.x, self.y].map(|v| v * VISUAL_CELLS as i32);
+        let h = |dx: usize, dy: usize| self.height[hy + dy][hx + dx] as f64;
+
+        let height = if self.diag & (1 << (hx + hy * HEIGHT_CELLS)) != 0 {
+            if u < VISUAL_CELLS - v {
+                h(0, 0) + fu * (h(1, 0) - h(0, 0)) + fv * (h(0, 1) - h(0, 0))
+            } else {
+                h(1, 1) + (1.0 - fu) * (h(0, 1) - h(1, 1)) + (1.0 - fv) * (h(1, 0) - h(1, 1))
+            }
+        } else if (u as i32) < py {
+            h(0, 0) + fu * (h(1, 1) - h(0, 1)) + fv * (h(0, 1) - h(0, 0))
         } else {
-            VISUAL_CELLS - 1
+            h(0, 0) + fu * (h(1, 0) - h(0, 0)) + fv * (h(1, 1) - h(1, 0))
         };
-
-        // Center of cell in [0..VISUAL_CELLS) mapped to [0..1) fractional patch space
-        let fu = (u_clamped as f64 + 0.5) / VISUAL_CELLS as f64;
-        let fv = (v_clamped as f64 + 0.5) / VISUAL_CELLS as f64;
-
-        // Map fractional position to height grid coordinates
-        let hx = fu * HEIGHT_CELLS as f64;
-        let hy = fv * HEIGHT_CELLS as f64;
-
-        let ix = hx.floor() as usize;
-        let iy = hy.floor() as usize;
-
-        let fx = hx - ix as f64;
-        let fy = hy - iy as f64;
-
-        // FIX TERRAIN-004: inclusive boundary (C++ had > instead of >=)
-        // Clamp indices to valid range for bilinear interpolation
-        let ix0 = ix.min(HEIGHT_CELLS - 1);
-        let iy0 = iy.min(HEIGHT_CELLS - 1);
-        let ix1 = (ix0 + 1).min(HEIGHT_CELLS);
-        let iy1 = (iy0 + 1).min(HEIGHT_CELLS);
-
-        // Bilinear interpolation of height
-        let h00 = self.height[iy0][ix0] as f64;
-        let h10 = self.height[iy0][ix1] as f64;
-        let h01 = self.height[iy1][ix0] as f64;
-        let h11 = self.height[iy1][ix1] as f64;
-
-        let height = h00 * (1.0 - fx) * (1.0 - fy)
-            + h10 * fx * (1.0 - fy)
-            + h01 * (1.0 - fx) * fy
-            + h11 * fx * fy;
-
-        let world_x = px as f64 + u_clamped as f64 + 0.5;
-        let world_y = py as f64 + v_clamped as f64 + 0.5;
-        let world_z = height * HEIGHT_SCALE as f64;
-
-        [world_x, world_y, world_z]
+        [
+            px as f64 + u as f64 + 0.5,
+            py as f64 + v as f64 + 0.5,
+            height,
+        ]
     }
 
     /// Intersect a ray with the patch's triangle grid.
@@ -160,11 +130,9 @@ impl RuntimePatch {
                 // Triangle orientation from diag bitfield (1 bit per quad)
                 let bit = 1u16 << (y * HEIGHT_CELLS + x);
                 let [tri1, tri2] = if self.diag & bit != 0 {
-                    // Split /
-                    [[v00, v10, v11], [v00, v11, v01]]
-                } else {
-                    // Split \
                     [[v00, v10, v01], [v10, v11, v01]]
+                } else {
+                    [[v00, v10, v11], [v00, v11, v01]]
                 };
 
                 if let Some(toi) = ray_triangle_intersection(&origin, &dir, &tri1, current_max) {
@@ -218,44 +186,41 @@ mod tests {
     }
 
     #[test]
-    fn test_terrain_002_003_boundary_check() {
-        // Call sample_cell_center at u=7, v=7 (max boundary).
-        // No panic, produces valid coordinates.
-        let tp = make_test_patch(0, 0, 100);
-        let rp = RuntimePatch::from_terrain_patch(&tp);
-
-        let pos = rp.sample_cell_center(7, 7, 0, 0);
-        assert!(pos[0].is_finite(), "x must be finite");
-        assert!(pos[1].is_finite(), "y must be finite");
-        assert!(pos[2].is_finite(), "z must be finite");
-        // Cell center at u=7 should be at 7.5
-        assert!((pos[0] - 7.5).abs() < 1e-6);
-        assert!((pos[1] - 7.5).abs() < 1e-6);
+    fn cell_centers_lie_on_the_slope() {
+        let mut tp = make_test_patch(2, 3, 0);
+        for (y, row) in tp.height.iter_mut().enumerate() {
+            for (x, h) in row.iter_mut().enumerate() {
+                *h = (10 * x + 40 * y) as u16; // 5 per visual cell in x, 20 in y
+            }
+        }
+        for diag in [0, u16::MAX] {
+            tp.diag = diag;
+            let patch = RuntimePatch::from_terrain_patch(&tp);
+            for (u, v) in [(0, 0), (7, 0), (0, 7), (3, 5), (7, 7)] {
+                let expected = [
+                    16.5 + u as f64,
+                    24.5 + v as f64,
+                    5.0 * (u as f64 + 0.5) + 20.0 * (v as f64 + 0.5),
+                ];
+                assert_eq!(patch.sample_cell_center(u, v), expected, "{diag} {u} {v}");
+            }
+        }
     }
 
     #[test]
-    fn test_terrain_004_inclusive_boundary() {
-        // Adjacent patches with shared edge heights. Verify interpolation
-        // at exact boundary does not panic and uses inclusive comparison.
-        let mut tp = make_test_patch(0, 0, 100);
-        // Set boundary edge to different heights
-        for i in 0..HEIGHT_CELLS_PLUS_ONE {
-            tp.height[i][HEIGHT_CELLS] = 200; // right edge
-            tp.height[HEIGHT_CELLS][i] = 150; // bottom edge
-        }
-        let rp = RuntimePatch::from_terrain_patch(&tp);
-
-        // Sample near the right boundary (u near VISUAL_CELLS-1)
-        let pos = rp.sample_cell_center(7, 0, 0, 0);
-        assert!(pos[2].is_finite(), "height at boundary must be finite");
-        // Height should be interpolated between center values and boundary
-        assert!(pos[2] > 0.0, "height must be positive");
-
-        // Sample near the bottom boundary
-        let pos2 = rp.sample_cell_center(0, 7, 0, 0);
-        assert!(
-            pos2[2].is_finite(),
-            "height at bottom boundary must be finite"
-        );
+    fn rays_hit_the_triangles_that_are_drawn() {
+        // One raised corner. Without the diag bit the cell is split from (0, 0) to
+        // (1, 1), so the other half stays flat; with it the raised corner is cut off.
+        let mut tp = make_test_patch(0, 0, 0);
+        tp.height[0][0] = 160;
+        let height_at = |tp: &TerrainPatch, x: f32, y: f32| {
+            let patch = RuntimePatch::from_terrain_patch(tp);
+            let toi = patch.ray_intersect([x, y, 100.0], [0.0, 0.0, -1.0], 200.0);
+            100.0 - toi.expect("hit")
+        };
+        // The middle of the first 2x2 cell lies on both possible splits.
+        assert!((height_at(&tp, 0.99, 1.01) - 5.0).abs() < 0.1);
+        tp.diag = 1;
+        assert!(height_at(&tp, 1.01, 1.01).abs() < 0.1);
     }
 }

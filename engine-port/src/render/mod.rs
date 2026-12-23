@@ -7,6 +7,7 @@ pub mod material;
 pub mod math;
 pub mod mesh_shader;
 pub mod parallel;
+pub mod perlin;
 pub mod pipeline;
 pub mod quantize;
 pub mod rasterizer;
@@ -172,7 +173,7 @@ fn verify_plugin_prerequisites(world: &World) {
 mod tests {
     use super::*;
     use crate::render::material::test_materials;
-    use crate::render::rasterizer::{RasterShader, bresenham, rasterize};
+    use crate::render::rasterizer::{RasterShader, bresenham, rasterize_rows};
     use crate::render::resolve::resolve;
     use crate::render::sample_buffer::{Sample, spare_bits};
     use crate::render::types::AnsiCell;
@@ -183,8 +184,8 @@ mod tests {
         diffuse: u8,
     }
 
-    impl RasterShader for FlatMeshShader {
-        fn blend(&self, sample: &mut Sample, z: f32, _bc: [f32; 3]) {
+    impl RasterShader<1> for FlatMeshShader {
+        fn blend(&self, sample: &mut Sample, &[z]: &[f32; 1]) {
             if sample.height < z || sample.height == Sample::CLEAR_HEIGHT {
                 sample.visual = self.visual;
                 sample.diffuse = self.diffuse;
@@ -232,7 +233,15 @@ mod tests {
         let v0: [i32; 4] = [4, 4, 100, 0];
         let v1: [i32; 4] = [16, 4, 100, 0];
         let v2: [i32; 4] = [10, 14, 100, 0];
-        rasterize(&mut samples, dw, dh, &shader, [&v0, &v1, &v2], false);
+        rasterize_rows(
+            &mut samples,
+            dw,
+            0..dh,
+            &shader,
+            [&v0, &v1, &v2],
+            &[[100.0]; 3],
+            false,
+        );
 
         // Rasterize a grid line using bresenham with or_bits=GRID
         bresenham(

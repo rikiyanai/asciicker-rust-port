@@ -159,7 +159,12 @@ fn resolve_rows(
             // Dominant visual: first non-clear sample's visual
             let dominant = dominant_sample(s00, s10, s01, s11);
 
-            let mixed_reflection_terrain = has_reflection && has_normal_terrain && !any_mesh;
+            // C++ only recognizes the odd parity as "not reflected", which every second
+            // terrain patch and all meshes have.
+            let has_odd_parity = [s00, s10, s01, s11]
+                .iter()
+                .any(|s| s.spare & spare_bits::PARITY_MASK == 1);
+            let mixed_reflection_terrain = has_reflection && has_odd_parity;
 
             let ctx = MaterialResolveCtx {
                 samples,
@@ -190,7 +195,6 @@ fn resolve_rows(
                 ctx.sy,
                 combined_spare,
                 elevation,
-                has_reflection,
                 use_auto_mat,
             );
 
@@ -467,7 +471,6 @@ fn apply_post_overlays(
     sy: i32,
     combined_spare: u8,
     elevation: u8,
-    has_reflection: bool,
     used_auto_mat: bool,
 ) -> OverlayResult {
     let mut result = OverlayResult::default();
@@ -488,22 +491,7 @@ fn apply_post_overlays(
         }
     }
 
-    if !used_auto_mat && !has_reflection && (elevation == 1 || elevation == 3) {
-        let silhouette_neighbors = [
-            sample_ref(samples, dw, sy + 1, sx),
-            sample_ref(samples, dw, sy + 1, sx + 1),
-            sample_ref(samples, dw, sy, sx),
-            sample_ref(samples, dw, sy, sx + 1),
-            sample_ref(samples, dw, sy - 1, sx),
-            sample_ref(samples, dw, sy - 1, sx + 1),
-        ];
-        if silhouette_neighbors
-            .iter()
-            .any(|sample| sample.is_none_or(is_clear))
-        {
-            return result;
-        }
-
+    if !used_auto_mat && (elevation == 1 || elevation == 3) {
         let z_hi =
             sample_height(samples, dw, sy + 1, sx) + sample_height(samples, dw, sy + 1, sx + 1);
         let z_lo = sample_height(samples, dw, sy, sx) + sample_height(samples, dw, sy, sx + 1);
@@ -552,14 +540,6 @@ fn sample_spare(samples: &[Sample], dw: i32, row: i32, col: i32) -> u8 {
     }
     let idx = (row * dw + col) as usize;
     samples.get(idx).map_or(0, |s| s.spare)
-}
-
-fn sample_ref(samples: &[Sample], dw: i32, row: i32, col: i32) -> Option<&Sample> {
-    if row < 0 || col < 0 {
-        return None;
-    }
-    let idx = (row * dw + col) as usize;
-    samples.get(idx)
 }
 
 fn sample_height(samples: &[Sample], dw: i32, row: i32, col: i32) -> f32 {

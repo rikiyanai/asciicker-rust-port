@@ -37,17 +37,7 @@ fn render(terrain: &RuntimeTerrain, camera: &GameCamera, cull: bool) -> (SampleB
     let mut patches = 0;
     terrain.query_visible(planes, |p| {
         patches += 1;
-        render_patch(
-            &mut buf.samples,
-            W,
-            H,
-            p,
-            p.x,
-            p.y,
-            camera,
-            Some(55.0),
-            true,
-        );
+        render_patch(&mut buf.samples, W, H, p, camera, Some(55.0));
     });
     (buf, patches)
 }

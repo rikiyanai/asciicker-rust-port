@@ -3,8 +3,8 @@
 //! Parses `.akm` files exported from Blender via the `io_asciicker` addon.
 //! The format is standard ASCII PLY with Asciicker-specific conventions:
 //! - Vertex properties: x, y, z, r, g, b, alpha (with normals/UVs skipped)
-//! - Face lines: `count v0 v1 v2 [visual]`
-//! - Negative vertex count marks a face as freestyle (wireframe)
+//! - Face lines: `count v0 v1 v2 [v3]`; quads become two triangles
+//! - Negative vertex count marks a face as freestyle (visible from both sides)
 //! - Two-vertex faces are parsed as edges
 
 use super::error::AssetError;
@@ -21,11 +21,11 @@ pub struct AkmVertex {
     pub alpha: u8,
 }
 
-/// A triangular face in an AKM mesh.
+/// A triangle of an AKM mesh. Polygons are split into fans of these.
 #[derive(Debug, Clone)]
 pub struct AkmFace {
     pub indices: [u32; 3],
-    pub visual: u32,
+    /// Visible from both sides. Marked by a negative vertex count.
     pub freestyle: bool,
 }
 
@@ -103,7 +103,6 @@ pub fn parse_akm(text: &str) -> Result<AkmMesh, AssetError> {
     let mut num_verts: usize = 0;
     let mut num_faces: usize = 0;
     let mut current_element = ' ';
-    let mut has_alpha = false;
 
     for line in &mut lines {
         let line = line.trim();
@@ -132,11 +131,7 @@ pub fn parse_akm(text: &str) -> Result<AkmMesh, AssetError> {
             // Property lines: "property <type> <name>"
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() >= 2 {
-                let code = property_code(parts[1]);
-                if code == PROP_ALPHA {
-                    has_alpha = true;
-                }
-                prop_types.push(code);
+                prop_types.push(property_code(parts[1]));
             }
         }
     }
@@ -152,10 +147,11 @@ pub fn parse_akm(text: &str) -> Result<AkmMesh, AssetError> {
         let mut x: f32 = 0.0;
         let mut y: f32 = 0.0;
         let mut z: f32 = 0.0;
-        let mut r: u8 = 0;
-        let mut g: u8 = 0;
-        let mut b: u8 = 0;
-        let mut alpha: u8 = if has_alpha { 0 } else { 255 };
+        // Meshes without vertex colors are white.
+        let mut r: u8 = 255;
+        let mut g: u8 = 255;
+        let mut b: u8 = 255;
+        let mut alpha: u8 = 255;
 
         for (i, &prop) in prop_types.iter().enumerate() {
             if i >= tokens.len() {
@@ -241,29 +237,24 @@ pub fn parse_akm(text: &str) -> Result<AkmMesh, AssetError> {
                 .parse()
                 .map_err(|e| AssetError::Parse(format!("bad edge v1: {e}")))?;
             edges.push(AkmEdge { v0, v1 });
-        } else if abs_count >= 3 && tokens.len() >= 4 {
-            // Triangle face
-            let i0: u32 = tokens[1]
-                .parse()
-                .map_err(|e| AssetError::Parse(format!("bad face i0: {e}")))?;
-            let i1: u32 = tokens[2]
-                .parse()
-                .map_err(|e| AssetError::Parse(format!("bad face i1: {e}")))?;
-            let i2: u32 = tokens[3]
-                .parse()
-                .map_err(|e| AssetError::Parse(format!("bad face i2: {e}")))?;
-
-            let visual: u32 = if tokens.len() >= 5 {
-                tokens[4].parse().unwrap_or(0)
-            } else {
-                0
-            };
-
-            faces.push(AkmFace {
-                indices: [i0, i1, i2],
-                visual,
-                freestyle,
-            });
+        } else if abs_count >= 3 {
+            let count = abs_count as usize;
+            let indices: Vec<u32> = tokens
+                .get(1..=count)
+                .ok_or_else(|| AssetError::Parse(format!("face has fewer than {count} indices")))?
+                .iter()
+                .map(|token| {
+                    token
+                        .parse()
+                        .map_err(|e| AssetError::Parse(format!("bad face index: {e}")))
+                })
+                .collect::<Result<_, _>>()?;
+            for pair in indices[1..].windows(2) {
+                faces.push(AkmFace {
+                    indices: [indices[0], pair[0], pair[1]],
+                    freestyle,
+                });
+            }
         }
     }
 
@@ -292,6 +283,26 @@ mod tests {
         assert_eq!(property_code("alpha"), PROP_ALPHA);
         assert_eq!(property_code("nx"), PROP_SKIP);
         assert_eq!(property_code("s"), PROP_SKIP);
+    }
+
+    #[test]
+    fn quads_become_two_triangles() {
+        let text = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\n\
+            property float y\nproperty float z\nelement face 2\n\
+            property list uchar uint vertex_indices\nend_header\n\
+            0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n-3 0 1 2\n";
+        let mesh = parse_akm(text).unwrap();
+        let faces: Vec<_> = mesh
+            .faces
+            .iter()
+            .map(|f| (f.indices, f.freestyle))
+            .collect();
+        assert_eq!(
+            faces,
+            [([0, 1, 2], false), ([0, 2, 3], false), ([0, 1, 2], true)]
+        );
+        let v = &mesh.vertices[0];
+        assert_eq!([v.r, v.g, v.b, v.alpha], [255; 4], "no color means white");
     }
 
     #[test]

@@ -82,8 +82,15 @@ pub struct GameCamera {
     /// The `add[3]` translation offset from C++.
     pub add: [f64; 3],
 
-    /// Light direction (unit vector). C++ `r->light[0..2]`.
-    /// Default: normalized (1,1,1) ≈ sun from northeast-above.
+    /// Whether `add` is rounded to whole cells, which keeps the picture from
+    /// shimmering while the camera moves without turning. C++ `int_flag`.
+    pub snap_to_cells: bool,
+
+    /// Position, yaw and buffer size of the previous `update`.
+    pub previous: Option<([f32; 3], f32, [f64; 2])>,
+
+    /// Light direction as the shaders use it. C++ `r->light[0..2]`: the game's
+    /// (1, 0, 1) divided by its squared length, so it is shorter than a unit vector.
     pub light_dir: [f32; 3],
 
     /// Ambient light factor (0.0 = no ambient, 1.0 = full ambient). C++ `r->light[3]`.
@@ -96,7 +103,7 @@ impl Default for GameCamera {
             pos: [0.0, 15.0, 0.0],
             yaw: 45.0,
             zoom: 1.0,
-            perspective: true,
+            perspective: false,
             scene_shift: [0, 0],
             focal: 0.0,
             view_tm: [0.0; 16],
@@ -107,11 +114,10 @@ impl Default for GameCamera {
             frustum_planes: Vec::new(),
             mul: [0.0; 6],
             add: [0.0; 3],
-            light_dir: {
-                let inv = 1.0_f32 / 3.0_f32.sqrt();
-                [inv, inv, inv]
-            },
-            light_ambient: 1.0,
+            snap_to_cells: true,
+            previous: None,
+            light_dir: [0.5, 0.0, 0.5],
+            light_ambient: 0.5,
         }
     }
 }
@@ -122,8 +128,8 @@ impl GameCamera {
     /// `dw` and `dh` are SAMPLE buffer dimensions (e.g., 484x274), NOT ASCII dimensions.
     /// This ports C++ render.cpp:2966-3034.
     pub fn update(&mut self, dw: f64, dh: f64) {
-        let zoom_scaled = self.zoom * DBL_SCALE;
-        let ds = 2.0 * zoom_scaled as f64 / VISUAL_CELLS as f64;
+        self.update_snapping([dw, dh]);
+        let ds = self.samples_per_unit();
 
         let a = (self.yaw as f64) * std::f64::consts::PI / 180.0;
         let sinyaw = a.sin();
@@ -169,9 +175,7 @@ impl GameCamera {
         self.mul[4] = 0.0;
         self.mul[5] = tm[9];
 
-        self.add[0] = tm[12];
-        self.add[1] = tm[13] + 0.5; // C++ adds 0.5 rounding offset
-        self.add[2] = tm[14];
+        self.add = self.screen_offset([tm[12], tm[13], tm[14]]);
 
         self.view_tm = tm;
 
@@ -201,6 +205,81 @@ impl GameCamera {
         self.view_ofs[1] = (dh as f32) / 2.0 + self.scene_shift[1] as f32 * 2.0;
     }
 
+    /// Samples per render-space unit. C++ `ds`.
+    fn samples_per_unit(&self) -> f64 {
+        (2.0 * (self.zoom * DBL_SCALE) / VISUAL_CELLS as f32) as f64
+    }
+
+    /// Decide whether this frame snaps to whole cells, as C++ `Render` does:
+    /// moving turns snapping on, turning turns it off, otherwise it stays.
+    fn update_snapping(&mut self, size: [f64; 2]) {
+        match self.previous {
+            Some((pos, yaw, previous_size)) if previous_size == size => {
+                if pos != self.pos {
+                    self.snap_to_cells = true;
+                }
+                if yaw != self.yaw {
+                    self.snap_to_cells = false;
+                }
+            }
+            _ => self.snap_to_cells = true,
+        }
+        if self.perspective {
+            self.snap_to_cells = false;
+        }
+        self.previous = Some((self.pos, self.yaw, size));
+    }
+
+    /// The projection offset for a view translation, snapped to cells if needed.
+    fn screen_offset(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        let y = y + 0.5;
+        if self.snap_to_cells {
+            // Two samples per cell: round down to an even sample.
+            let snap = |v: f64| ((v + 0.5).floor() as i32 & !1) as f64;
+            [snap(x), snap(y), z]
+        } else {
+            [x, y, z]
+        }
+    }
+
+    /// Distance of a render-space point along the view direction, in focal lengths.
+    pub fn view_distance(&self, world: [f64; 3]) -> f32 {
+        (world[0] as f32 - self.view_pos[0]) * self.view_dir[0]
+            + (world[1] as f32 - self.view_pos[1]) * self.view_dir[1]
+            + (world[2] as f32 - self.view_pos[2]) * self.view_dir[2]
+    }
+
+    /// Project a render-space point to unrounded sample coordinates.
+    /// `None` if it is behind a perspective camera.
+    pub fn project_point(&self, world: [f64; 3]) -> Option<[f32; 2]> {
+        let [wx, wy, wz] = world;
+        let sample = [
+            self.mul[0] * wx + self.mul[2] * wy + self.add[0],
+            self.mul[1] * wx + self.mul[3] * wy + self.mul[5] * wz + self.add[1],
+        ];
+        if !self.perspective {
+            return Some(sample.map(|v| v as f32));
+        }
+        let dist = self.view_distance(world);
+        (dist > 0.0).then(|| {
+            std::array::from_fn(|i| {
+                let ofs = self.view_ofs[i];
+                (sample[i] - ofs as f64) as f32 / dist + ofs
+            })
+        })
+    }
+
+    /// The height at which water is drawn: `water_z` rounded down so that its
+    /// mirror image always moves by whole samples. Port of the C++ "water
+    /// integerificator".
+    pub fn water_surface(&self, water_z: f32) -> f32 {
+        if !water_z.is_finite() {
+            return water_z;
+        }
+        let step = HEIGHT_SCALE as f64 / (4.0 * self.samples_per_unit() * COS30);
+        ((water_z as f64 / step).floor() * step) as f32
+    }
+
     /// Extract frustum planes from the current camera state.
     ///
     /// Derives planes from focus_node and screen corners transformed through
@@ -214,7 +293,40 @@ impl GameCamera {
         let sinyaw = a.sin();
         let cosyaw = a.cos();
 
-        self.extract_perspective_frustum(dw, dh, sinyaw, cosyaw);
+        if self.perspective {
+            self.extract_perspective_frustum(dw, dh, sinyaw, cosyaw);
+        } else {
+            self.extract_parallel_frustum(dw, dh);
+        }
+    }
+
+    /// Parallel-projection frustum: the screen borders, extruded along the view.
+    /// They are linear in world space, so they are read off the view matrix.
+    fn extract_parallel_frustum(&mut self, dw: f64, dh: f64) {
+        let hc = HEIGHT_CELLS as f64;
+        // Room for rounding and cell snapping.
+        let margin = 4.0;
+        for (axis, size) in [(0, dw), (1, dh)] {
+            let tm = &self.view_tm;
+            let [x, y, z, w] = [
+                tm[axis] * hc,
+                tm[4 + axis] * hc,
+                tm[8 + axis],
+                tm[12 + axis],
+            ];
+            self.frustum_planes.push([x, y, z, w + margin]);
+            self.frustum_planes.push([-x, -y, -z, size + margin - w]);
+        }
+    }
+
+    /// The frustum planes plus one that drops everything below the water surface,
+    /// which neither the normal nor the mirrored pass can show.
+    pub fn planes_above_water(&self, water_z: f32) -> Vec<[f64; 4]> {
+        let mut planes = self.frustum_planes.clone();
+        if water_z.is_finite() {
+            planes.push([0.0, 0.0, 1.0, 1.0 - water_z as f64]);
+        }
+        planes
     }
 
     /// This camera with the world mirrored about the water plane (`z' = 2 * water_z - z`).
@@ -230,8 +342,8 @@ impl GameCamera {
         camera.view_tm[13] += 2.0 * water_z * screen_y_per_z;
         camera.view_tm[14] = 2.0 * water_z;
         camera.mul[5] = -screen_y_per_z;
-        camera.add[1] += 2.0 * water_z * screen_y_per_z;
-        camera.add[2] = 2.0 * water_z;
+        let tm = &camera.view_tm;
+        camera.add = camera.screen_offset([tm[12], tm[13], tm[14]]);
         for plane in &mut camera.frustum_planes {
             plane[3] += 2.0 * water_z * plane[2];
             plane[2] = -plane[2];

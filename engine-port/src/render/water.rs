@@ -9,16 +9,14 @@
 //! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to all water
 //!   cells in the resolve buffer (xterm-256 palette domain).
 
-use std::sync::OnceLock;
-
-use noise::{Fbm, MultiFractal, NoiseFn, Perlin}; // MultiFractal provides set_octaves()
-
 use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, debug_flags};
+use crate::render::math::mat4_mul_vec4;
 use crate::render::mesh_shader::render_meshes;
 use crate::render::parallel::par_rows2;
-use crate::render::sample_buffer::{Sample, SampleBuffer};
+use crate::render::perlin::octave_noise;
+use crate::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
 use crate::render::terrain_shader::render_patches;
 use crate::render::types::AnsiCell;
 use crate::terrain::RuntimeTerrain;
@@ -43,7 +41,8 @@ pub fn render_water_reflections(
     let camera = camera.reflected(water_z);
 
     let mut patches = Vec::new();
-    terrain.query_visible(&camera.frustum_planes, |patch| patches.push(patch));
+    let planes = camera.planes_above_water(water_z);
+    terrain.query_visible(&planes, |patch| patches.push(patch));
     render_patches(
         &mut sample_buffer.samples,
         size[0],
@@ -56,7 +55,7 @@ pub fn render_water_reflections(
 
     let camera_pos = camera.pos.map(f64::from);
     let meshes: Vec<_> = world
-        .query_visible(&camera.frustum_planes, camera_pos)
+        .query_visible(&planes, camera_pos)
         .into_iter()
         .filter_map(|visible| {
             let VisibleInstance::Mesh(id) = visible else {
@@ -77,6 +76,9 @@ pub fn render_water_reflections(
         true,
     );
 }
+
+/// How fast the noise evolves. C++ advances it by 0.02 per 16666 microseconds.
+const NOISE_PER_SECOND: f64 = 0.02 / 0.016666;
 
 /// Animate the water surface with Perlin noise color shifts.
 ///
@@ -101,10 +103,8 @@ pub fn apply_water_ripple_pass(
     time: f32,
     debug_cells: &mut [RenderDebugCell],
 ) {
-    // Building the noise tables costs more than a row of cells: keep them.
-    static NOISE: OnceLock<Fbm<Perlin>> = OnceLock::new();
-    let fbm = NOISE.get_or_init(|| Fbm::<Perlin>::default().set_octaves(4));
     let surface = WaterPlane::new(camera, water_z);
+    let time = time as f64 * NOISE_PER_SECOND;
     let grid_w = grid_w as usize;
     let sample_w = 2 * grid_w + 4;
     par_rows2(cells, debug_cells, grid_w, 4, |first_row, cells, debug| {
@@ -113,14 +113,18 @@ pub fn apply_water_ripple_pass(
             // Skip the 2-sample border
             let corner = (2 + 2 * cy) * sample_w + 2 + 2 * cx;
             let block = [corner, corner + 1, corner + sample_w, corner + sample_w + 1];
-            if !block.iter().all(|&i| samples[i].height < water_z) {
+            if !block.iter().all(|&i| samples[i].height < water_z)
+                || block
+                    .iter()
+                    .any(|&i| samples[i].spare & spare_bits::WIREFRAME != 0)
+            {
                 continue;
             }
-            let Some([x, y]) = surface.unproject([2 * cx, 2 * cy].map(|v| v as f64)) else {
+            let Some([x, y]) = surface.unproject([2 * cx, 2 * cy].map(|v| v as f32)) else {
+                cell.gl = b' '; // beyond the horizon
                 continue;
             };
-            let noise = fbm.get([x * 0.05, y * 0.05, time as f64]);
-            if ripple_cell(cell, (noise + 1.0) * 0.5) {
+            if ripple_cell(cell, octave_noise([x * 0.05, y * 0.05, time])) {
                 debug.flags |= debug_flags::APPLIED_RIPPLE;
             }
         }
@@ -128,52 +132,74 @@ pub fn apply_water_ripple_pass(
 }
 
 /// Maps screen positions back onto the water plane, in render-space units.
-struct WaterPlane {
-    /// Solves `transform_vertex_perspective` for x and y at a fixed z.
-    mul: [f64; 4],
-    add: [f64; 2],
-    view_pos: [f64; 2],
-    view_dir: [f64; 2],
-    view_ofs: [f64; 2],
+///
+/// Uses the formulas and single precision of the C++ resolve stage: waves have hard
+/// edges, so rounding decides on which side a cell falls.
+enum WaterPlane {
+    Parallel {
+        inv_tm: [f64; 16],
+        water_z: f64,
+    },
+    Perspective {
+        view_ofs: [f32; 2],
+        /// Coefficients of x, y and 1.
+        x: [f32; 3],
+        y: [f32; 3],
+        w: [f32; 3],
+    },
 }
 
 impl WaterPlane {
     fn new(camera: &GameCamera, water_z: f32) -> Self {
-        let ofs = camera.view_ofs.map(f64::from);
-        Self {
-            mul: [camera.mul[0], camera.mul[1], camera.mul[2], camera.mul[3]],
-            add: [
-                camera.add[0] - ofs[0],
-                camera.add[1] - ofs[1] + camera.mul[5] * water_z as f64,
-            ],
-            view_pos: [camera.view_pos[0] as f64, camera.view_pos[1] as f64],
-            view_dir: [camera.view_dir[0] as f64, camera.view_dir[1] as f64],
-            view_ofs: [ofs[0], ofs[1]],
+        let water_z = water_z as f64;
+        if !camera.perspective {
+            return Self::Parallel {
+                inv_tm: camera.inv_tm,
+                water_z,
+            };
+        }
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| camera.mul[i]);
+        let [px, py] = [camera.view_pos[0], camera.view_pos[1]].map(f64::from);
+        let [dx, dy] = [camera.view_dir[0], camera.view_dir[1]].map(f64::from);
+        let [ox, oy] = camera.view_ofs.map(f64::from);
+        // Screen offset of the plane, relative to the vanishing point.
+        let tx = camera.view_tm[12] - ox;
+        let ty = camera.view_tm[13] + camera.mul[5] * water_z - oy;
+        let single = |row: [f64; 3]| row.map(|v| v as f32);
+        Self::Perspective {
+            view_ofs: camera.view_ofs,
+            x: single([
+                px * d * dx + dy * (py * d + ty),
+                -(px * c * dx + dy * (py * c + tx)),
+                d * tx - c * ty,
+            ]),
+            y: single([
+                -(py * b * dy + dx * (px * b + ty)),
+                py * a * dy + dx * (px * a + tx),
+                a * ty - b * tx,
+            ]),
+            w: single([dx * d - dy * b, dy * a - dx * c, b * c - a * d]),
         }
     }
 
     /// `None` if the view ray through `screen` misses the plane in front of the camera.
-    fn unproject(&self, screen: [f64; 2]) -> Option<[f64; 2]> {
-        // Projection: (screen - ofs) * dist = mul * (x, y) + add,
-        // with dist = view_dir . ((x, y) - view_pos). Linear in x and y.
-        let s = [screen[0] - self.view_ofs[0], screen[1] - self.view_ofs[1]];
-        let [dx, dy] = self.view_dir;
-        let a = self.mul[0] - s[0] * dx;
-        let b = self.mul[2] - s[0] * dy;
-        let c = self.mul[1] - s[1] * dx;
-        let d = self.mul[3] - s[1] * dy;
-        let dist_at_origin = -(dx * self.view_pos[0] + dy * self.view_pos[1]);
-        let right = [
-            s[0] * dist_at_origin - self.add[0],
-            s[1] * dist_at_origin - self.add[1],
-        ];
-        let det = a * d - b * c;
-        if det.abs() < 1e-12 {
-            return None;
+    fn unproject(&self, screen: [f32; 2]) -> Option<[f64; 2]> {
+        match self {
+            Self::Parallel { inv_tm, water_z } => {
+                let [sx, sy] = screen.map(f64::from);
+                let world = mat4_mul_vec4(inv_tm, [sx, sy, *water_z, 1.0]);
+                Some([world[0].round(), world[1].round()])
+            }
+            Self::Perspective { view_ofs, x, y, w } => {
+                let (sx, sy) = (screen[0] - view_ofs[0], screen[1] - view_ofs[1]);
+                let w = sx * w[0] + sy * w[1] + w[2];
+                if w >= 0.0 {
+                    return None;
+                }
+                let scale = 1.0 / w;
+                Some([x, y].map(|row| (scale * (row[2] + row[0] * sx + row[1] * sy)) as f64))
+            }
         }
-        let x = (right[0] * d - b * right[1]) / det;
-        let y = (a * right[1] - c * right[0]) / det;
-        (dx * x + dy * y + dist_at_origin > 0.0).then_some([x, y])
     }
 }
 
@@ -219,7 +245,7 @@ fn ripple_cell(cell: &mut AnsiCell, noise: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::math::transform_vertex_perspective;
+    use crate::render::math::project_vertex;
 
     const WATER_Z: f32 = 55.0;
     const SIZE: [i32; 2] = [484, 274];
@@ -250,9 +276,8 @@ mod tests {
             let camera = camera(yaw);
             let mirrored = camera.reflected(WATER_Z);
             for z in [55.0, 80.0, 300.0] {
-                let project = |camera, z| {
-                    transform_vertex_perspective([40.0, 10.0, z], camera, SIZE[0], SIZE[1]).unwrap()
-                };
+                let project =
+                    |camera, z| project_vertex([40.0, 10.0, z], camera, SIZE[0], SIZE[1]).unwrap();
                 let reflected = project(&mirrored, z);
                 let expected = project(&camera, 2.0 * WATER_Z as f64 - z);
                 // One pixel of slack: both sides round after floating-point work.
@@ -286,9 +311,9 @@ mod tests {
         let plane = WaterPlane::new(&camera, WATER_Z);
         for point in [[60.0, -20.0], [0.0, 0.0], [-90.0, 45.0]] {
             let world = [point[0], point[1], WATER_Z as f64];
-            let screen = transform_vertex_perspective(world, &camera, SIZE[0], SIZE[1]).unwrap();
+            let screen = project_vertex(world, &camera, SIZE[0], SIZE[1]).unwrap();
             let back = plane
-                .unproject([screen[0] as f64, screen[1] as f64])
+                .unproject([screen[0] as f32, screen[1] as f32])
                 .unwrap();
             // Screen coordinates are rounded to whole samples.
             assert!((back[0] - point[0]).abs() < 4.0, "{back:?} vs {point:?}");

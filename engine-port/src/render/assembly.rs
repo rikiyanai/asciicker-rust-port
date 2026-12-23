@@ -21,7 +21,7 @@ use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::asset_loader::bevy_loaders::A3dFile;
 use crate::render::material::{MatCell as RenderMatCell, Material};
 use crate::terrain::RuntimeTerrain;
-use crate::terrain::shadow::{default_light_dir, update_terrain_dark};
+use crate::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use crate::world::RuntimeWorld;
 use crate::world::instance::RuntimeInstance;
 
@@ -150,15 +150,6 @@ pub fn a3d_assembly_system(
     let patch_count = built_terrain.patch_count;
     *runtime_terrain = built_terrain;
 
-    // (a.2) Compute terrain shadows (load-time precomputation, NOT per-frame).
-    // P5-004 FIX: Shadow call site added by Plan 05-06.
-    // P5-128 FIX: Inserted AFTER build_from_parsed, BEFORE RuntimeMaterials insert.
-    update_terrain_dark(&mut runtime_terrain, default_light_dir());
-    info!(
-        "Terrain shadow computation complete ({} patches)",
-        patch_count
-    );
-
     // (b) Build RuntimeWorld
     let built_world = RuntimeWorld::build_from_parsed(world, Some(&asset_server));
     let instance_count = built_world.instances.len();
@@ -176,6 +167,14 @@ pub fn a3d_assembly_system(
         }
     }
     *runtime_world = built_world;
+
+    // Mesh shadows follow in `poll_akm_meshes`.
+    update_terrain_dark(
+        &mut runtime_terrain,
+        &runtime_world,
+        &mesh_registry.loaded,
+        LIGHT_DIR,
+    );
 
     // (c) Extract MaterialTable and insert as standalone Resource
     let materials = convert_material_table(mat_table);
@@ -198,12 +197,14 @@ pub fn a3d_assembly_system(
 /// into `MeshRegistry.loaded` for the render pipeline to consume.
 ///
 /// Runs each frame until no mesh is pending. World instances get their real
-/// bounds as their meshes arrive. Meshes that fail to load are dropped.
+/// bounds as their meshes arrive. Meshes that fail to load are dropped. Once
+/// none is pending, terrain shadows are recomputed with all meshes in place.
 pub fn poll_akm_meshes(
     mut mesh_registry: ResMut<MeshRegistry>,
     akm_assets: Res<Assets<AkmMesh>>,
     asset_server: Option<Res<AssetServer>>,
     mut runtime_world: ResMut<RuntimeWorld>,
+    mut runtime_terrain: ResMut<RuntimeTerrain>,
 ) {
     if mesh_registry.meshes.is_empty() {
         return;
@@ -233,6 +234,16 @@ pub fn poll_akm_meshes(
     });
     if registry.loaded.len() != loaded_before {
         runtime_world.fit_mesh_bounds(&registry.loaded);
+    }
+    if registry.meshes.is_empty() {
+        let started = std::time::Instant::now();
+        update_terrain_dark(
+            &mut runtime_terrain,
+            &runtime_world,
+            &registry.loaded,
+            LIGHT_DIR,
+        );
+        info!("Terrain shadows computed in {:?}", started.elapsed());
     }
 }
 

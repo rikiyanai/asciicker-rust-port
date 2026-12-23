@@ -6,22 +6,13 @@ use super::sample_buffer::Sample;
 // RasterShader trait
 // ---------------------------------------------------------------------------
 
-/// Trait for shader dispatch during triangle rasterization.
+/// Receives the fragments of a rasterized triangle.
 ///
-/// Uses `impl RasterShader` (static dispatch / monomorphization) rather than
-/// `dyn RasterShader` to match C++ template inlining for zero-cost dispatch.
-///
-/// Matches C++ `Shader::Blend(Sample* s, float z, float nbc[3])` from
-/// render.cpp:404-557.
-pub trait RasterShader {
-    /// Blend a fragment into the sample at the given depth and barycentric
-    /// coordinates. Called for every pixel inside the triangle.
-    ///
-    /// # Arguments
-    /// * `sample` - Mutable reference to the sample buffer cell
-    /// * `z` - Interpolated depth at this pixel
-    /// * `bc` - Normalized barycentric coordinates [w0, w1, w2], summing to ~1.0
-    fn blend(&self, sample: &mut Sample, z: f32, bc: [f32; 3]);
+/// Static dispatch, like the C++ `Shader::BlendVR` template parameter. `N` values
+/// are interpolated across the triangle; the first one is the depth.
+pub trait RasterShader<const N: usize> {
+    /// Blend one fragment into `sample`. `vary[0]` is its depth.
+    fn blend(&self, sample: &mut Sample, vary: &[f32; N]);
 }
 
 // ---------------------------------------------------------------------------
@@ -49,37 +40,30 @@ fn bc_p(a: &[i32; 4], b: &[i32; 4], cx: i32, cy: i32) -> i32 {
 // Triangle rasterizer
 // ---------------------------------------------------------------------------
 
-/// Barycentric triangle rasterizer with shader-driven blending.
+/// Triangles at least this large (in `bc_a` units) are dropped, as in C++.
+const MAX_AREA: i32 = 0x10000;
+
+/// Below this area, values are interpolated per pixel instead of by gradient.
+const GRADIENT_MIN_AREA: i32 = 64;
+
+/// Rasterize the part of a triangle that lies in the screen rows `rows`.
 ///
-/// Accepts any `impl RasterShader` for zero-cost static dispatch.
-/// Handles both CCW and CW (double-sided) winding. Matches C++
-/// render.cpp:404-557.
+/// Port of C++ `RasterizeVarying`; float operations are in the same order, so
+/// results match it exactly, whichever rows are drawn.
 ///
 /// # Arguments
-/// * `buf` - Flat sample buffer slice (row-major, w*h elements)
+/// * `buf` - Samples of those rows only (row-major)
 /// * `w` - Buffer width in samples
-/// * `h` - Buffer height in samples
-/// * `shader` - Shader providing the `blend` method for each pixel
 /// * `v` - Three vertices, each `[x, y, z, cull_flags]` in sample-buffer coords
+/// * `varying` - Values to interpolate, per vertex; the first is the depth
 /// * `double_sided` - If true, CW winding triangles are also rasterized
-pub fn rasterize(
-    buf: &mut [Sample],
-    w: i32,
-    h: i32,
-    shader: &impl RasterShader,
-    v: [&[i32; 4]; 3],
-    double_sided: bool,
-) {
-    rasterize_rows(buf, w, 0..h, shader, v, double_sided);
-}
-
-/// [`rasterize`] restricted to the screen rows in `rows`; `buf` holds only those.
-pub fn rasterize_rows(
+pub fn rasterize_rows<const N: usize>(
     buf: &mut [Sample],
     w: i32,
     rows: Range<i32>,
-    shader: &impl RasterShader,
+    shader: &impl RasterShader<N>,
     v: [&[i32; 4]; 3],
+    varying: &[[f32; N]; 3],
     double_sided: bool,
 ) {
     // Cull check: if all 3 vertices share a common cull bit, skip.
@@ -87,163 +71,91 @@ pub fn rasterize_rows(
         return;
     }
 
+    let left = 0.max(v[0][0].min(v[1][0]).min(v[2][0]));
+    let right = w.min(v[0][0].max(v[1][0]).max(v[2][0]));
+    let bottom = rows.start.max(v[0][1].min(v[1][1]).min(v[2][1]));
+    let top = rows.end.min(v[0][1].max(v[1][1]).max(v[2][1]));
+    if left >= right || bottom >= top {
+        return;
+    }
+
     let area = bc_a(v[0], v[1], v[2]);
-
-    if area > 0 {
-        // CCW winding
-        if area >= 0x10000 {
-            return; // degenerate (too large)
-        }
-        rasterize_ccw(buf, w, rows, shader, v, area);
-    } else if area < 0 && double_sided {
-        // CW winding (only when double-sided)
-        if area <= -0x10000 {
-            return; // degenerate
-        }
-        rasterize_cw(buf, w, rows, shader, v, area);
-    }
-    // area == 0: degenerate (zero-area), skip
-}
-
-/// Rasterize a CCW-wound triangle (area > 0).
-///
-/// All three edge functions must be positive for interior pixels.
-/// Tie-breaking: if bc[i] == 0, skip if edge goes left-to-right
-/// (matching C++ render.cpp:478-483).
-fn rasterize_ccw(
-    buf: &mut [Sample],
-    w: i32,
-    rows: Range<i32>,
-    shader: &impl RasterShader,
-    v: [&[i32; 4]; 3],
-    area: i32,
-) {
-    let normalizer = (1.0_f32 - f32::EPSILON) / area as f32;
-
-    // Bounding box clamped to buffer
-    let left = 0.max(v[0][0].min(v[1][0]).min(v[2][0]));
-    let right = w.min(v[0][0].max(v[1][0]).max(v[2][0]));
-    let bottom = rows.start.max(v[0][1].min(v[1][1]).min(v[2][1]));
-    let top = rows.end.min(v[0][1].max(v[1][1]).max(v[2][1]));
-
-    if left >= right || bottom >= top {
+    if area == 0 || area.abs() >= MAX_AREA || (area < 0 && !double_sided) {
         return;
     }
-
     // Edge functions are linear, so step them instead of re-evaluating per pixel.
+    // With the winding factored out they are non-negative inside the triangle.
+    let winding = area.signum();
     let edges = [(v[1], v[2]), (v[2], v[0]), (v[0], v[1])];
-    let step_x = edges.map(|(a, b)| -2 * (b[1] - a[1]));
-    let step_y = edges.map(|(a, b)| 2 * (b[0] - a[0]));
-    let mut row = edges.map(|(a, b)| bc_p(a, b, left, bottom));
+    let step_x = edges.map(|(a, b)| -2 * winding * (b[1] - a[1]));
+    let step_y = edges.map(|(a, b)| 2 * winding * (b[0] - a[0]));
+    let mut row_edge = edges.map(|(a, b)| winding * bc_p(a, b, left, bottom));
+    // Pixels exactly on an edge belong to only one of the two triangles sharing it.
+    let edge_excluded = edges.map(|(a, b)| a[0] <= b[0]);
+
+    let normalizer = (1.0_f32 - f32::EPSILON) / area.abs() as f32;
+    let small = area.abs() < GRADIENT_MIN_AREA;
+    let gradients = Gradients::new(v, varying, area);
 
     for y in bottom..top {
-        let mut next = row;
+        let mut edge = row_edge;
         for i in 0..3 {
-            row[i] = row[i].wrapping_add(step_y[i]);
+            row_edge[i] = row_edge[i].wrapping_add(step_y[i]);
         }
-        for x in left..right {
-            let [bc0, bc1, bc2] = next;
+        let mut vary = gradients.at(left, y);
+        let first = (w * (y - rows.start) + left) as usize;
+        for sample in &mut buf[first..first + (right - left) as usize] {
+            let bc = edge;
             for i in 0..3 {
-                next[i] = next[i].wrapping_add(step_x[i]);
+                edge[i] = edge[i].wrapping_add(step_x[i]);
             }
-
-            // All must be non-negative for CCW interior
-            if bc0 < 0 || bc1 < 0 || bc2 < 0 {
-                continue;
+            let inside = (0..3).all(|i| bc[i] > 0 || (bc[i] == 0 && !edge_excluded[i]));
+            if inside && small {
+                let nbc = bc.map(|bc| bc as f32 * normalizer);
+                shader.blend(
+                    sample,
+                    &std::array::from_fn(|i| {
+                        nbc[0] * varying[0][i] + nbc[1] * varying[1][i] + nbc[2] * varying[2][i]
+                    }),
+                );
+            } else if inside {
+                shader.blend(sample, &vary);
             }
-
-            // Tie-breaking: skip if pixel lies exactly on an edge and the
-            // edge direction goes left-to-right (matching C++ render.cpp:478-483).
-            if (bc0 == 0 && v[1][0] <= v[2][0])
-                || (bc1 == 0 && v[2][0] <= v[0][0])
-                || (bc2 == 0 && v[0][0] <= v[1][0])
-            {
-                continue;
+            for (value, step) in vary.iter_mut().zip(&gradients.x) {
+                *value += step;
             }
-
-            // Normalize barycentrics to [0, 1]
-            let nbc = [
-                bc0 as f32 * normalizer,
-                bc1 as f32 * normalizer,
-                bc2 as f32 * normalizer,
-            ];
-
-            // Interpolate depth
-            let z = nbc[0] * v[0][2] as f32 + nbc[1] * v[1][2] as f32 + nbc[2] * v[2][2] as f32;
-
-            let idx = (w * (y - rows.start) + x) as usize;
-            shader.blend(&mut buf[idx], z, nbc);
         }
     }
 }
 
-/// Rasterize a CW-wound triangle (area < 0, double-sided only).
-///
-/// All three edge functions must be non-positive for interior pixels.
-/// Tie-breaking mirrors CCW case (matching C++ render.cpp:534-537).
-fn rasterize_cw(
-    buf: &mut [Sample],
-    w: i32,
-    rows: Range<i32>,
-    shader: &impl RasterShader,
-    v: [&[i32; 4]; 3],
-    area: i32,
-) {
-    let normalizer = (1.0_f32 - f32::EPSILON) / area as f32;
+/// Interpolated values as linear functions of the screen position.
+struct Gradients<const N: usize> {
+    origin: [f32; N],
+    x: [f32; N],
+    y: [f32; N],
+}
 
-    // Bounding box clamped to buffer
-    let left = 0.max(v[0][0].min(v[1][0]).min(v[2][0]));
-    let right = w.min(v[0][0].max(v[1][0]).max(v[2][0]));
-    let bottom = rows.start.max(v[0][1].min(v[1][1]).min(v[2][1]));
-    let top = rows.end.min(v[0][1].max(v[1][1]).max(v[2][1]));
-
-    if left >= right || bottom >= top {
-        return;
+impl<const N: usize> Gradients<N> {
+    fn new(v: [&[i32; 4]; 3], varying: &[[f32; N]; 3], area: i32) -> Self {
+        let inv_area = 2.0 / area as f32;
+        let edge = |i: usize, axis: usize| (v[i][axis] - v[0][axis]) as f32;
+        let (e01x, e01y, e02x, e02y) = (edge(1, 0), edge(1, 1), edge(2, 0), edge(2, 1));
+        let d = |i: usize, value: usize| varying[i][value] - varying[0][value];
+        let x = std::array::from_fn(|i| (d(1, i) * e02y - d(2, i) * e01y) * inv_area);
+        let y = std::array::from_fn(|i| (d(2, i) * e01x - d(1, i) * e02x) * inv_area);
+        Self {
+            origin: std::array::from_fn(|i| {
+                varying[0][i] - v[0][0] as f32 * x[i] - v[0][1] as f32 * y[i]
+            }),
+            x,
+            y,
+        }
     }
 
-    // Edge functions are linear, so step them instead of re-evaluating per pixel.
-    let edges = [(v[1], v[2]), (v[2], v[0]), (v[0], v[1])];
-    let step_x = edges.map(|(a, b)| -2 * (b[1] - a[1]));
-    let step_y = edges.map(|(a, b)| 2 * (b[0] - a[0]));
-    let mut row = edges.map(|(a, b)| bc_p(a, b, left, bottom));
-
-    for y in bottom..top {
-        let mut next = row;
-        for i in 0..3 {
-            row[i] = row[i].wrapping_add(step_y[i]);
-        }
-        for x in left..right {
-            let [bc0, bc1, bc2] = next;
-            for i in 0..3 {
-                next[i] = next[i].wrapping_add(step_x[i]);
-            }
-
-            // All must be non-positive for CW interior
-            if bc0 > 0 || bc1 > 0 || bc2 > 0 {
-                continue;
-            }
-
-            // Tie-breaking (same rule as CCW, matching C++ render.cpp:534-537)
-            if (bc0 == 0 && v[1][0] <= v[2][0])
-                || (bc1 == 0 && v[2][0] <= v[0][0])
-                || (bc2 == 0 && v[0][0] <= v[1][0])
-            {
-                continue;
-            }
-
-            // Normalize barycentrics (area is negative, so nbc values are positive)
-            let nbc = [
-                bc0 as f32 * normalizer,
-                bc1 as f32 * normalizer,
-                bc2 as f32 * normalizer,
-            ];
-
-            // Interpolate depth
-            let z = nbc[0] * v[0][2] as f32 + nbc[1] * v[1][2] as f32 + nbc[2] * v[2][2] as f32;
-
-            let idx = (w * (y - rows.start) + x) as usize;
-            shader.blend(&mut buf[idx], z, nbc);
-        }
+    /// Values at the center of pixel `(x, y)`.
+    fn at(&self, x: i32, y: i32) -> [f32; N] {
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        std::array::from_fn(|i| self.origin[i] + x * self.x[i] + y * self.y[i])
     }
 }
 
@@ -364,13 +276,55 @@ mod tests {
         spare: u8,
     }
 
-    impl RasterShader for FlatShader {
-        fn blend(&self, sample: &mut Sample, z: f32, _bc: [f32; 3]) {
+    impl RasterShader<1> for FlatShader {
+        fn blend(&self, sample: &mut Sample, &[z]: &[f32; 1]) {
             if sample.height < z || sample.height == Sample::CLEAR_HEIGHT {
                 sample.visual = self.visual;
                 sample.diffuse = self.diffuse;
                 sample.spare = self.spare;
                 sample.height = z;
+            }
+        }
+    }
+
+    /// Rasterize a triangle that only interpolates its depth.
+    fn rasterize(
+        buf: &mut [Sample],
+        w: i32,
+        h: i32,
+        shader: &impl RasterShader<1>,
+        v: [&[i32; 4]; 3],
+        double_sided: bool,
+    ) {
+        let depth = v.map(|v| [v[2] as f32]);
+        rasterize_rows(buf, w, 0..h, shader, v, &depth, double_sided);
+    }
+
+    #[test]
+    fn varyings_are_interpolated_linearly() {
+        struct Record;
+        impl RasterShader<3> for Record {
+            fn blend(&self, sample: &mut Sample, &[z, u, v]: &[f32; 3]) {
+                sample.height = z;
+                sample.visual = u.round() as u16;
+                sample.diffuse = v.round() as u8;
+            }
+        }
+        let (w, h) = (32, 32);
+        // One triangle above and one below the gradient size limit, both windings.
+        for size in [4, 24] {
+            for order in [[0, 1, 2], [0, 2, 1]] {
+                let v = [[0, 0, 100, 0], [size, 0, 100, 0], [0, size, 100, 0]];
+                let varying = [[100.0, 0.0, 0.0], [100.0, 160.0, 0.0], [100.0, 0.0, 160.0]];
+                let mut buf = make_buf(w, h);
+                let v = order.map(|i| &v[i]);
+                let varying = order.map(|i| varying[i]);
+                rasterize_rows(&mut buf, w, 0..h, &Record, v, &varying, true);
+                let sample = buf[(w + 1) as usize]; // pixel center (1.5, 1.5)
+                let expected = 160.0 * 1.5 / size as f32;
+                assert!((sample.height - 100.0).abs() < 0.01);
+                assert!((sample.visual as f32 - expected).abs() <= 1.0);
+                assert!((sample.diffuse as f32 - expected).abs() <= 1.0);
             }
         }
     }
@@ -752,8 +706,8 @@ mod tests {
         // Counter to track how many times each pixel is blended.
         // We'll use visual field as a counter.
         struct CountShader;
-        impl RasterShader for CountShader {
-            fn blend(&self, sample: &mut Sample, _z: f32, _bc: [f32; 3]) {
+        impl RasterShader<1> for CountShader {
+            fn blend(&self, sample: &mut Sample, _vary: &[f32; 1]) {
                 // Increment visual as a draw counter
                 sample.visual = sample.visual.wrapping_add(1);
             }

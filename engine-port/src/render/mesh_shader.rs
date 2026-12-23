@@ -1,295 +1,297 @@
-//! Mesh shader: rasterizes mesh instance triangles into SampleBuffer.
+//! Mesh pass: rasterizes AKM mesh instances into the SampleBuffer.
 //!
-//! Ports the C++ `RenderFace` logic. MeshShader implements `RasterShader`
-//! and writes RGB555 colors with `spare = MESH_FLAG` so that the resolve
-//! stage takes the auto_mat path.
+//! Port of C++ `Renderer::RenderFace` and `RenderMesh` (render_world_pass.cpp).
+//! Samples hold the interpolated vertex color as RGB555 and `MESH_FLAG`, which
+//! sends them down the auto-material path of the resolve stage.
 
 use std::ops::Range;
 
-use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex};
+use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::render::camera::GameCamera;
-use crate::render::math::transform_vertex_perspective;
+use crate::render::math::cull_flags;
 use crate::render::parallel::{par_fill_cells, par_rows};
 use crate::render::quantize::{pack_rgb555, rgb8_to_rgb5};
 use crate::render::rasterizer::{RasterShader, bresenham_rows, rasterize_rows};
 use crate::render::sample_buffer::{Sample, spare_bits};
 
-/// Mesh shader implementing `RasterShader` for mesh face triangles.
-///
-/// Writes packed RGB555 color into `sample.visual` and sets
-/// `spare = MESH_FLAG`, directing the resolve stage to the auto_mat path.
-pub struct MeshShader {
-    /// Per-face color packed as RGB555.
-    pub rgb555: u16,
-    /// Lighting intensity.
-    pub diffuse: u8,
-    /// Water level used for normal/reflection mesh clamping.
-    pub water_z: Option<f32>,
-    /// Whether this pass is rendering reflected geometry.
-    pub reflection_mode: bool,
+/// Shades one mesh face. Interpolates depth and the vertex color (0-255).
+struct MeshShader {
+    diffuse: u8,
+    /// Water surface height, or -inf without water.
+    water: f32,
+    /// Whether this pass draws the world mirrored below the water.
+    reflection: bool,
 }
 
-impl RasterShader for MeshShader {
-    fn blend(&self, sample: &mut Sample, z: f32, _bc: [f32; 3]) {
-        // Depth test: LARGER z = closer/on top (Z-up world; higher objects occlude lower).
-        // C++ render.cpp uses `if(sam.z < z)` — write if new fragment is higher.
-        if !(sample.height < z || sample.height == Sample::CLEAR_HEIGHT) {
+impl RasterShader<4> for MeshShader {
+    fn blend(&self, sample: &mut Sample, &[z, r, g, b]: &[f32; 4]) {
+        // Higher geometry is on top of lower geometry; at equal height the first wins.
+        if sample.height >= z {
             return;
         }
-
-        let mut write_z = z;
-        let mut spare =
-            (sample.spare & !(spare_bits::GRID | spare_bits::WIREFRAME)) | spare_bits::MESH_FLAG;
-
-        if let Some(water_z) = self.water_z {
-            let epsilon = HEIGHT_SCALE as f32 / 8.0;
-            if self.reflection_mode {
-                if z >= water_z + epsilon {
-                    return;
-                }
-                if z > water_z {
-                    write_z = water_z;
-                }
-                spare = (spare & !spare_bits::PARITY_MASK) | spare_bits::REFLECTION;
-            } else {
-                if z < water_z - epsilon {
-                    return;
-                }
-                if z < water_z {
-                    write_z = water_z;
-                }
-                spare = (spare & !spare_bits::PARITY_MASK) | 0x01;
+        let shore = HEIGHT_SCALE as f32 / 8.0;
+        let lines = spare_bits::GRID | spare_bits::WIREFRAME;
+        if self.reflection {
+            if z >= self.water + shore {
+                return;
             }
+            sample.height = z.min(self.water);
+            sample.spare = (sample.spare & !lines) | spare_bits::MESH_FLAG | spare_bits::REFLECTION;
         } else {
-            spare &= !spare_bits::PARITY_MASK;
+            if z < self.water - shore {
+                return;
+            }
+            sample.height = z.max(self.water);
+            sample.spare =
+                (sample.spare & !(spare_bits::PARITY_MASK | lines)) | spare_bits::MESH_FLAG | 1;
         }
-
-        sample.visual = self.rgb555;
+        let channel = |v: f32| rgb8_to_rgb5((v.floor() as i32).clamp(0, 255) as u8);
+        sample.visual = pack_rgb555(channel(r), channel(g), channel(b));
         sample.diffuse = self.diffuse;
-        sample.spare = spare;
-        sample.height = write_z;
     }
 }
 
-/// Compute per-face diffuse lighting intensity (0-255).
-///
-/// Ports C++ render.cpp:1115-1146:
-/// 1. Cross product of model-space edges → face normal
-/// 2. Transform normal by instance matrix (rotation part)
-/// 3. Divide z by HEIGHT_SCALE (world z is scaled)
-/// 4. Normalize
-/// 5. Lambertian n·l
-/// 6. Ambient blend + 0.5 bias, clamp [0,1]
+/// Transform `v` by a column-major 4x4 matrix, rounding the result to `f32` like
+/// C++ `Product`.
+fn transform(m: &[f64; 16], v: [f32; 4]) -> [f32; 3] {
+    let [x, y, z, w] = v.map(f64::from);
+    std::array::from_fn(|i| (m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i] * w) as f32)
+}
+
+/// Brightness (0-255) of a face, from its model-space corners.
 fn compute_face_diffuse(
-    v0: [f64; 3],
-    v1: [f64; 3],
-    v2: [f64; 3],
+    [a, b, c]: [[f32; 3]; 3],
     instance_tm: &[f64; 16],
-    light_dir: [f32; 3],
-    light_ambient: f32,
+    camera: &GameCamera,
 ) -> u8 {
-    // Edge vectors in model space
-    let e1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
-    let e2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
+    let e1: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+    let e2: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
+    let normal = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+        0.0,
+    ];
+    let [nx, ny, nz] = transform(instance_tm, normal);
+    let nz = nz / HEIGHT_SCALE as f32;
+    let scale = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
 
-    // Cross product → model-space normal
-    let nx = e1[1] * e2[2] - e1[2] * e2[1];
-    let ny = e1[2] * e2[0] - e1[0] * e2[2];
-    let nz = e1[0] * e2[1] - e1[1] * e2[0];
-
-    // Transform normal by instance matrix (3x3 rotation part, w=0)
-    // C++ uses Product(r->inst_tm, n, inst_n) with n[3]=0
-    let inx = instance_tm[0] * nx + instance_tm[4] * ny + instance_tm[8] * nz;
-    let iny = instance_tm[1] * nx + instance_tm[5] * ny + instance_tm[9] * nz;
-    let mut inz = instance_tm[2] * nx + instance_tm[6] * ny + instance_tm[10] * nz;
-
-    // C++ render.cpp:1130 — scale z component by HEIGHT_SCALE
-    inz /= HEIGHT_SCALE as f64;
-
-    // Normalize
-    let len = (inx * inx + iny * iny + inz * inz).sqrt();
-    if len < 1e-12 {
-        return 128; // degenerate normal → neutral lighting
-    }
-    let inv_len = 1.0 / len;
-
-    // Lambertian n·l (C++ render.cpp:1134)
-    let mut df = inv_len
-        * (inx * light_dir[0] as f64 + iny * light_dir[1] as f64 + inz * light_dir[2] as f64);
-
-    // Ambient blend (C++ render.cpp:1138)
-    let amb = light_ambient as f64;
-    df = df * (1.0 - 0.5 * amb) + 0.5 * amb;
-
-    // Bias (C++ render.cpp:1139)
-    df += 0.5;
-
-    // Clamp [0, 1] (C++ render.cpp:1141-1144)
-    df = df.clamp(0.0, 1.0);
-
-    // Convert to u8 (C++ render.cpp:1146)
-    (df * 255.0) as u8
-}
-
-/// Multiply a model-space point by an instance transform matrix (row-major).
-///
-/// Returns world-space `[f64; 3]`.
-fn apply_instance_tm(model: [f64; 3], instance_tm: &[f64; 16]) -> [f64; 3] {
-    let mx = model[0];
-    let my = model[1];
-    let mz = model[2];
-
-    let wx = instance_tm[0] * mx + instance_tm[4] * my + instance_tm[8] * mz + instance_tm[12];
-    let wy = instance_tm[1] * mx + instance_tm[5] * my + instance_tm[9] * mz + instance_tm[13];
-    let wz = instance_tm[2] * mx + instance_tm[6] * my + instance_tm[10] * mz + instance_tm[14];
-
-    [wx, wy, wz]
-}
-
-#[inline]
-fn is_wireframe_face(face: &crate::asset_loader::akm_mesh::AkmFace) -> bool {
-    face.freestyle || (face.visual & (1 << 31)) != 0 || (face.visual & (1 << 30)) != 0
+    let [lx, ly, lz] = camera.light_dir;
+    let ambient = camera.light_ambient;
+    let df = scale * (nx * lx + ny * ly + nz * lz);
+    let df = df * (1.0 - 0.5 * ambient) + 0.5 * ambient + 0.5;
+    (df.clamp(0.0, 1.0) * 255.0) as u8
 }
 
 /// A mesh and its model-to-world matrix.
 pub type MeshInstance<'a> = (&'a AkmMesh, &'a [f64; 16]);
 
-/// How one projected face is drawn.
-enum FaceStyle {
-    Solid(MeshShader),
-    Wireframe,
+/// How a mesh face or edge is drawn.
+enum Shape {
+    Face {
+        /// Vertex colors.
+        colors: [[u8; 3]; 3],
+        diffuse: u8,
+        double_sided: bool,
+    },
+    /// A line from the first vertex to the second.
+    Edge,
 }
 
-/// A mesh face in sample-buffer coordinates, ready to rasterize.
-struct ProjectedFace {
+/// Part of a mesh in sample-buffer coordinates, ready to rasterize.
+struct ProjectedShape {
     vertices: [[i32; 4]; 3],
-    /// Screen rows the face can touch.
+    /// Screen rows the shape can touch.
     rows: Range<i32>,
-    style: FaceStyle,
+    shape: Shape,
 }
 
-impl ProjectedFace {
-    fn draw_rows(&self, buf: &mut [Sample], buf_w: i32, rows: Range<i32>) {
+impl ProjectedShape {
+    /// `None` if it is entirely off one side of the buffer.
+    fn new(vertices: [[i32; 4]; 3], shape: Shape) -> Option<Self> {
+        let [a, b, c] = &vertices;
+        (a[3] & b[3] & c[3] == 0).then(|| Self {
+            rows: a[1].min(b[1]).min(c[1])..a[1].max(b[1]).max(c[1]) + 1,
+            vertices,
+            shape,
+        })
+    }
+
+    fn draw_rows(
+        &self,
+        buf: &mut [Sample],
+        buf_w: i32,
+        rows: Range<i32>,
+        water: f32,
+        reflection: bool,
+    ) {
         if self.rows.start >= rows.end || rows.start >= self.rows.end {
             return;
         }
-        let [a, b, c] = &self.vertices;
-        match &self.style {
-            // Double-sided for meshes
-            FaceStyle::Solid(shader) => {
-                rasterize_rows(buf, buf_w, rows, shader, [a, b, c], true);
-            }
-            FaceStyle::Wireframe => {
-                for (from, to) in [(a, b), (b, c), (c, a)] {
-                    let xyz = |v: &[i32; 4]| [v[0], v[1], v[2]];
-                    bresenham_rows(
-                        buf,
-                        buf_w,
-                        rows.clone(),
-                        xyz(from),
-                        xyz(to),
-                        spare_bits::WIREFRAME,
-                    );
+        match self.shape {
+            Shape::Face {
+                colors,
+                diffuse,
+                double_sided,
+            } => {
+                let mut order = [0, 1, 2];
+                if reflection {
+                    order.reverse(); // mirroring flips the winding
                 }
+                let vertices = order.map(|i| &self.vertices[i]);
+                let varying = order.map(|i| {
+                    let [r, g, b] = colors[i].map(f32::from);
+                    [self.vertices[i][2] as f32, r, g, b]
+                });
+                let shader = MeshShader {
+                    diffuse,
+                    water,
+                    reflection,
+                };
+                rasterize_rows(buf, buf_w, rows, &shader, vertices, &varying, double_sided);
+            }
+            Shape::Edge => {
+                let [from, to] = [0, 1].map(|i: usize| {
+                    let [x, y, z, _] = self.vertices[i];
+                    [x, y, z]
+                });
+                bresenham_rows(buf, buf_w, rows, from, to, spare_bits::WIREFRAME);
             }
         }
     }
 }
 
-/// Transform a mesh from model space to world space to screen space.
+/// Projects the vertices of one mesh instance.
+struct MeshProjection<'a> {
+    camera: &'a GameCamera,
+    instance_tm: &'a [f64; 16],
+    /// Model space to samples, before perspective.
+    view_instance_tm: [f64; 16],
+    size: [i32; 2],
+}
+
+impl<'a> MeshProjection<'a> {
+    fn new(camera: &'a GameCamera, instance_tm: &'a [f64; 16], size: [i32; 2]) -> Self {
+        let hc = HEIGHT_CELLS as f64;
+        let (mul, add) = (&camera.mul, &camera.add);
+        let view = [
+            [mul[0] * hc, mul[1] * hc, 0.0],
+            [mul[2] * hc, mul[3] * hc, 0.0],
+            [mul[4], mul[5], camera.view_tm[10]],
+            *add,
+        ];
+        let mut view_instance_tm = [0.0; 16];
+        for (column, tm) in view_instance_tm
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(instance_tm.as_chunks::<4>().0)
+        {
+            for (i, value) in column.iter_mut().take(3).enumerate() {
+                *value = view[0][i] * tm[0]
+                    + view[1][i] * tm[1]
+                    + view[2][i] * tm[2]
+                    + view[3][i] * tm[3];
+            }
+            column[3] = tm[3];
+        }
+        Self {
+            camera,
+            instance_tm,
+            view_instance_tm,
+            size,
+        }
+    }
+
+    /// `None` if the vertex is behind a perspective camera.
+    fn project(&self, [x, y, z]: [f32; 3]) -> Option<[i32; 4]> {
+        let model = [x, y, z, 1.0];
+        let [mut sx, mut sy, depth] = transform(&self.view_instance_tm, model);
+        if self.camera.perspective {
+            let [x, y, z] = transform(self.instance_tm, model);
+            let hc = HEIGHT_CELLS as f32;
+            let dist = self
+                .camera
+                .view_distance([(x * hc) as f64, (y * hc) as f64, z as f64]);
+            if dist <= 0.0 {
+                return None;
+            }
+            let scale = 1.0 / dist;
+            let [ox, oy] = self.camera.view_ofs;
+            sx = (sx - ox) * scale + ox;
+            sy = (sy - oy) * scale + oy;
+        }
+        let [x, y, z] = [sx, sy, depth].map(|v| (v + 0.5).floor() as i32);
+        Some([x, y, z, cull_flags(x, y, self.size[0], self.size[1])])
+    }
+}
+
+/// Transform a mesh from model space to screen space.
 ///
-/// Faces with a vertex behind the camera, or entirely off one side of the
-/// buffer, are dropped.
+/// Faces with a vertex behind the camera are dropped.
 fn project_mesh(
     (mesh, instance_tm): MeshInstance,
     camera: &GameCamera,
-    [buf_w, buf_h]: [i32; 2],
-    water_z: Option<f32>,
-    reflection_mode: bool,
-) -> Vec<ProjectedFace> {
-    let model = |v: &AkmVertex| [v.x as f64, v.y as f64, v.z as f64];
+    size: [i32; 2],
+) -> Vec<ProjectedShape> {
+    let projection = MeshProjection::new(camera, instance_tm, size);
     let vertices: Vec<Option<[i32; 4]>> = mesh
         .vertices
         .iter()
-        .map(|vertex| {
-            // Render space is HEIGHT_CELLS times world space horizontally, as in
-            // C++ `BuildMeshViewTransformEuclidean` and `terrain_shader`.
-            let [x, y, z] = apply_instance_tm(model(vertex), instance_tm);
-            let scale = HEIGHT_CELLS as f64;
-            transform_vertex_perspective([x * scale, y * scale, z], camera, buf_w, buf_h)
-        })
+        .map(|v| projection.project([v.x, v.y, v.z]))
         .collect();
+    let vertex = |i: u32| vertices.get(i as usize).copied().flatten();
 
-    let mut faces = Vec::new();
+    let mut shapes = Vec::new();
     for face in &mesh.faces {
-        let indices = face.indices.map(|i| i as usize);
-        // Skips invalid indices too.
-        let [Some(Some(a)), Some(Some(b)), Some(Some(c))] = indices.map(|i| vertices.get(i)) else {
+        let [Some(a), Some(b), Some(c)] = face.indices.map(vertex) else {
             continue;
         };
-        if a[3] & b[3] & c[3] != 0 {
-            continue;
-        }
-
-        let style = if is_wireframe_face(face) {
-            FaceStyle::Wireframe
-        } else {
-            // Average vertex colors for face color
-            let [va, vb, vc] = indices.map(|i| &mesh.vertices[i]);
-            let average = |a: u8, b: u8, c: u8| ((a as u16 + b as u16 + c as u16) / 3) as u8;
-            FaceStyle::Solid(MeshShader {
-                rgb555: pack_rgb555(
-                    rgb8_to_rgb5(average(va.r, vb.r, vc.r)),
-                    rgb8_to_rgb5(average(va.g, vb.g, vc.g)),
-                    rgb8_to_rgb5(average(va.b, vb.b, vc.b)),
-                ),
-                // Face normal lighting (C++ render.cpp:1115-1146).
-                diffuse: compute_face_diffuse(
-                    model(va),
-                    model(vb),
-                    model(vc),
-                    instance_tm,
-                    camera.light_dir,
-                    camera.light_ambient,
-                ),
-                water_z,
-                reflection_mode,
-            })
-        };
-        faces.push(ProjectedFace {
-            vertices: [*a, *b, *c],
-            rows: a[1].min(b[1]).min(c[1])..a[1].max(b[1]).max(c[1]) + 1,
-            style,
-        });
+        let model = face.indices.map(|i| &mesh.vertices[i as usize]);
+        shapes.extend(ProjectedShape::new(
+            [a, b, c],
+            Shape::Face {
+                colors: model.map(|v| [v.r, v.g, v.b]),
+                diffuse: compute_face_diffuse(model.map(|v| [v.x, v.y, v.z]), instance_tm, camera),
+                double_sided: face.freestyle,
+            },
+        ));
     }
-    faces
+    for edge in &mesh.edges {
+        if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
+            shapes.extend(ProjectedShape::new([a, b, b], Shape::Edge));
+        }
+    }
+    shapes
 }
 
 /// Rasterize mesh instances, in order, into the sample buffer.
 ///
 /// Projection runs per mesh and rasterization per band of rows on the compute
-/// task pool. Every band draws all faces in order, so the output does not depend
+/// task pool. Every band draws everything in order, so the output does not depend
 /// on scheduling.
 ///
 /// # Arguments
 /// * `buf` - Flat sample buffer slice
 /// * `size` - SAMPLE buffer width and height
 /// * `instances` - Meshes with their instance transforms (model -> world)
-/// * `camera` - Camera with view matrix and perspective parameters
+/// * `camera` - Camera, mirrored by `GameCamera::reflected` for reflections
+/// * `water_z` - Water surface height, if there is water
 pub fn render_meshes(
     buf: &mut [Sample],
     size: [i32; 2],
     instances: &[MeshInstance],
     camera: &GameCamera,
     water_z: Option<f32>,
-    reflection_mode: bool,
+    reflection: bool,
 ) {
     const BAND_ROWS: usize = 16;
 
-    let mut projected: Vec<Vec<ProjectedFace>> = instances.iter().map(|_| Vec::new()).collect();
+    let water = water_z.unwrap_or(f32::NEG_INFINITY);
+    let mut projected: Vec<Vec<ProjectedShape>> = instances.iter().map(|_| Vec::new()).collect();
     par_fill_cells(&mut projected, 1, |_, i| {
-        project_mesh(instances[i], camera, size, water_z, reflection_mode)
+        project_mesh(instances[i], camera, size)
     });
     if projected.iter().all(Vec::is_empty) {
         return;
@@ -298,8 +300,8 @@ pub fn render_meshes(
     par_rows(buf, buf_w as usize, BAND_ROWS, |first_row, band| {
         let first_row = first_row as i32;
         let rows = first_row..first_row + band.len() as i32 / buf_w;
-        for face in projected.iter().flatten() {
-            face.draw_rows(band, buf_w, rows.clone());
+        for shape in projected.iter().flatten() {
+            shape.draw_rows(band, buf_w, rows.clone(), water, reflection);
         }
     });
 }
@@ -307,219 +309,161 @@ pub fn render_meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::sample_buffer::spare_bits;
+    use crate::asset_loader::akm_mesh::{AkmEdge, AkmFace, AkmVertex};
 
-    #[test]
-    fn test_mesh_shader_writes_rgb555() {
+    const WATER: f32 = 55.0;
+    const SIZE: [i32; 2] = [128, 128];
+    const IDENTITY: [f64; 16] = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+
+    fn blend(z: f32, reflection: bool) -> Sample {
         let mut sample = Sample::clear_state();
         let shader = MeshShader {
-            rgb555: 0x1234,
-            diffuse: 200,
-            water_z: None,
-            reflection_mode: false,
-        };
-        shader.blend(&mut sample, 100.0, [0.33, 0.33, 0.34]);
-
-        assert_eq!(sample.visual, 0x1234, "Should write RGB555 color");
-        assert_eq!(sample.diffuse, 200, "Should write diffuse");
-        assert_eq!(
-            sample.spare & spare_bits::MESH_FLAG,
-            spare_bits::MESH_FLAG,
-            "Mesh must have MESH_FLAG set"
-        );
-        assert_eq!(sample.height, 100.0, "Should write depth");
-    }
-
-    #[test]
-    fn test_mesh_shader_depth_test() {
-        // Write an initial fragment (via CLEAR_HEIGHT path)
-        let mut sample = Sample::clear_state();
-        let shader_low = MeshShader {
-            rgb555: 0x1111,
-            diffuse: 200,
-            water_z: None,
-            reflection_mode: false,
-        };
-        shader_low.blend(&mut sample, 50.0, [0.33, 0.33, 0.34]);
-        assert_eq!(sample.visual, 0x1111);
-
-        // Write a HIGHER z fragment -- SHOULD overwrite (higher = on top in Z-up)
-        let shader_high = MeshShader {
-            rgb555: 0x2222,
-            diffuse: 100,
-            water_z: None,
-            reflection_mode: false,
-        };
-        shader_high.blend(&mut sample, 200.0, [0.33, 0.33, 0.34]);
-        assert_eq!(
-            sample.visual, 0x2222,
-            "Higher z fragment should overwrite lower (on top in Z-up)"
-        );
-
-        // Write a LOWER z fragment -- should NOT overwrite
-        let shader_below = MeshShader {
-            rgb555: 0x3333,
-            diffuse: 255,
-            water_z: None,
-            reflection_mode: false,
-        };
-        shader_below.blend(&mut sample, 25.0, [0.33, 0.33, 0.34]);
-        assert_eq!(
-            sample.visual, 0x2222,
-            "Lower z fragment should not overwrite higher (underneath in Z-up)"
-        );
-    }
-
-    #[test]
-    fn test_mesh_shader_clamps_normal_mesh_to_water_plane_and_sets_normal_parity() {
-        let mut sample = Sample::clear_state();
-        let shader = MeshShader {
-            rgb555: 0x4321,
             diffuse: 180,
-            water_z: Some(55.0),
-            reflection_mode: false,
+            water: WATER,
+            reflection,
         };
-
-        shader.blend(&mut sample, 54.0, [0.33, 0.33, 0.34]);
-
-        assert_eq!(sample.height, 55.0, "Normal mesh should clamp up to water");
-        assert_eq!(
-            sample.spare & spare_bits::PARITY_MASK,
-            0x01,
-            "Normal mesh should set normal parity bit"
-        );
-        assert_ne!(
-            sample.spare & spare_bits::MESH_FLAG,
-            0,
-            "Normal mesh should keep MESH_FLAG"
-        );
+        shader.blend(&mut sample, &[z, 255.0, 0.0, 0.0]);
+        sample
     }
 
-    #[test]
-    fn test_mesh_shader_clamps_reflection_mesh_to_water_plane_and_sets_reflection_parity() {
-        let mut sample = Sample::clear_state();
-        let shader = MeshShader {
-            rgb555: 0x2468,
-            diffuse: 180,
-            water_z: Some(55.0),
-            reflection_mode: true,
-        };
-
-        shader.blend(&mut sample, 56.0, [0.33, 0.33, 0.34]);
-
-        assert_eq!(
-            sample.height, 55.0,
-            "Reflected mesh should clamp down to water"
-        );
-        assert_eq!(
-            sample.spare & spare_bits::PARITY_MASK,
-            spare_bits::REFLECTION,
-            "Reflected mesh should set reflection parity bits"
-        );
-        assert_ne!(
-            sample.spare & spare_bits::MESH_FLAG,
-            0,
-            "Reflected mesh should keep MESH_FLAG"
-        );
-    }
-
-    #[test]
-    fn test_mesh_shader_rejects_geometry_far_below_water_in_normal_pass() {
-        let mut sample = Sample::clear_state();
-        let shader = MeshShader {
-            rgb555: 0x7777,
-            diffuse: 180,
-            water_z: Some(55.0),
-            reflection_mode: false,
-        };
-
-        shader.blend(&mut sample, 40.0, [0.33, 0.33, 0.34]);
-
-        assert_eq!(
-            sample.height,
-            Sample::CLEAR_HEIGHT,
-            "Normal mesh below water gate should not render"
-        );
-    }
-
-    #[test]
-    fn test_render_mesh_writes_wireframe_bits_for_freestyle_faces() {
-        use crate::asset_loader::akm_mesh::{AkmFace, AkmMesh, AkmVertex};
-
-        let mesh = AkmMesh {
-            vertices: vec![
-                AkmVertex {
-                    x: 0.0,
-                    y: 0.0,
-                    z: 0.0,
-                    r: 255,
-                    g: 255,
-                    b: 255,
-                    alpha: 255,
-                },
-                AkmVertex {
-                    x: 1.0,
-                    y: 0.0,
-                    z: 0.0,
-                    r: 255,
-                    g: 255,
-                    b: 255,
-                    alpha: 255,
-                },
-                AkmVertex {
-                    x: 0.0,
-                    y: 1.0,
-                    z: 0.0,
-                    r: 255,
-                    g: 255,
-                    b: 255,
-                    alpha: 255,
-                },
-            ],
-            faces: vec![AkmFace {
-                indices: [0, 1, 2],
-                visual: 0,
-                freestyle: true,
-            }],
-            edges: vec![],
-        };
-
-        let mut camera = GameCamera::default();
-        let buf_w = 128;
-        let buf_h = 128;
-        camera.pos = [0.0, -20.0, 0.0];
-        camera.update(buf_w as f64, buf_h as f64);
-
-        let instance_tm: [f64; 16] = [
-            10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 5.0, 5.0, 0.0, 1.0,
+    /// A triangle lying on the ground, with a red, a green and a blue corner.
+    fn triangle(indices: [u32; 3], freestyle: bool) -> AkmMesh {
+        let corners = [
+            ([0.0, 0.0], [255, 0, 0]),
+            ([12.0, 0.0], [0, 255, 0]),
+            ([0.0, 12.0], [0, 0, 255]),
         ];
-        let mut buf = vec![Sample::clear_state(); (buf_w * buf_h) as usize];
+        AkmMesh {
+            vertices: corners
+                .map(|([x, y], [r, g, b])| AkmVertex {
+                    x,
+                    y,
+                    z: 100.0,
+                    r,
+                    g,
+                    b,
+                    alpha: 255,
+                })
+                .to_vec(),
+            faces: vec![AkmFace { indices, freestyle }],
+            edges: vec![],
+        }
+    }
 
-        render_meshes(
-            &mut buf,
-            [buf_w, buf_h],
-            &[(&mesh, &instance_tm)],
-            &camera,
-            None,
-            false,
-        );
+    fn draw(mesh: &AkmMesh, perspective: bool, tm: &[f64; 16]) -> Vec<Sample> {
+        let mut camera = GameCamera {
+            pos: [5.0, 5.0, 100.0],
+            yaw: 0.0,
+            perspective,
+            ..Default::default()
+        };
+        camera.update(SIZE[0] as f64, SIZE[1] as f64);
+        let mut buf = vec![Sample::clear_state(); (SIZE[0] * SIZE[1]) as usize];
+        render_meshes(&mut buf, SIZE, &[(mesh, tm)], &camera, None, false);
+        buf
+    }
 
-        let wireframe_samples = buf
-            .iter()
-            .filter(|s| (s.spare & spare_bits::WIREFRAME) != 0)
-            .count();
-        let filled_mesh_samples = buf
-            .iter()
-            .filter(|s| s.height != Sample::CLEAR_HEIGHT && (s.spare & spare_bits::MESH_FLAG) != 0)
-            .count();
+    fn drawn(buf: &[Sample]) -> usize {
+        buf.iter()
+            .filter(|s| s.height != Sample::CLEAR_HEIGHT)
+            .count()
+    }
 
-        assert!(
-            wireframe_samples > 0,
-            "Freestyle face should emit wireframe bits"
-        );
+    #[test]
+    fn samples_hold_color_brightness_and_mesh_flag() {
+        let sample = blend(100.0, false);
+        assert_eq!(sample.visual, pack_rgb555(31, 0, 0));
+        assert_eq!((sample.diffuse, sample.height), (180, 100.0));
+        assert_eq!(sample.spare, spare_bits::MESH_FLAG | 1);
+    }
+
+    #[test]
+    fn meshes_are_clipped_at_the_water_in_both_passes() {
+        assert_eq!(blend(54.0, false).height, WATER);
+        assert_eq!(blend(40.0, false).height, Sample::CLEAR_HEIGHT);
+        let mirrored = blend(56.0, true);
+        assert_eq!(mirrored.height, WATER);
         assert_eq!(
-            filled_mesh_samples, 0,
-            "Freestyle face should skip filled triangle rasterization"
+            mirrored.spare,
+            spare_bits::MESH_FLAG | spare_bits::REFLECTION
+        );
+        assert_eq!(blend(60.0, true).height, Sample::CLEAR_HEIGHT);
+    }
+
+    #[test]
+    fn higher_fragments_win() {
+        let mut sample = blend(100.0, false);
+        let shader = MeshShader {
+            diffuse: 1,
+            water: WATER,
+            reflection: false,
+        };
+        shader.blend(&mut sample, &[100.0, 0.0, 0.0, 0.0]);
+        assert_eq!(sample.diffuse, 180);
+        shader.blend(&mut sample, &[101.0, 0.0, 0.0, 0.0]);
+        assert_eq!(sample.diffuse, 1);
+    }
+
+    #[test]
+    fn vertex_colors_are_interpolated() {
+        let buf = draw(&triangle([0, 1, 2], false), false, &IDENTITY);
+        let colors: std::collections::BTreeSet<u16> = buf
+            .iter()
+            .filter(|s| s.height != Sample::CLEAR_HEIGHT)
+            .map(|s| s.visual)
+            .collect();
+        assert!(colors.len() > 50, "only {} colors", colors.len());
+    }
+
+    #[test]
+    fn only_freestyle_faces_are_visible_from_behind() {
+        for perspective in [false, true] {
+            let count = |indices, freestyle| {
+                drawn(&draw(&triangle(indices, freestyle), perspective, &IDENTITY))
+            };
+            assert!(count([0, 1, 2], false) > 100);
+            assert_eq!(count([0, 2, 1], false), 0);
+            assert!(count([0, 2, 1], true) > 100);
+        }
+    }
+
+    #[test]
+    fn the_instance_transform_moves_the_mesh() {
+        let mut far = IDENTITY;
+        far[12] = 1000.0;
+        assert_eq!(drawn(&draw(&triangle([0, 1, 2], false), false, &far)), 0);
+        let mut raised = IDENTITY;
+        raised[14] = 20.0;
+        let buf = draw(&triangle([0, 1, 2], false), false, &raised);
+        let top = buf.iter().map(|s| s.height).fold(f32::MIN, f32::max);
+        assert_eq!(top.round(), 120.0);
+    }
+
+    #[test]
+    fn edges_only_set_the_wireframe_bit() {
+        let mut mesh = triangle([0, 1, 2], false);
+        mesh.faces.clear();
+        mesh.edges.push(AkmEdge { v0: 0, v1: 1 });
+        let buf = draw(&mesh, false, &IDENTITY);
+        assert_eq!(drawn(&buf), 0);
+        assert!(buf.iter().any(|s| s.spare & spare_bits::WIREFRAME != 0));
+    }
+
+    #[test]
+    fn face_brightness_follows_the_light() {
+        // Facing up, towards the light (+x) and away from it. Heights count 1/16.
+        let camera = GameCamera::default();
+        let up = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let to_light = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let from_light = [to_light[0], to_light[2], to_light[1]];
+        // df * 0.75 + 0.25 + 0.5
+        assert_eq!(compute_face_diffuse(up, &IDENTITY, &camera), 255);
+        assert_eq!(compute_face_diffuse(to_light, &IDENTITY, &camera), 255);
+        assert_eq!(
+            compute_face_diffuse(from_light, &IDENTITY, &camera),
+            (0.375 * 255.0) as u8
         );
     }
 }
