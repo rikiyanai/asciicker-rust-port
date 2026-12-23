@@ -65,7 +65,7 @@ pub enum Cap {
 
 impl Cap {
     /// What the key types. Shift makes capitals and turns Space into Backspace.
-    fn typed(self, shift: bool) -> Option<u8> {
+    pub fn typed(self, shift: bool) -> Option<u8> {
         match self {
             Cap::Char(b' ') if shift => Some(8),
             Cap::Char(char) if shift => Some(char.to_ascii_uppercase()),

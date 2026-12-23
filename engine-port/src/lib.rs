@@ -8,6 +8,7 @@ pub mod network;
 pub mod output;
 pub mod physics;
 pub mod render;
+pub mod settings;
 pub mod system_sets;
 pub mod terrain;
 pub mod ui;
