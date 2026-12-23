@@ -105,6 +105,11 @@ impl<'a> ProjectedPatch<'a> {
         patch: &'a RuntimePatch,
         size: [i32; 2],
     ) -> Option<Self> {
+        let along = |patch: i32| [patch, patch + 1].map(|p| (p * VISUAL_CELLS as i32) as f32);
+        let heights = [patch.lo, patch.hi].map(f32::from);
+        if view.is_outside([along(patch.x), along(patch.y), heights], 2) {
+            return None;
+        }
         let corners: [[Vertex; SIDE]; SIDE] = std::array::from_fn(|y| {
             std::array::from_fn(|x| {
                 let at = |patch: i32, i: usize| {

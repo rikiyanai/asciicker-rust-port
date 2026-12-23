@@ -70,6 +70,11 @@ fn project_mesh(
     let middle = view.see_position(middle)?;
     let is_mirrored = is_upside_down(middle.key);
     let [_, axis, _] = middle.vertex();
+    let ends = [0, 2, 4].map(|i| [bbox[i] as f32, bbox[i + 1] as f32]);
+    // The mirror image can be higher or lower on the screen.
+    if view.is_outside(ends, if is_mirrored { 1 } else { 2 }) {
+        return None;
+    }
 
     let vertices: Vec<Option<[i32; 3]>> = mesh
         .vertices

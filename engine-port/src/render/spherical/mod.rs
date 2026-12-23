@@ -47,7 +47,7 @@ const DOWN: f64 = 8.0;
 /// Height of the eyes of the player.
 const EYES: f64 = 1.6;
 /// The player can not look farther up or down than this, in degrees.
-pub const MAX_PITCH: f32 = 85.0;
+const MAX_PITCH: f32 = 85.0;
 /// Height of the horizon on the screen.
 const HORIZON: f64 = 0.34;
 
@@ -109,6 +109,9 @@ pub struct SphereView {
     focal: [f64; 2],
     /// Sample in the middle of the view.
     center: [f64; 2],
+    /// Directions from the left, right, lower and upper side of the screen inwards. Behind the
+    /// camera, where things are seen the long way, they lead outwards.
+    sides: [Vec4; 4],
 }
 
 /// The way that the light takes from a point to the camera.
@@ -187,17 +190,38 @@ impl SphereView {
         let (sin_down, cos_down) = (pitch * (PI / 180.0)).sin_cos();
         let focal = 0.5 * size[0].max(size[1]);
         let shift = scene_shift.map(|cells| (cells * 2) as f64);
+        let center = [
+            (size[0] / 2.0).floor() + shift[0],
+            size[1] * HORIZON + shift[1],
+        ];
+        let focal = [focal, 0.5 * focal];
+        let right = lift(right, 0.0);
+        let up = from_fn(|i| sin_down * ahead[i] + cos_down * away[i]);
+        let forward = from_fn(|i| cos_down * ahead[i] - sin_down * away[i]);
+        let side = |axis: usize, across: Vec4, is_far: bool| {
+            let (turn, room) = if is_far {
+                (-focal[axis], size[axis] - center[axis])
+            } else {
+                (focal[axis], center[axis])
+            };
+            let side: Vec4 = from_fn(|i| room * forward[i] + turn * across[i]);
+            let inverse = 1.0 / dot4(side, side).sqrt();
+            side.map(|v| v * inverse)
+        };
         Self {
             radius,
             anchor,
             eye: lift(below.map(|v| cos * v), sin),
-            right: lift(right, 0.0),
-            up: from_fn(|i| sin_down * ahead[i] + cos_down * away[i]),
-            forward: from_fn(|i| cos_down * ahead[i] - sin_down * away[i]),
-            focal: [focal, 0.5 * focal],
-            center: [
-                (size[0] / 2.0).floor() + shift[0],
-                size[1] * HORIZON + shift[1],
+            right,
+            up,
+            forward,
+            focal,
+            center,
+            sides: [
+                side(0, right, false),
+                side(0, right, true),
+                side(1, up, false),
+                side(1, up, true),
             ],
         }
     }
@@ -253,6 +277,22 @@ impl SphereView {
             dist: (arc * self.radius) as f32,
             key: (NEAREST - arc * DEPTH_PER_RADIAN) as f32,
         })
+    }
+
+    /// Whether a box on the map is outside of the screen, both ways. It is given by its ends
+    /// along each axis, with raw heights. `axes` is 1 if only left and right count.
+    fn is_outside(&self, ends: [[f32; 2]; 3], axes: usize) -> bool {
+        /// For what is rounded.
+        const MARGIN: f64 = 0.01;
+
+        let point = self.embed(ends.map(|[min, max]| 0.5 * (min + max)));
+        let half = ends.map(|[min, max]| 0.5 * (max - min) as f64);
+        // Nothing is farther away on the sphere than on the map.
+        let reach = half[0].hypot(half[1]) + half[2] / HEIGHT_SCALE as f64;
+        let reach = reach / self.radius + MARGIN;
+        let sides = &self.sides[..2 * axes];
+        sides.iter().any(|&side| dot4(point, side) < -reach)
+            && sides.iter().any(|&side| dot4(point, side) > reach)
     }
 
     /// See a position on the map with a raw height.
@@ -477,6 +517,29 @@ mod tests {
         );
         assert!((ahead.at[0] - 242.0).abs() < 0.01 && (behind.at[0] - 242.0).abs() < 0.01);
         assert!(view.project([5.0, -45.0, 55.0]).is_none());
+    }
+
+    #[test]
+    fn nothing_on_the_screen_is_outside() {
+        let planet = planet(40.0, 20.0);
+        let view = SphereView::new(&planet, 60.0, 70.0, SIZE, [0, 0]);
+        let is_on_screen = |pos| {
+            let seen = view.see_position(pos);
+            seen.is_some_and(|s| (0..2).all(|i| s.at[i] >= 0.0 && (s.at[i] as f64) < SIZE[i]))
+        };
+        let mut outside = 0;
+        for (x, y) in (-20..20).flat_map(|y| (-20..20).map(move |x| (x, y))) {
+            let ends = [x, y].map(|v| [v as f32 * 8.0, v as f32 * 8.0 + 8.0]);
+            let ends = [ends[0], ends[1], [50.0, 150.0]];
+            if view.is_outside(ends, 2) {
+                outside += 1;
+                for corner in 0..8 {
+                    let pos = std::array::from_fn(|i| ends[i][corner >> i & 1]);
+                    assert!(!is_on_screen(pos), "{pos:?}");
+                }
+            }
+        }
+        assert!(outside > 400, "only {outside} of 1600");
     }
 
     #[test]
