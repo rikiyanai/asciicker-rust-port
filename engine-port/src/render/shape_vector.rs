@@ -21,6 +21,7 @@ use lru::LruCache;
 use serde::Deserialize;
 
 use crate::render::material::Material;
+use crate::render::parallel::par_rows2;
 use crate::render::quantize::rgb555_to_rgb888;
 use crate::render::sample_buffer::{SampleBuffer, spare_bits};
 
@@ -859,42 +860,29 @@ pub struct FrameSamples {
 
 impl FrameSamples {
     pub fn new(buffer: &SampleBuffer, materials: &[Material]) -> Self {
+        let mut lightness = vec![0.0; buffer.samples.len()];
+        let mut rgb = vec![[0.0; 3]; buffer.samples.len()];
+        let width = buffer.width as usize;
+        par_rows2(&mut lightness, &mut rgb, width, 8, |row, lightness, rgb| {
+            let samples = &buffer.samples[row * width..];
+            for ((sample, lightness), rgb) in samples.iter().zip(lightness).zip(rgb) {
+                *lightness = sample_to_lightness(sample, materials);
+                *rgb = sample_to_rgb(sample, materials);
+            }
+        });
         Self {
             width: buffer.width,
             height: buffer.height,
-            lightness: buffer
-                .samples
-                .iter()
-                .map(|s| sample_to_lightness(s, materials))
-                .collect(),
-            rgb: buffer
-                .samples
-                .iter()
-                .map(|s| sample_to_rgb(s, materials))
-                .collect(),
+            lightness,
+            rgb,
         }
     }
 
-    /// Indices of the 2x2 texels around `(px, py)` and the blend fractions.
-    #[inline]
-    fn footprint(&self, px: f32, py: f32) -> ([usize; 4], f32, f32) {
-        let px = px.clamp(0.0, (self.width - 1) as f32);
-        let py = py.clamp(0.0, (self.height - 1) as f32);
-        // Truncation equals floor: both are clamped to be non-negative.
-        let x0 = px as u32;
-        let y0 = py as u32;
-        let x1 = (x0 + 1).min(self.width - 1);
-        let y1 = (y0 + 1).min(self.height - 1);
-        let at = |x: u32, y: u32| (y * self.width + x) as usize;
-        (
-            [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)],
-            px - x0 as f32,
-            py - y0 as f32,
-        )
-    }
-
     fn bilinear_rgb(&self, px: f32, py: f32) -> [f32; 3] {
-        let ([i00, i10, i01, i11], fx, fy) = self.footprint(px, py);
+        let x = AxisTap::new(px, self.width);
+        let y = AxisTap::new(py, self.height);
+        let (fx, fy) = (x.fraction, y.fraction);
+        let at = |x: u32, y: u32| self.rgb[(y * self.width + x) as usize];
         let lerp = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
             [
                 a[0] * (1.0 - t) + b[0] * t,
@@ -902,20 +890,35 @@ impl FrameSamples {
                 a[2] * (1.0 - t) + b[2] * t,
             ]
         };
-        let top = lerp(self.rgb[i00], self.rgb[i10], fx);
-        let bottom = lerp(self.rgb[i01], self.rgb[i11], fx);
+        let top = lerp(at(x.lo, y.lo), at(x.hi, y.lo), fx);
+        let bottom = lerp(at(x.lo, y.hi), at(x.hi, y.hi), fx);
         lerp(top, bottom, fy)
     }
 
-    #[inline]
-    fn bilinear_lightness(&self, px: f32, py: f32) -> f32 {
-        let ([i00, i10, i01, i11], fx, fy) = self.footprint(px, py);
-        let l = &self.lightness;
-        (l[i00] * (1.0 - fx) * (1.0 - fy)
-            + l[i10] * fx * (1.0 - fy)
-            + l[i01] * (1.0 - fx) * fy
-            + l[i11] * fx * fy)
-            .clamp(0.0, 1.0)
+    fn lightness_row(&self, y: u32) -> &[f32] {
+        let width = self.width as usize;
+        &self.lightness[y as usize * width..][..width]
+    }
+}
+
+/// One axis of a bilinear tap: the two texels it blends and the blend fraction.
+#[derive(Debug, Clone, Copy)]
+struct AxisTap {
+    lo: u32,
+    hi: u32,
+    fraction: f32,
+}
+
+impl AxisTap {
+    fn new(position: f32, size: u32) -> Self {
+        let position = position.clamp(0.0, (size - 1) as f32);
+        // Truncation equals floor: the position is non-negative.
+        let lo = position as u32;
+        Self {
+            lo,
+            hi: (lo + 1).min(size - 1),
+            fraction: position - lo as f32,
+        }
     }
 }
 
@@ -1019,21 +1022,70 @@ fn circle_taps(circle_radius: f32, quality: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
-/// Average lightness inside the sampling circle around `point` of a cell.
-fn sample_circle(
-    frame: &FrameSamples,
-    taps: &[[f32; 2]],
-    cell_x: usize,
-    cell_y: usize,
-    point: SamplingPoint,
-) -> f32 {
-    let center_x = (2 + 2 * cell_x) as f32 + point.x * 2.0;
-    let center_y = (2 + 2 * cell_y) as f32 + point.y * 2.0;
-    let mut total = 0.0f32;
-    for [dx, dy] in taps {
-        total += frame.bilinear_lightness(center_x + dx, center_y + dy);
+/// Samples the average lightness inside sampling circles for whole cell rows.
+///
+/// Horizontal tap positions depend only on the column, so they are tabulated once.
+struct CircleSampler {
+    points: Vec<SamplingPoint>,
+    taps: Vec<[f32; 2]>,
+    columns: usize,
+    /// `[(point * taps + tap) * columns + column]`
+    x_taps: Vec<AxisTap>,
+}
+
+impl CircleSampler {
+    fn new(
+        points: Vec<SamplingPoint>,
+        taps: Vec<[f32; 2]>,
+        columns: usize,
+        frame_width: u32,
+    ) -> Self {
+        let mut x_taps = Vec::with_capacity(points.len() * taps.len() * columns);
+        for point in &points {
+            for [dx, _] in &taps {
+                x_taps.extend((0..columns).map(|cell_x| {
+                    let center_x = (2 + 2 * cell_x) as f32 + point.x * 2.0;
+                    AxisTap::new(center_x + dx, frame_width)
+                }));
+            }
+        }
+        Self {
+            points,
+            taps,
+            columns,
+            x_taps,
+        }
     }
-    total / taps.len() as f32
+
+    /// Averages for cell row `cell_y`, laid out as `[point * columns + column]`.
+    fn sample_row(&self, frame: &FrameSamples, cell_y: usize) -> Vec<f32> {
+        let mut averages = vec![0.0f32; self.points.len() * self.columns];
+        let mut x_taps = self.x_taps.chunks_exact(self.columns);
+        for (point, totals) in self
+            .points
+            .iter()
+            .zip(averages.chunks_exact_mut(self.columns))
+        {
+            let center_y = (2 + 2 * cell_y) as f32 + point.y * 2.0;
+            for ([_, dy], x_taps) in self.taps.iter().zip(&mut x_taps) {
+                let y = AxisTap::new(center_y + dy, frame.height);
+                let (top, bottom) = (frame.lightness_row(y.lo), frame.lightness_row(y.hi));
+                let fy = y.fraction;
+                for (total, x) in totals.iter_mut().zip(x_taps) {
+                    let (lo, hi, fx) = (x.lo as usize, x.hi as usize, x.fraction);
+                    *total += (top[lo] * (1.0 - fx) * (1.0 - fy)
+                        + top[hi] * fx * (1.0 - fy)
+                        + bottom[lo] * (1.0 - fx) * fy
+                        + bottom[hi] * fx * fy)
+                        .clamp(0.0, 1.0);
+                }
+            }
+            for total in totals {
+                *total /= self.taps.len() as f32;
+            }
+        }
+        averages
+    }
 }
 
 pub fn sample_cell_vector(
@@ -1043,11 +1095,15 @@ pub fn sample_cell_vector(
     cell_y: usize,
 ) -> [f32; 6] {
     let alphabet = default_alphabet();
-    let frame = FrameSamples::new(buffer, materials);
-    let taps = circle_taps(alphabet.circle_radius, DEFAULT_SAMPLING_QUALITY);
-    alphabet
-        .sampling_points
-        .map(|point| sample_circle(&frame, &taps, cell_x, cell_y, point))
+    let columns = cell_x + 1;
+    let row = CircleSampler::new(
+        alphabet.sampling_points.to_vec(),
+        circle_taps(alphabet.circle_radius, DEFAULT_SAMPLING_QUALITY),
+        columns,
+        buffer.width,
+    )
+    .sample_row(&FrameSamples::new(buffer, materials), cell_y);
+    std::array::from_fn(|point| row[point * columns + cell_x])
 }
 
 /// What the shape-vector pass sees in one cell, before glyph matching.
@@ -1064,7 +1120,8 @@ pub struct ShapeVectorAnalyzer<'a> {
     alphabet: &'a ShapeVectorAlphabetData,
     config: &'a ShapeVectorConfig,
     water_z: f32,
-    taps: Vec<[f32; 2]>,
+    /// Samples the 6 internal points, then the external ones if they are in use.
+    sampler: CircleSampler,
 }
 
 impl<'a> ShapeVectorAnalyzer<'a> {
@@ -1075,17 +1132,41 @@ impl<'a> ShapeVectorAnalyzer<'a> {
         config: &'a ShapeVectorConfig,
         water_z: f32,
     ) -> Self {
+        let mut points = alphabet.sampling_points.to_vec();
+        if config.enable_directional_crunch {
+            points.extend(&alphabet.external_points);
+        }
         Self {
             buffer,
             frame,
             alphabet,
             config,
             water_z,
-            taps: circle_taps(alphabet.circle_radius, config.sampling_quality),
+            sampler: CircleSampler::new(
+                points,
+                circle_taps(alphabet.circle_radius, config.sampling_quality),
+                (buffer.width as usize - 4) / 2,
+                buffer.width,
+            ),
         }
     }
 
-    pub fn analyze(&self, cell_x: usize, cell_y: usize) -> CellShape {
+    /// Analyze cell row `cell_y` into `out`, leaving cells where `skip(x)` untouched.
+    pub fn analyze_row(
+        &self,
+        cell_y: usize,
+        out: &mut [Option<CellShape>],
+        skip: impl Fn(usize) -> bool,
+    ) {
+        let lightness = self.sampler.sample_row(self.frame, cell_y);
+        for (cell_x, out) in out.iter_mut().enumerate() {
+            if !skip(cell_x) {
+                *out = Some(self.analyze_cell(cell_x, cell_y, &lightness));
+            }
+        }
+    }
+
+    fn analyze_cell(&self, cell_x: usize, cell_y: usize, lightness: &[f32]) -> CellShape {
         let sx = (2 + 2 * cell_x) as u32;
         let sy = (2 + 2 * cell_y) as u32;
 
@@ -1108,18 +1189,11 @@ impl<'a> ShapeVectorAnalyzer<'a> {
             return CellShape::Skipped(ShapeVectorSkipReason::Underwater);
         }
 
-        let sample =
-            |point: SamplingPoint| sample_circle(self.frame, &self.taps, cell_x, cell_y, point);
-        let mut vector = self.alphabet.sampling_points.map(sample);
+        let mut at_cell = lightness.iter().skip(cell_x).step_by(self.sampler.columns);
+        let mut vector: [f32; 6] = std::array::from_fn(|_| *at_cell.next().unwrap());
 
         if self.config.enable_directional_crunch && !self.alphabet.external_points.is_empty() {
-            let external: Vec<f32> = self
-                .alphabet
-                .external_points
-                .iter()
-                .copied()
-                .map(sample)
-                .collect();
+            let external: Vec<f32> = at_cell.copied().collect();
             directional_crunch_vector(
                 &mut vector,
                 &external,
@@ -1313,8 +1387,13 @@ mod tests {
         };
         let frame = FrameSamples::new(buf, &test_materials());
         let analyzer = ShapeVectorAnalyzer::new(buf, &frame, default_alphabet(), &config, water_z);
-        let shape = analyzer.analyze(0, 0);
-        match_cell_shape(&mut ShapeVectorMatcher::new_default(), &config, shape)
+        let mut shapes = [None; 4];
+        analyzer.analyze_row(0, &mut shapes, |_| false);
+        match_cell_shape(
+            &mut ShapeVectorMatcher::new_default(),
+            &config,
+            shapes[0].unwrap(),
+        )
     }
 
     #[test]

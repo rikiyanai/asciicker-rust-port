@@ -18,7 +18,7 @@ use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
 use crate::render::mesh_shader::render_mesh;
-use crate::render::parallel::par_fill_cells;
+use crate::render::parallel::{par_fill_cells, par_rows};
 use crate::render::quantize::rgb2pal;
 use crate::render::resolve::resolve_with_debug;
 use crate::render::resolve_bridge::XTERM_256_PALETTE;
@@ -827,8 +827,8 @@ pub fn render_pipeline_system(
                 water_config.water_z,
             );
             let mut shapes: Vec<Option<CellShape>> = vec![None; ascii_w * ascii_h];
-            par_fill_cells(&mut shapes, ascii_w, |cx, cy| {
-                (!is_gated(&resolve_buf[cy * ascii_w + cx])).then(|| analyzer.analyze(cx, cy))
+            par_rows(&mut shapes, ascii_w, 1, |cy, row| {
+                analyzer.analyze_row(cy, row, |cx| is_gated(&resolve_buf[cy * ascii_w + cx]));
             });
 
             // 3b: match glyphs in cell order.
