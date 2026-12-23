@@ -415,6 +415,7 @@ fn a_restarted_server_is_joined_again() {
             addr: ([127, 0, 0, 1], port).into(),
             max_players: 5,
             keepalive: true,
+            limits: Limits::default(),
         })
         .unwrap()
     };

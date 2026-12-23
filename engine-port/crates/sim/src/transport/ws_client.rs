@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use data_encoding::BASE64;
 
 use super::frame::{self, parse_close, read_frame};
-use super::link::{Link, Side};
+use super::link::{Limits, Link, Side};
 use super::{
     ClientEvent, ClientTransport, Clock, Closed, Delivery, MESSAGE_LIMIT, ServerAddress,
     close_code, http,
@@ -84,7 +84,7 @@ fn run(address: &ServerAddress, state: &Mutex<State>, events: &Sender<ClientEven
         Ok(opened) => opened,
         Err(closed) => return closed,
     };
-    let link = match Link::new(stream, Side::Client, true) {
+    let link = match Link::new(stream, Side::Client, true, Limits::default()) {
         Ok(link) => Arc::new(link),
         Err(error) => return Closed::Unreachable(error.to_string()),
     };
