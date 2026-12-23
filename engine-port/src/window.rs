@@ -1,7 +1,6 @@
 //! The window: choice of the font, the grid that fits, zoom, full screen, title and icon.
 
 use bevy::image::{CompressedImageFormats, ImageLoaderSettings, ImageSampler, ImageType};
-use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode, WindowResolution};
@@ -9,12 +8,15 @@ use bevy::winit::WINIT_WINDOWS;
 
 use crate::cli::{CellSize, LaunchOptions};
 use crate::game::state::GameState;
+use crate::input::Action;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::output::gpu_plugin::AsciiGpuPlugin;
 use crate::output::gpu_types::AsciiRenderConfig;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
 use crate::screenshot::world_is_loaded;
+use crate::settings::Settings;
+use crate::system_sets::CharacterSet;
 
 /// Pixels per side of the characters of `assets/fonts/cp437_<n>x<n>.png`.
 pub const FONT_SIZES: [u32; 14] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40];
@@ -291,36 +293,25 @@ pub struct DisplayCommandsPlugin;
 impl Plugin for DisplayCommandsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<DisplayCommand>()
-            .add_systems(PreUpdate, display_keys.after(InputSystems))
+            .add_systems(PreUpdate, display_keys.after(CharacterSet::PreUpdateInput))
             .add_systems(Update, switch_perspective.before(camera_update_system));
     }
 }
 
-fn display_keys(keys: Res<ButtonInput<KeyCode>>, mut commands: MessageWriter<DisplayCommand>) {
-    use KeyCode::*;
-    let zooms = keys.any_pressed([ControlLeft, ControlRight, SuperLeft, SuperRight])
-        && !keys.any_pressed([AltLeft, AltRight]);
-    if keys.just_pressed(NumpadAdd) || zooms && keys.just_pressed(Equal) {
-        commands.write(DisplayCommand::ZoomIn);
-    }
-    if keys.just_pressed(NumpadSubtract) || zooms && keys.just_pressed(Minus) {
-        commands.write(DisplayCommand::ZoomOut);
-    }
-    if keys.just_pressed(F11) {
-        commands.write(DisplayCommand::ToggleFullscreen);
-    }
-    if keys.just_pressed(F10) {
-        commands.write(DisplayCommand::Screenshot);
-    }
+fn display_keys(mut actions: MessageReader<Action>, mut commands: MessageWriter<DisplayCommand>) {
+    commands.write_batch(actions.read().filter_map(|action| match action {
+        Action::GlyphSize(1..) => Some(DisplayCommand::ZoomIn),
+        Action::GlyphSize(_) => Some(DisplayCommand::ZoomOut),
+        Action::FullScreen => Some(DisplayCommand::ToggleFullscreen),
+        Action::Screenshot => Some(DisplayCommand::Screenshot),
+        _ => None,
+    }));
 }
 
-fn switch_perspective(
-    mut commands: MessageReader<DisplayCommand>,
-    mut camera: ResMut<crate::render::camera::GameCamera>,
-) {
+fn switch_perspective(mut commands: MessageReader<DisplayCommand>, mut settings: ResMut<Settings>) {
     for command in commands.read() {
         if *command == DisplayCommand::TogglePerspective {
-            camera.perspective = !camera.perspective;
+            settings.perspective = !settings.perspective;
         }
     }
 }

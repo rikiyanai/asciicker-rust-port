@@ -29,10 +29,9 @@ pub use keyboard::OnScreenKeyboard;
 pub use local::LocalPlayerPlugin;
 pub use state::{InputSettings, Layer, Pickup, Situation, UiAreas, UiState, UiTarget};
 
-use crate::output::gpu_types::AsciiRenderConfig;
-use crate::render::config::RenderConfig;
 use crate::system_sets::CharacterSet;
 use crate::ui;
+use crate::window::CellLayout;
 use gamepad::DeviceInput;
 use mapping::PadOutput;
 
@@ -98,21 +97,15 @@ impl InputParams<'_> {
     }
 }
 
-fn update_screen(
-    mut screen: ResMut<Screen>,
-    windows: Query<&Window>,
-    render_config: Option<Res<RenderConfig>>,
-    ascii_config: Option<Res<AsciiRenderConfig>>,
-) {
-    let (Ok(window), Some(render), Some(ascii)) = (windows.single(), render_config, ascii_config)
-    else {
-        return;
-    };
-    screen.set_if_neq(Screen {
-        size: window.physical_size().as_ivec2().to_array(),
-        cells: [render.ascii_width as i32, render.ascii_height as i32],
-        font: [ascii.font_width as i32, ascii.font_height as i32],
-    });
+fn update_screen(mut screen: ResMut<Screen>, layout: Option<Res<CellLayout>>) {
+    if let Some(layout) = layout {
+        screen.set_if_neq(Screen {
+            size: layout.window.map(|size| size as i32),
+            cells: layout.grid.map(|size| size as i32),
+            font: [layout.cell_px as i32; 2],
+            origin: layout.origin().map(|size| size as i32),
+        });
+    }
 }
 
 /// Where the mouse is and which touch belongs to which contact.

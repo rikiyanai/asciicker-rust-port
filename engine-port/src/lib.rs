@@ -12,6 +12,7 @@ pub mod output;
 pub mod physics;
 pub mod render;
 pub mod screenshot;
+pub mod settings;
 pub mod system_sets;
 pub mod terminal;
 pub mod terrain;

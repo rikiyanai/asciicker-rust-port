@@ -39,7 +39,7 @@ pub fn world_is_loaded(
     meshes: Res<MeshRegistry>,
     sprites: Res<SpriteRegistry>,
 ) -> bool {
-    !matches!(state.get(), GameState::MainMenu | GameState::Loading)
+    *state.get() == GameState::Playing
         && assembly.assembled
         && meshes.meshes.is_empty()
         && sprites.pending.is_empty()

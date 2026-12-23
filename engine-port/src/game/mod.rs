@@ -10,7 +10,6 @@
 //! P7-014 FIX: All Phase 6 gameplay systems are gated on in_state(GameState::Playing)
 //! so they do not run during MainMenu or Loading states.
 
-pub mod menu;
 pub mod state;
 pub mod weather;
 
@@ -27,7 +26,6 @@ use crate::ui::UiSet;
 
 pub mod spatial_grid;
 
-use menu::MainMenu;
 use spatial_grid::{SpatialGrid, cleanup_spatial_grid, sync_spatial_grid};
 use state::GameState;
 
@@ -169,7 +167,6 @@ impl Plugin for GamePlugin {
         // Game state machine (Phase 7 Plan 02)
         // ---------------------------------------------------------------
         app.init_state::<GameState>();
-        app.init_resource::<MainMenu>();
 
         // OnEnter/OnExit for Loading state
         app.add_systems(OnEnter(GameState::Loading), state::on_enter_loading);
@@ -178,7 +175,7 @@ impl Plugin for GamePlugin {
         // OnEnter for Playing state
         app.add_systems(OnEnter(GameState::Playing), state::on_enter_playing);
 
-        // Loading state systems: advance progress + check completion + render loading screen
+        // Loading state systems: advance progress + check completion
         app.add_systems(
             Update,
             (
@@ -187,22 +184,6 @@ impl Plugin for GamePlugin {
             )
                 .chain()
                 .run_if(in_state(GameState::Loading)),
-        );
-        app.add_systems(
-            PostUpdate,
-            (
-                state::render_loading_screen.run_if(in_state(GameState::Loading)),
-                menu::render_menu.run_if(in_state(GameState::MainMenu)),
-            )
-                .in_set(UiSet::Menu),
-        );
-
-        // MainMenu state systems: navigation, activation
-        app.add_systems(
-            Update,
-            (menu::menu_navigation, menu::menu_activate)
-                .chain()
-                .run_if(in_state(GameState::MainMenu)),
         );
 
         // ---------------------------------------------------------------
@@ -383,12 +364,5 @@ mod tests {
                 assert_ne!(states[i], states[j]);
             }
         }
-    }
-
-    #[test]
-    fn test_main_menu_default_has_two_items() {
-        let menu = MainMenu::default();
-        assert_eq!(menu.items.len(), 2);
-        assert_eq!(menu.selected_index, 0);
     }
 }

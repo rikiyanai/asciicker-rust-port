@@ -16,7 +16,7 @@ use bevy::input::{InputPlugin, InputSystems};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimePlugin;
-use bevy::window::{ExitCondition, PrimaryWindow, WindowResized, WindowResolution};
+use bevy::window::{ExitCondition, PrimaryWindow, WindowEvent, WindowResized, WindowResolution};
 use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -276,6 +276,7 @@ fn read_terminal(
     mut buttons: MessageWriter<bevy::input::mouse::MouseButtonInput>,
     mut moves: MessageWriter<CursorMoved>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
+    mut events: MessageWriter<WindowEvent>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let mut inputs = Vec::new();
@@ -293,16 +294,20 @@ fn read_terminal(
     for input in inputs {
         match input {
             TerminalInput::Key(input) => {
+                events.write(input.clone().into());
                 keys.write(input);
             }
             TerminalInput::Button(input) => {
+                events.write(input.into());
                 buttons.write(input);
             }
             TerminalInput::Moved(input) => {
                 window.set_physical_cursor_position(Some(input.position.as_dvec2()));
+                events.write(input.clone().into());
                 moves.write(input);
             }
             TerminalInput::Wheel(input) => {
+                events.write(input.into());
                 wheel.write(input);
             }
             TerminalInput::Resized(cells) => {

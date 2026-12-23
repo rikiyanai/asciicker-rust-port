@@ -8,7 +8,6 @@ use bevy::prelude::*;
 
 use crate::render::assembly::AssemblyState;
 use crate::terrain::RuntimeTerrain;
-use crate::ui::{Font1, FontSkin, UiCells};
 
 // ---------------------------------------------------------------------------
 // GameState
@@ -120,28 +119,6 @@ pub fn check_loading_complete(
 /// Log entering gameplay state.
 pub fn on_enter_playing() {
     info!("Entering Playing state: all gameplay systems active");
-}
-
-/// Draw the loading screen: "LOADING" and what is being loaded.
-pub fn render_loading_screen(
-    mut cells: ResMut<UiCells>,
-    progress: Option<Res<LoadingProgress>>,
-    font: Res<Font1>,
-) {
-    let Some(progress) = progress else { return };
-    let stage = match progress.stage {
-        3 => "STARTING",
-        2 => "TERRAIN",
-        1 => "WORLD",
-        _ => "READY",
-    };
-    for (text, y, skin) in [
-        ("LOADING", cells.height() / 2, FontSkin::Pink),
-        (stage, cells.height() / 2 - 6, FontSkin::Grey),
-    ] {
-        let x = (cells.width() - Font1::size(text)[0]) / 2;
-        font.paint(&mut cells, x, y, text, skin);
-    }
 }
 
 // ---------------------------------------------------------------------------

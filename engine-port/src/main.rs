@@ -19,12 +19,13 @@ use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::physics::PhysicsPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
 use asciicker_engine::render::assembly::register_repo_asset_source;
-use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::screenshot::ScreenshotPlugin;
+use asciicker_engine::settings::SettingsPlugin;
 use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
 use asciicker_engine::terrain::TerrainPlugin;
 use asciicker_engine::ui::UiPlugin;
+use asciicker_engine::ui::menu::Session;
 use asciicker_engine::window::{DisplayCommandsPlugin, GridWindowPlugin, primary_window};
 use asciicker_engine::world::WorldPlugin;
 
@@ -98,7 +99,23 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         app.add_plugins(DefaultPlugins.set(window).set(assets));
     }
 
-    app.insert_resource(options.clone());
+    let starts_at_once = options.auto_start;
+    let settings = SettingsPlugin {
+        // Recordings must look the same for everyone.
+        is_saved: options.observe.is_none(),
+    };
+    let session = match (&options.server, options.command) {
+        (Some(address), _) => Session::Join {
+            address: address.clone(),
+        },
+        (None, Command::Host) => Session::Host {
+            port: options.port,
+            max_players: options.max_players,
+        },
+        _ => Session::Single,
+    };
+    app.insert_resource(options.clone())
+        .insert_resource(session);
     // IMPORTANT: Each plugin is registered independently.
     // None of these plugins add each other as sub-plugins.
     // GamePlugin/PhysicsPlugin/CharacterPlugin only add their
@@ -117,11 +134,9 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         ActorsPlugin,
         AsciickerAudioPlugin,
         GamePlugin,
-        InputPlugin,
-        LocalPlayerPlugin,
-        UiPlugin,
         DisplayCommandsPlugin,
         ScreenshotPlugin,
+        (InputPlugin, LocalPlayerPlugin, UiPlugin, settings),
     ));
     if options.observe.is_some() {
         app.add_plugins(ObservePlugin);
@@ -130,11 +145,10 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
     } else {
         app.add_plugins(GridWindowPlugin);
     }
-    app.world_mut().resource_mut::<GameCamera>().perspective = true;
     if options.classic_renderer {
         app.world_mut().resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
     }
-    if options.auto_start {
+    if starts_at_once {
         app.add_systems(Startup, |mut state: ResMut<NextState<GameState>>| {
             state.set(GameState::Loading);
         });
