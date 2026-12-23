@@ -70,7 +70,7 @@ pub fn execute(program: std::result::Result<Program, Failure>, size: (usize, usi
 #[command(name = "source_layer_contract_viewer")]
 pub struct ContractArgs {
     /// Sheet to open first: its name, or the path of an .xp file
-    #[arg(default_value = "")]
+    #[arg(default_value = "", hide_default_value = true)]
     pub stem: String,
     /// Folder of the .xp files
     #[arg(long, value_name = "DIR")]
@@ -91,7 +91,12 @@ pub struct ContractArgs {
     #[arg(long, value_name = "FILE")]
     pub group: Option<PathBuf>,
     /// Open this raw layer, e.g. attack-1001-L3
-    #[arg(long, value_name = "KEY", default_value = "")]
+    #[arg(
+        long,
+        value_name = "KEY",
+        default_value = "",
+        hide_default_value = true
+    )]
     pub source_key: String,
     /// Print one screen and exit
     #[arg(long)]

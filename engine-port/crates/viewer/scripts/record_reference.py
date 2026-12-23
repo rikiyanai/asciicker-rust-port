@@ -295,7 +295,7 @@ def write_contract_fixtures(root):
              "cell_type_histogram": {"overlay_pixel": 12, "transparent": 58, "body_pixel": 0},
              "coordinate_index": {"0,0": {"cell_type": "transparent"},
                                   "0,1": {"cell_type": "overlay_pixel"}}},
-            {"source_key": "wolfie-1100-L4"},
+            {"source_key": "wolack-1111-L5"},
         ],
         "engine_refs": {
             "upstream_engine_ref": {"merge": {"ranges": ["354-360", "529"], "summary": "folds"}},

@@ -261,10 +261,14 @@ struct Decision {
     source_layer_sha256: String,
     frame_geometry: Geometry,
     member_source_keys: Vec<String>,
-    cell_assignments: Vec<(usize, usize, usize, usize, usize, String, Vec<String>)>,
+    cell_assignments: Vec<Assigned>,
     composition_review: CompositionReview,
     review_provenance: Provenance,
 }
+
+/// Angle, frame, row, first column, length, operation, roles.
+#[derive(Deserialize)]
+struct Assigned(usize, usize, usize, usize, usize, String, Vec<String>);
 
 #[derive(Deserialize)]
 struct CompositionReview {
@@ -580,7 +584,7 @@ fn read_unit(
             let Some(index) = assigned.at(place) else {
                 fail!("{id}: assignment coverage mismatch at {place:?}");
             };
-            let (.., operation, roles) = &decision.cell_assignments[index];
+            let Assigned(.., operation, roles) = &decision.cell_assignments[index];
             if *operation != kind.operation {
                 fail!("{id}: render operation mismatch at {place:?}");
             }
