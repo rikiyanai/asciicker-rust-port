@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+use bevy::asset::io::AssetSourceBuilder;
+use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
 
 use crate::asset_loader::a3d_terrain::A3dTerrain;
@@ -56,13 +58,39 @@ pub struct RuntimeMaterials(pub Vec<Material>);
 // Systems
 // ---------------------------------------------------------------------------
 
+/// Asset source rooted at the repository, for the map tracked next to the crate.
+pub const REPO_ASSET_SOURCE: &str = "repo";
+
+const LOCAL_MAP: &str = "original_game_map_y8.a3d";
+const TRACKED_MAP: &str = "repo://ORIGINALGAMEgame_map_y8.a3d";
+
+/// Register [`REPO_ASSET_SOURCE`]. Call before adding Bevy's `AssetPlugin`.
+pub fn register_repo_asset_source(app: &mut App) {
+    app.register_asset_source(
+        REPO_ASSET_SOURCE,
+        AssetSourceBuilder::platform_default("..", None),
+    );
+}
+
+/// The map to load: `A3D_MAP`, else a local copy in `assets/`, else the tracked map.
+fn scene_path() -> String {
+    std::env::var("A3D_MAP").unwrap_or_else(|_| {
+        let assets = FileAssetReader::get_base_path().join("assets");
+        if assets.join(LOCAL_MAP).exists() {
+            LOCAL_MAP
+        } else {
+            TRACKED_MAP
+        }
+        .to_string()
+    })
+}
+
 /// Startup system that loads the default A3D scene file.
 ///
 /// Sets `AssemblyState.a3d_handle` to trigger the assembly system.
-/// TODO(Phase 7): Replace DEFAULT_SCENE_PATH with GameConfig resource.
+/// TODO(Phase 7): Take the scene path from a GameConfig resource.
 pub fn load_a3d_scene(mut assembly: ResMut<AssemblyState>, asset_server: Res<AssetServer>) {
-    let scene_path =
-        std::env::var("A3D_MAP").unwrap_or_else(|_| "original_game_map_y8.a3d".to_string());
+    let scene_path = scene_path();
     assembly.a3d_handle = Some(asset_server.load(&scene_path));
     info!("load_a3d_scene: loading '{}'", scene_path);
 }
