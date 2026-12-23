@@ -2,6 +2,7 @@ pub mod assembly;
 pub mod camera;
 pub mod config;
 pub mod debug_cells;
+pub mod effects;
 pub mod extended_cells;
 pub mod glyph_coverage;
 pub mod material;
@@ -25,7 +26,7 @@ pub mod water;
 use bevy::prelude::*;
 
 use assembly::{MeshRegistry, poll_sprites};
-use camera::{GameCamera, camera_input_system, camera_update_system, has_characters};
+use camera::{GameCamera, camera_update_system};
 use config::RenderConfig;
 use debug_cells::RenderDebugGrid;
 use pipeline::{PipelineTiming, camera_terrain_init_system, render_pipeline_system};
@@ -109,7 +110,6 @@ impl Plugin for CpuRasterizerPlugin {
         app.add_systems(
             Update,
             (
-                camera_input_system.run_if(not(has_characters)),
                 camera_update_system,
                 shape_vector_tuning_input_system.run_if(debug_keys_enabled),
                 poll_sprites,

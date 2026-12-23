@@ -11,9 +11,7 @@ work only while `Ctrl` and the left `Alt` are held. The sections below name just
 ## Normal Gameplay
 
 The bindings are those of the Classic CP437 runtime. Input turns all of them into actions
-(`engine-port/src/input/`). In the present local game only walking, turning, flying,
-jumping, attacking and the weather have an effect; the others wait for the interface and
-the server.
+(`engine-port/src/input/`).
 
 ### Keyboard
 
@@ -25,14 +23,14 @@ the server.
 | `E` `F2` `Page Down` `Insert` | turn right |
 | `Space` | jump |
 | `Enter` | attack |
-| `F` | fly; `2` and `X` then go up and down |
+| `F` | fly, on servers that allow it (`ASCIICKER_DEBUG_FLY_MODE=1`); `2` and `X` then go up and down |
 | `V` `F4` | first person; `T` `G` `H` `L` or the mouse look around |
 | `1` to `9` | take an item from the pickup strip |
 | `B` `I` | inventory |
 | `U` | use the selected item |
 | `0` `Y` | drop the selected item |
 | `P` | place the held or selected item |
-| `[` `]` | place it lower or higher |
+| `[` `]` | place it lower or higher, on servers that allow to fly |
 | `K` | next skin |
 | `M` | minimap |
 | `Tab` | talk; sends the text, or closes the empty talk box; the list of players while held |
@@ -308,6 +306,14 @@ What it does:
 
 What it changes visually:
 - Returns the frame to the current default tuning baseline.
+
+### Camera Text
+
+- `C`
+
+What it does:
+- Shows or hides the position, yaw and zoom of the camera, the light and the water level
+  in the lower left corner.
 
 ## Capture / Regression Harness
 

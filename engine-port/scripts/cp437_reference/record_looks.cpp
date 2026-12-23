@@ -46,7 +46,8 @@ static bool is_invisible(const AnsiCell& cell)
 }
 
 // Size, layout, anchors and cells. The compiler of the table fills invisible cells differently
-// from the sheets, so they count as empty.
+// from the sheets, so they count as empty. It also takes the transparent half beside a swoosh for
+// color 255, which happens to be transparent again, but not in the darker reflections.
 static std::string describe(const Sprite* sprite)
 {
     std::ostringstream out;
@@ -64,7 +65,9 @@ static std::string describe(const Sprite* sprite)
         for (int c = 0; c < frame.width * frame.height; c++)
         {
             const AnsiCell& cell = frame.cell[c];
-            const uint8_t bytes[4] = { cell.fg, cell.bk, cell.gl, cell.spare }, empty[4] = {};
+            const bool is_spoiled = reflected && cell.gl >= 220 && cell.gl <= 223 && cell.bk == 175;
+            const uint8_t bk = is_spoiled ? SPRITE_TRANSPARENT_INDEX : cell.bk;
+            const uint8_t bytes[4] = { cell.fg, bk, cell.gl, cell.spare }, empty[4] = {};
             hash = fnv1a(hash, is_invisible(cell) ? empty : bytes, 4);
         }
     }
@@ -274,6 +277,7 @@ static void render_scene(Scene& scene, const std::string& scratch)
     Character character;
     memset(&character, 0, sizeof character);
     input.remote.local_player = &character;
+    bool has_character = false;
 
     std::vector<Inst*> added;
     for (const std::string& thing : scene.things)
@@ -321,6 +325,11 @@ static void render_scene(Scene& scene, const std::string& scratch)
             void* data = nullptr;
             Sprite* sprite = load_sprite(sheet + ".xp", sheet + ".xp");
             int animation = 0;
+            if (kind == "dead" || kind == "player")
+            {
+                if (has_character) fail("only one player fits into scene " + scene.name);
+                has_character = true;
+            }
             if (kind == "dead")
             {
                 uint32_t ticks;
@@ -351,7 +360,6 @@ static void render_scene(Scene& scene, const std::string& scratch)
         }
         if (!row) fail("bad line in scene " + scene.name + ": " + thing);
     }
-    RebuildWorld(world, true);
 
     float pos[3] = { x, y, ground_at(x, y) }, light[4] = { .5f, 0, .5f, .5f };
     int shift[2] = { 0, 0 };
@@ -363,7 +371,6 @@ static void render_scene(Scene& scene, const std::string& scratch)
     for (const AnsiCell& cell : cells) out.put(cell.gl).put(cell.fg).put(cell.bk);
 
     for (Inst* inst : added) DeleteInst(inst);
-    RebuildWorld(world, true);
 }
 
 static void record_scenes(const std::string& path, const std::string& scratch)

@@ -15,6 +15,7 @@ use asciicker_sim::a3d::{Geometry, MinimapMarker};
 use asciicker_sim::map_data::{MapData, PlayerStart};
 use bevy::prelude::*;
 
+use crate::cli::LaunchOptions;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::sprite_atlas::SpriteRegistry;
 
@@ -27,7 +28,7 @@ use trains::{TrainOptions, Trains, move_trains};
 pub struct MapChoice {
     /// A file, or its path in `assets` or `assets/a3d`. `None` is the original map.
     pub map: Option<String>,
-    /// For what the map does not say about the start.
+    /// Instead of what the map says.
     pub start: StartOptions,
     /// Searched for meshes before the folders of the game. Relative to the folder that
     /// contains `assets`.
@@ -35,7 +36,8 @@ pub struct MapChoice {
     pub trains: TrainOptions,
 }
 
-/// Defaults for maps without a start, and the water level (raw height).
+/// Where the game starts, and the water level (raw height). `None` leaves it to the map or the
+/// defaults.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StartOptions {
     pub pos: [Option<f32>; 3],
@@ -44,29 +46,15 @@ pub struct StartOptions {
     pub water: Option<f32>,
 }
 
-impl MapChoice {
-    fn from_environment() -> Self {
-        let text = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
-        let number = |name| text(name)?.trim().parse().ok();
+impl From<&LaunchOptions> for MapChoice {
+    fn from(options: &LaunchOptions) -> Self {
         Self {
-            map: text("A3D_MAP"),
-            start: StartOptions {
-                pos: [
-                    "ASCIICKER_SPAWN_X",
-                    "ASCIICKER_SPAWN_Y",
-                    "ASCIICKER_SPAWN_Z",
-                ]
-                .map(number),
-                yaw: number("ASCIICKER_SPAWN_YAW"),
-                dir: number("ASCIICKER_SPAWN_DIR"),
-                water: number("ASCIICKER_WATER_LEVEL"),
-            },
-            mesh_root: text("ASCIICKER_ACTIVE_MESH_ROOT").map(PathBuf::from),
+            map: options.map.clone(),
+            start: options.start.clone(),
+            mesh_root: options.mesh_root.clone(),
             trains: TrainOptions {
-                routes: text("ASCIICKER_TRAIN_ROUTES").map(PathBuf::from),
-                time_offset_s: number("ASCIICKER_TRAIN_TIME_OFFSET_S")
-                    .unwrap_or(0.0)
-                    .into(),
+                routes: options.train_routes.clone(),
+                time_offset_s: options.train_time_offset_s.into(),
             },
         }
     }
@@ -116,10 +104,8 @@ pub struct MapPlugin;
 
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
-        if !app.world().contains_resource::<MapChoice>() {
-            app.insert_resource(MapChoice::from_environment());
-        }
-        app.init_resource::<MapStatus>()
+        app.init_resource::<MapChoice>()
+            .init_resource::<MapStatus>()
             .init_resource::<MeshRegistry>()
             .init_resource::<SpriteRegistry>()
             .add_systems(
@@ -179,8 +165,13 @@ fn finish_loading(
     }
 }
 
+/// The file of the original map, which is played without another choice.
+pub fn default_map_file() -> PathBuf {
+    known::map_file(&base_path(), None)
+}
+
 /// Folder that contains `assets`, as Bevy has it.
-fn base_path() -> PathBuf {
+pub(crate) fn base_path() -> PathBuf {
     bevy::asset::io::file::FileAssetReader::get_base_path()
 }
 

@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy_kira_audio::prelude::*;
 
-use super::{Foot, Sound, SoundCue, Surface};
+use super::{Sound, SoundCue, Surface};
 
 const TRACKS: usize = 16;
 
@@ -58,21 +58,15 @@ pub(super) struct Tracks {
     playing: [Option<Playing>; TRACKS],
     next: usize,
     forest: Option<Playing>,
-    /// Whether the last step of unknown side was a right one.
+    /// Whether the last step was a right one.
     was_right: bool,
 }
 
 impl Tracks {
-    /// Column of the slices for a foot: 0 left, 1 right.
-    fn side(&mut self, foot: Foot) -> usize {
-        match foot {
-            Foot::Left => 0,
-            Foot::Right => 1,
-            Foot::Next => {
-                self.was_right = !self.was_right;
-                self.was_right as usize
-            }
-        }
+    /// Column of the slices for the next foot: 0 left, 1 right.
+    fn next_side(&mut self) -> usize {
+        self.was_right = !self.was_right;
+        self.was_right as usize
     }
 
     /// The track for the next sound, which replaces what still plays on it.
@@ -163,8 +157,8 @@ pub(super) fn play_cues(
     };
     for cue in cues.read() {
         let source = match cue.sound {
-            Sound::Step { foot, surface } => {
-                let index = slice_index(surface, tracks.side(foot));
+            Sound::Step(surface) => {
+                let index = slice_index(surface, tracks.next_side());
                 match samples.slices.get(index) {
                     Some(slice) => slice,
                     None => continue,
@@ -215,10 +209,9 @@ mod tests {
     }
 
     #[test]
-    fn unknown_feet_alternate_beginning_with_the_right_one() {
+    fn feet_alternate_beginning_with_the_right_one() {
         let mut tracks = Tracks::default();
-        let sides = [Foot::Next, Foot::Left, Foot::Next, Foot::Next].map(|foot| tracks.side(foot));
-        assert_eq!(sides, [1, 0, 0, 1]);
+        assert_eq!([(); 3].map(|_| tracks.next_side()), [1, 0, 1]);
     }
 
     #[test]

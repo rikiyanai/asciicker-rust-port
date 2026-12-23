@@ -10,6 +10,7 @@ use std::time::Duration;
 use bevy::log::{info, warn};
 use bevy::prelude::*;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use super::load::read_mesh;
 use crate::asset_loader::akm_mesh::AkmMesh;
@@ -120,6 +121,8 @@ pub struct Trains {
     /// Seconds on the timetable when the map appears.
     time_offset: f64,
     started: Option<Duration>,
+    /// Seconds on the timetable now.
+    clock: f64,
 }
 
 /// Where trains come from, if not from the map.
@@ -188,16 +191,39 @@ impl Trains {
     pub fn cars_at(&self, clock: f64) -> Vec<(&str, [f64; 16])> {
         let mut cars = Vec::new();
         for route in &self.routes {
-            let Some(middle) = route.timetable.position(clock) else {
-                continue;
-            };
-            let on_track = route.cars.iter().filter_map(|car| {
-                let place = route.car_matrix(car, middle + car.offset)?;
-                Some((car.mesh.as_str(), place))
-            });
-            cars.extend(on_track);
+            cars.extend(route.cars_at(&route.timetable.run_at(clock)));
         }
         cars
+    }
+
+    /// What the trains do now, for the files beside a picture.
+    pub fn states(&self) -> Value {
+        let states = self.routes.iter().map(|route| {
+            let run = route.timetable.run_at(self.clock);
+            let on_track = route.cars_at(&run).count();
+            let front = &route.cars[0];
+            let front = route.car_matrix(front, run.middle + front.offset);
+            let yaw = front.map_or(0.0, |tm| tm[1].atan2(tm[0]).to_degrees());
+            let from_start = if route.is_reversed {
+                route.length - run.middle
+            } else {
+                run.middle
+            };
+            json!({
+                "route_id": route.id,
+                "clock_s": self.clock,
+                "s_m": from_start,
+                "u_m": run.middle,
+                "speed_mps": run.speed,
+                "phase": run.phase,
+                "visible": on_track > 0,
+                "cars": route.cars.len(),
+                "cars_visible": on_track,
+                "centre_map": route.point_at(run.middle),
+                "yaw_deg": yaw,
+            })
+        });
+        Value::Array(states.collect())
     }
 }
 
@@ -370,6 +396,19 @@ impl Route {
         [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * part)
     }
 
+    /// The meshes and places of the cars that are on the track.
+    fn cars_at(&self, run: &Run) -> impl Iterator<Item = (&str, [f64; 16])> {
+        let cars = match run.phase {
+            BETWEEN_TRAINS => &[],
+            _ => self.cars.as_slice(),
+        };
+        let middle = run.middle;
+        cars.iter().filter_map(move |car| {
+            let place = self.car_matrix(car, middle + car.offset)?;
+            Some((car.mesh.as_str(), place))
+        })
+    }
+
     /// A car stands on its two bogies, which are on the track.
     fn car_matrix(&self, car: &Car, middle: f64) -> Option<[f64; 16]> {
         if !(0.0..=self.length).contains(&middle) {
@@ -453,29 +492,50 @@ impl Timetable {
         }
     }
 
-    /// Metres from the start of the track to the middle of the train, None between two trains.
-    fn position(&self, clock: f64) -> Option<f64> {
+    fn run_at(&self, clock: f64) -> Run {
+        let run = |phase, middle, speed| Run {
+            phase,
+            middle,
+            speed,
+        };
         let mut time = (clock - self.phase).rem_euclid(self.period);
         if time < self.cruise_in {
-            return Some(self.enter + self.speed_in * time);
+            let middle = self.enter + self.speed_in * time;
+            return run("approach", middle, self.speed_in);
         }
         time -= self.cruise_in;
         if time < self.brake {
             let left = self.brake - time;
-            return Some(self.stop - 0.5 * self.acceleration * left * left);
+            let middle = self.stop - 0.5 * self.acceleration * left * left;
+            return run("brake", middle, self.acceleration * left);
         }
         time -= self.brake;
         if time < self.dwell {
-            return Some(self.stop);
+            return run("dwell", self.stop, 0.0);
         }
         time -= self.dwell;
         if time < self.accelerate {
-            return Some(self.stop + 0.5 * self.acceleration * time * time);
+            let middle = self.stop + 0.5 * self.acceleration * time * time;
+            return run("depart", middle, self.acceleration * time);
         }
         time -= self.accelerate;
-        let at_speed = self.stop + 0.5 * self.acceleration * self.accelerate * self.accelerate;
-        (time < self.cruise_out).then(|| (at_speed + self.speed_out * time).min(self.exit))
+        if time < self.cruise_out {
+            let at_speed = self.stop + 0.5 * self.acceleration * self.accelerate * self.accelerate;
+            let middle = (at_speed + self.speed_out * time).min(self.exit);
+            return run("depart", middle, self.speed_out);
+        }
+        run(BETWEEN_TRAINS, self.exit, 0.0)
     }
+}
+
+const BETWEEN_TRAINS: &str = "hidden";
+
+/// What a train does at some time.
+struct Run {
+    phase: &'static str,
+    /// Metres from the start of the track to the middle of the train.
+    middle: f64,
+    speed: f64,
 }
 
 /// Put the trains where they are by now.
@@ -486,8 +546,8 @@ pub(super) fn move_trains(
     mut world: ResMut<RuntimeWorld>,
 ) {
     let started = *trains.started.get_or_insert(time.elapsed());
-    let clock = (time.elapsed() - started).as_secs_f64() + trains.time_offset;
-    let cars = trains.cars_at(clock).into_iter();
+    trains.clock = (time.elapsed() - started).as_secs_f64() + trains.time_offset;
+    let cars = trains.cars_at(trains.clock).into_iter();
     let cars = cars.filter_map(|(mesh_id, tm)| {
         let mut car = RuntimeInstance::Mesh {
             mesh_id: mesh_id.to_string(),

@@ -284,6 +284,14 @@ impl GameCamera {
         })
     }
 
+    /// Cell of a position with a raw height (C++ `ProjectCoords`). `None` if it is
+    /// behind a perspective camera; the cell may lie outside the picture.
+    pub fn project_to_cell(&self, [x, y, z]: [f32; 3]) -> Option<[i32; 2]> {
+        let cells = HEIGHT_CELLS as f32;
+        let sample = self.project_to_sample([x * cells, y * cells, z].map(f64::from))?;
+        Some(sample.map(|v| (v - 1) >> 1))
+    }
+
     /// The height at which water is drawn: `water_z` rounded down so that its
     /// mirror image always moves by whole samples. Port of the C++ "water
     /// integerificator".
@@ -458,62 +466,6 @@ impl GameCamera {
 }
 
 // --- Bevy Systems ---
-
-/// Spectator-mode input system for camera navigation.
-///
-/// Gated with `run_if(not(has_characters))` so it only runs when no Character
-/// entities exist (spectator/debug mode). When Character entities exist,
-/// `input` handles these keys.
-pub fn camera_input_system(mut camera: ResMut<GameCamera>, keyboard: Res<ButtonInput<KeyCode>>) {
-    // Q/E rotation (spectator mode only)
-    if keyboard.just_pressed(KeyCode::KeyQ) {
-        camera.yaw -= 45.0;
-    }
-    if keyboard.just_pressed(KeyCode::KeyE) {
-        camera.yaw += 45.0;
-    }
-
-    // WASD movement (spectator mode only)
-    let mut x_force = 0.0f32;
-    let mut y_force = 0.0f32;
-    if keyboard.pressed(KeyCode::KeyD) {
-        x_force += 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyA) {
-        x_force -= 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyW) {
-        y_force += 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyS) {
-        y_force -= 1.0;
-    }
-
-    // Normalize diagonal movement
-    let len = (x_force * x_force + y_force * y_force).sqrt();
-    if len > 0.01 {
-        x_force /= len;
-        y_force /= len;
-
-        // Rotate by yaw (matching C++ physics.cpp:1429-1430)
-        let yaw_rad = camera.yaw * std::f32::consts::PI / 180.0;
-        let cos_yaw = yaw_rad.cos();
-        let sin_yaw = yaw_rad.sin();
-
-        let speed = 0.5f32;
-        camera.pos[0] += (x_force * cos_yaw - y_force * sin_yaw) * speed;
-        camera.pos[1] += (x_force * sin_yaw + y_force * cos_yaw) * speed;
-    }
-}
-
-/// Run condition: returns true when no Character entities exist.
-///
-/// Used to gate camera_input_system so it only runs in spectator mode.
-/// R19-M12: Custom run condition (safer than `any_with_component` which may
-/// not exist in all Bevy 0.18 versions).
-pub fn has_characters(q: Query<(), With<crate::character::state_machine::Character>>) -> bool {
-    !q.is_empty()
-}
 
 /// System that recomputes the view matrix and frustum planes each frame.
 pub fn camera_update_system(mut camera: ResMut<GameCamera>, config: Res<RenderConfig>) {
@@ -796,60 +748,6 @@ mod tests {
         assert!(
             !point_inside_frustum(&cam.frustum_planes, &behind),
             "Point far behind camera should be outside frustum"
-        );
-    }
-
-    #[test]
-    fn test_q_decrements_yaw_by_45() {
-        // R16-F187: Verify Q press decrements yaw by 45 degrees
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins);
-        app.init_resource::<GameCamera>();
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.add_systems(Update, camera_input_system);
-
-        // Simulate Q key press
-        {
-            let mut input = app
-                .world_mut()
-                .get_resource_mut::<ButtonInput<KeyCode>>()
-                .unwrap();
-            input.press(KeyCode::KeyQ);
-        }
-        app.update();
-
-        let camera = app.world().get_resource::<GameCamera>().unwrap();
-        assert!(
-            (camera.yaw - 0.0).abs() < 1e-5,
-            "After Q press from default yaw=45, yaw should be 0, got {}",
-            camera.yaw
-        );
-    }
-
-    #[test]
-    fn test_e_increments_yaw_by_45() {
-        // R16-F187: Verify E press increments yaw by 45 degrees
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins);
-        app.init_resource::<GameCamera>();
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.add_systems(Update, camera_input_system);
-
-        // Simulate E key press
-        {
-            let mut input = app
-                .world_mut()
-                .get_resource_mut::<ButtonInput<KeyCode>>()
-                .unwrap();
-            input.press(KeyCode::KeyE);
-        }
-        app.update();
-
-        let camera = app.world().get_resource::<GameCamera>().unwrap();
-        assert!(
-            (camera.yaw - 90.0).abs() < 1e-5,
-            "After E press from default yaw=45, yaw should be 90, got {}",
-            camera.yaw
         );
     }
 

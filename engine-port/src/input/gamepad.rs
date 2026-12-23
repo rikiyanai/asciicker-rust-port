@@ -9,7 +9,7 @@ use super::mapping::{AXES, DEVICE_BUTTONS, Mapping, standard_mapping};
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Gamepad {
     device: Option<(Entity, String)>,
-    pub(super) mapping: Mapping,
+    pub mapping: Mapping,
 }
 
 impl Gamepad {

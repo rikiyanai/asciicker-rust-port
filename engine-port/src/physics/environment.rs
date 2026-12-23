@@ -1,6 +1,7 @@
 //! The map as the characters of `asciicker_sim::movement` feel it.
 
 use std::collections::HashMap;
+use std::ops::{Add, Mul, Sub};
 
 use asciicker_sim::movement::{Area, Face, Soup, Surroundings, TerrainPatch};
 
@@ -53,14 +54,9 @@ impl MapSurroundings {
         }
     }
 
-    /// The patch below a point, the cell of its height grid and the place in that cell.
-    fn cell_at(&self, x: f64, y: f64) -> Option<(&Patch, [usize; 2], [f64; 2])> {
-        let side = VISUAL_CELLS as f64;
-        let patch = &self.patches[*self.patch_at.get(&patch_coords([x, y]))?];
-        let in_cells = [x, y].map(|v| v.rem_euclid(side) * HEIGHT_CELLS as f64 / side);
-        let cell = in_cells.map(|v| (v as usize).min(HEIGHT_CELLS - 1));
-        let rest = [0, 1].map(|i| in_cells[i] - cell[i] as f64);
-        Some((patch, cell, rest))
+    fn patch_below(&self, x: f64, y: f64) -> Option<&Patch> {
+        let at = self.patch_at.get(&patch_coords([x, y]))?;
+        Some(&self.patches[*at])
     }
 }
 
@@ -69,20 +65,24 @@ fn patch_coords(point: [f64; 2]) -> [i32; 2] {
 }
 
 impl Patch {
-    /// Raw height at the place `[fx, fy]` of a cell.
-    fn height(&self, [col, row]: [usize; 2], [fx, fy]: [f64; 2]) -> f64 {
-        let h = |r: usize, c: usize| self.heights[row + r][col + c] as f64;
+    /// Raw height at the place `[fx, fy]` of a cell. C++ calculates in the precision of the caller.
+    fn height<T>(&self, [col, row]: [usize; 2], [fx, fy]: [T; 2]) -> T
+    where
+        T: Copy + From<u16> + PartialOrd + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
+    {
+        let one = T::from(1);
+        let h = |r: usize, c: usize| T::from(self.heights[row + r][col + c]);
         let (h00, h10, h01, h11) = (h(0, 0), h(0, 1), h(1, 0), h(1, 1));
         if (self.diag >> (row * HEIGHT_CELLS + col)) & 1 != 0 {
-            if fx + fy <= 1.0 {
+            if fx + fy <= one {
                 h00 + (h10 - h00) * fx + (h01 - h00) * fy
             } else {
-                h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fy)
+                h11 + (h01 - h11) * (one - fx) + (h10 - h11) * (one - fy)
             }
-        } else if fx >= fy {
-            h00 + (h10 - h00) * fx + (h11 - h10) * fy
-        } else {
+        } else if fx <= fy {
             h00 + (h11 - h01) * fx + (h01 - h00) * fy
+        } else {
+            h00 + (h10 - h00) * fx + (h11 - h10) * fy
         }
     }
 }
@@ -110,16 +110,21 @@ impl Surroundings for MapSurroundings {
     }
 
     fn terrain_height(&self, x: f32, y: f32) -> Option<f32> {
-        let (patch, cell, rest) = self.cell_at(x as f64, y as f64)?;
-        let height = patch.height(cell, rest) as f32;
-        // The material is that of the visual cell, which is half as large.
-        let [vx, vy] = [0, 1].map(|i| 2 * cell[i] + (rest[i] >= 0.5) as usize);
+        let patch = self.patch_below(x.into(), y.into())?;
+        let place = [x, y].map(|v| v.rem_euclid(VISUAL_CELLS as f32));
+        let cell = place.map(|v| (v as usize / 2).min(HEIGHT_CELLS - 1));
+        let rest = [0, 1].map(|i| place[i] * 0.5 - cell[i] as f32);
+        let height = patch.height(cell, rest);
+        let [vx, vy] = place.map(|v| (v as usize).min(VISUAL_CELLS - 1));
         let is_raised = patch.visual[vy][vx] & RAISED_BIT != 0;
         Some(if is_raised { height + RAISED } else { height })
     }
 
     fn ground_below(&self, x: f64, y: f64) -> Option<f32> {
-        let (patch, cell, rest) = self.cell_at(x, y)?;
+        let patch = self.patch_below(x, y)?;
+        let place = [x, y].map(|v| v.rem_euclid(VISUAL_CELLS as f64));
+        let cell = place.map(|v| (v as usize / 2).min(HEIGHT_CELLS - 1));
+        let rest = [0, 1].map(|i| place[i] * 0.5 - cell[i] as f64);
         Some(patch.height(cell, rest) as f32)
     }
 }

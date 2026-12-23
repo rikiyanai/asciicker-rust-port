@@ -343,6 +343,7 @@ fn test_pipeline_budget_240x135() {
         &Default::default(),
         &Default::default(),
         LIGHT_DIR,
+        || {},
     );
 
     // Full 256-material table (use test_materials padded to 256)

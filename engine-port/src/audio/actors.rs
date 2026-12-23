@@ -3,15 +3,13 @@
 
 use std::collections::HashMap;
 
+use asciicker_sim::movement::{self, Mount};
+use asciicker_sim::server::WATER;
 use bevy::prelude::*;
 
-use super::{FULL_VOLUME, Foot, Sound, SoundCue, Surface, surface_below};
-use crate::asset_loader::constants::HEIGHT_SCALE;
-use crate::game::WaterLevel;
-use crate::physics::LoadedMap;
+use super::{FULL_VOLUME, Sound, SoundCue, Surface};
+use crate::session::Game;
 
-/// Raw height of a standing human.
-const BODY_HEIGHT: f32 = 86.2;
 /// Ticks between two footsteps.
 const STEP_TICKS: u32 = 8;
 /// Square of the way an actor has to make between two snapshots to be heard.
@@ -22,12 +20,14 @@ const STEP_DISTANCE_SQUARED: f32 = 0.36;
 pub enum ActorSound {
     Seen {
         id: u16,
-        /// The player who listens. Its steps come from `step_sounds`.
+        /// The player who listens.
         own: bool,
         alive: bool,
         hp: i16,
         attacking: bool,
         moving: bool,
+        /// On the way up after a jump.
+        jumping: bool,
         /// The height is raw.
         pos: [f32; 3],
         /// Server tick of this state.
@@ -43,6 +43,7 @@ pub(super) struct Memory {
     lives: bool,
     hp: i16,
     attacking: bool,
+    jumping: bool,
     pos: [f32; 3],
     /// When it was heard walking, in units of `STEP_TICKS`.
     step: u32,
@@ -61,7 +62,7 @@ fn observe(
     listener: Option<[f32; 3]>,
     surface: impl Fn([f32; 3]) -> Surface,
 ) -> Vec<SoundCue> {
-    let (id, own, alive, hp, attacking, moving, pos, tick) = match message {
+    let (id, own, alive, hp, attacking, moving, jumping, pos, tick) = match message {
         ActorSound::Gone { id } => {
             memories.remove(&id);
             return Vec::new();
@@ -73,14 +74,16 @@ fn observe(
             hp,
             attacking,
             moving,
+            jumping,
             pos,
             tick,
-        } => (id, own, alive, hp, attacking, moving, pos, tick),
+        } => (id, own, alive, hp, attacking, moving, jumping, pos, tick),
     };
     let mut now = Memory {
         lives: alive && hp > 0,
         hp,
         attacking,
+        jumping,
         pos,
         step: 0,
     };
@@ -104,19 +107,15 @@ fn observe(
         if now.lives && attacking && !before.attacking {
             sounds.push(Sound::Attack);
         }
+        // Not heard in C++ since its server moves everybody.
+        if now.lives && jumping && !before.jumping {
+            sounds.push(Sound::Jump);
+        }
         let [x, y] = [0, 1].map(|i| pos[i] - before.pos[i]);
         let step = tick / STEP_TICKS;
-        if now.lives
-            && moving
-            && !own
-            && x * x + y * y > STEP_DISTANCE_SQUARED
-            && step != before.step
-        {
+        if now.lives && moving && x * x + y * y > STEP_DISTANCE_SQUARED && step != before.step {
             now.step = step;
-            sounds.push(Sound::Step {
-                foot: Foot::Next,
-                surface: surface(pos),
-            });
+            sounds.push(Sound::Step(surface(pos)));
         }
     }
     memories.insert(id, now);
@@ -130,8 +129,7 @@ pub(super) fn hear_actors(
     mut messages: MessageReader<ActorSound>,
     mut memories: Local<HashMap<u16, Memory>>,
     mut listener: Local<Option<[f32; 3]>>,
-    map: LoadedMap,
-    water: Option<Res<WaterLevel>>,
+    game: Res<Game>,
     mut cues: MessageWriter<SoundCue>,
 ) {
     let messages: Vec<_> = messages.read().copied().collect();
@@ -141,13 +139,13 @@ pub(super) fn hear_actors(
         }
     }
     let surface_at = |pos| {
-        let Some(surroundings) = map.surroundings() else {
-            return Surface::default();
-        };
-        let water = water
-            .as_ref()
-            .map_or(f32::NEG_INFINITY, |level| level.0 * HEIGHT_SCALE as f32);
-        surface_below(&surroundings, pos, BODY_HEIGHT, water).unwrap_or_default()
+        game.surroundings()
+            .and_then(|map| {
+                movement::material_below(map, pos, movement::height(Mount::None), WATER)
+            })
+            .map_or(Surface::default(), |material| {
+                Surface::ALL[material as usize]
+            })
     };
     for message in messages {
         cues.write_batch(observe(&mut memories, message, *listener, surface_at));
@@ -167,6 +165,7 @@ mod tests {
             hp,
             attacking,
             moving: x.is_some(),
+            jumping: false,
             pos: [x.unwrap_or(0.0), 0.0, 0.0],
             tick,
         }
@@ -201,11 +200,20 @@ mod tests {
         let walk: Vec<_> = (80..112)
             .map(|tick| seen(true, 100, false, Some(tick as f32), tick))
             .collect();
-        let step = Sound::Step {
-            foot: Foot::Next,
-            surface: Surface::Wood,
+        assert_eq!(heard(&walk), [Sound::Step(Surface::Wood); 4]);
+    }
+
+    #[test]
+    fn a_jump_is_heard_once() {
+        let jump = |is_jumping| {
+            let mut snapshot = seen(true, 100, false, None, 80);
+            if let ActorSound::Seen { jumping, .. } = &mut snapshot {
+                *jumping = is_jumping;
+            }
+            snapshot
         };
-        assert_eq!(heard(&walk), [step; 4]);
+        let jumps = [false, true, true, false, true].map(jump);
+        assert_eq!(heard(&jumps), [Sound::Jump; 2]);
     }
 
     #[test]
@@ -237,6 +245,7 @@ mod tests {
                     hp: fields[3] as i16,
                     attacking: fields[4] != 0.0,
                     moving: fields[5] != 0.0,
+                    jumping: false,
                     pos: [6, 7, 8].map(|i| fields[i] as f32),
                     tick: fields[9] as u32,
                 }
@@ -246,7 +255,7 @@ mod tests {
                 .iter()
                 .map(|cue| {
                     let name = match cue.sound {
-                        Sound::Step { .. } => "step",
+                        Sound::Step(_) => "step",
                         Sound::Jump => "jump",
                         Sound::Attack => "attack",
                         Sound::Hurt => "hurt",
