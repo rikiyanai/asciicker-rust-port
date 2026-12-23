@@ -20,7 +20,7 @@ pub fn material_below(
     if (water - z) / height > 0.1 {
         return Some(WATER);
     }
-    let mut soup = Soup::new(1.0, 2.0, water);
+    let mut soup = Soup::new(1.0, 2.0, water, pos, [0.0; 3]);
     map.collect(&Area::around_path(pos, [0.0; 2], 0.0), &mut soup);
     let grounds = soup.triangles.iter().filter_map(|triangle| {
         let ground = triangle.height_at(x, y)?;
