@@ -10,9 +10,9 @@ use asciicker_engine::maps::default_map_file;
 use asciicker_engine::terrain::RuntimeTerrain;
 use serde_json::{Value, json};
 
-/// The player and the HUD cover some cells of the world. `runtime_parity` compares the
-/// world alone and exactly.
-const MIN_EQUAL: f64 = 0.99;
+/// The runtime's picture shows the world alone. Players, creatures, items, minimap and status
+/// line cover 5.5 % of it here. `runtime_parity` compares the world alone and exactly.
+const MIN_EQUAL: f64 = 0.93;
 
 fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(path).expect("written file")).expect("JSON")
@@ -59,6 +59,11 @@ fn the_view_of_a_tuple_is_written() {
     assert_eq!(report["size"], json!({"width": 240, "height": 135}));
     assert_eq!(report["light"]["dir"], json!([1.0, 0.0, 1.0]));
     assert_eq!(report["water"], 55);
+    // The map does not say where players start, so they begin on the ground, or swim above it.
+    let [x, y, player_z] = [0, 1, 2].map(|i| report["player_pos"][i].as_f64().unwrap());
+    let ground = terrain.interpolate_height(x, y).unwrap() * HEIGHT_SCALE as f64;
+    let least = ground.min(55.0) - 40.0;
+    assert!((least..ground.max(55.0) + 40.0).contains(&player_z), "{player_z}");
     let xp = std::fs::metadata(out.join("source-shot.xp")).unwrap();
     assert_eq!(xp.len(), 16 + 240 * 135 * 10);
 

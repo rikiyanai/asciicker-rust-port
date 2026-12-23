@@ -17,7 +17,7 @@ use crate::asset_loader::AssetError;
 use crate::asset_loader::a3d_terrain::{A3dTerrain, MatCell};
 use crate::asset_loader::a3d_world::{A3dWorld, WorldInstance};
 use crate::asset_loader::akm_mesh::{AkmMesh, parse_akm};
-use crate::asset_loader::constants::VISUAL_CELLS;
+use crate::asset_loader::constants::{HEIGHT_SCALE, VISUAL_CELLS};
 use crate::asset_loader::glyph_profile::{
     GlyphProfileError, admit_sprite_glyphs, load_glyph_profile,
 };
@@ -31,11 +31,9 @@ use crate::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use crate::world::RuntimeWorld;
 
 /// C++ `GetDefaultGameStart`.
-const DEFAULT_START: PlayerStart = PlayerStart {
-    pos: [-2.8, -73.6, 40960.0],
-    yaw: -57.4,
-    dir: 0.0,
-};
+/// Place and view of players on maps that do not say where to start.
+const DEFAULT_START: [f32; 2] = [-2.8, -73.6];
+const DEFAULT_YAW: f32 = -57.4;
 const DEFAULT_WATER: f32 = 55.0;
 
 /// The material of snow does not come from the map.
@@ -291,17 +289,20 @@ fn start_without_map(
 ) -> PlayerStart {
     let is_land = |[x, y]: [f32; 2]| terrain.interpolate_height(x as f64, y as f64).is_some();
     let [x, y, z] = options.pos;
-    let [default_x, default_y, default_z] = DEFAULT_START.pos;
+    let [default_x, default_y] = DEFAULT_START;
     let mut at = [x.unwrap_or(default_x), y.unwrap_or(default_y)];
     if x.is_none() && y.is_none() && !is_land(at) {
         let known = known.and_then(|known| known.start);
         let on_land = known.into_iter().chain([[0.0; 2]]).find(|&at| is_land(at));
         at = on_land.unwrap_or_else(|| middle(terrain));
     }
+    let ground = terrain
+        .interpolate_height(at[0] as f64, at[1] as f64)
+        .map_or(DEFAULT_WATER, |height| (height * HEIGHT_SCALE as f64) as f32);
     PlayerStart {
-        pos: [at[0], at[1], z.unwrap_or(default_z)],
-        yaw: options.yaw.unwrap_or(DEFAULT_START.yaw),
-        dir: options.dir.unwrap_or(DEFAULT_START.dir),
+        pos: [at[0], at[1], z.unwrap_or(ground)],
+        yaw: options.yaw.unwrap_or(DEFAULT_YAW),
+        dir: options.dir.unwrap_or_default(),
     }
 }
 
