@@ -5,7 +5,6 @@ use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::audio::AsciickerAudioPlugin;
 use asciicker_engine::character::CharacterPlugin;
 use asciicker_engine::game::GamePlugin;
-use asciicker_engine::network::NetworkPlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::physics::PhysicsPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
@@ -13,6 +12,7 @@ use asciicker_engine::render::assembly::register_repo_asset_source;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorFrameStats};
 use asciicker_engine::terrain::TerrainPlugin;
+use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::world::WorldPlugin;
 
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,8 +39,8 @@ fn main() {
             PhysicsPlugin,
             CharacterPlugin,
             AsciickerAudioPlugin,
-            NetworkPlugin,
             GamePlugin,
+            UiPlugin,
         ))
         .add_systems(Update, fps_title_system);
 
