@@ -11,10 +11,10 @@ use crate::input::{Action, Intent, Pickup, Situation};
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::effects::project_to_cell;
+use crate::ui;
 use crate::ui::data::{PickupItem, PickupItems};
 use crate::ui::pickup::PickupStrip;
 use crate::ui::talk::SayText;
-use crate::ui;
 
 /// As on the server, without the height.
 const PICKUP_RADIUS: f32 = 6.0;
@@ -123,7 +123,13 @@ pub(super) fn describe_situation(
             .world()
             .items()
             .filter(|item| item.owner == NOBODY && is_on_screen(item.pos))
-            .filter_map(|item| Some((distance_squared(item), item, catalog::item(item.definition)?)))
+            .filter_map(|item| {
+                Some((
+                    distance_squared(item),
+                    item,
+                    catalog::item(item.definition)?,
+                ))
+            })
             .filter(|(distance, ..)| *distance <= PICKUP_RADIUS * PICKUP_RADIUS)
             .collect();
         near.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));

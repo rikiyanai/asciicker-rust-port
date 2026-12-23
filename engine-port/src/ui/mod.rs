@@ -155,14 +155,18 @@ mod tests {
     use crate::terrain::RuntimeTerrain;
     use crate::world::RuntimeWorld;
 
-    const WIDTH: usize = 106;
+    pub const WIDTH: usize = 106;
     const HEIGHT: usize = 76;
 
     /// The interface in a game without a world.
     fn game() -> App {
+        app(GameState::Playing)
+    }
+
+    pub fn app(state: GameState) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin))
-            .insert_state(GameState::Playing)
+            .insert_state(state)
             .insert_resource(AsciiCellGrid::new(WIDTH as u32, HEIGHT as u32))
             .insert_resource(WaterLevel(0.0))
             .insert_resource(WaterConfig {

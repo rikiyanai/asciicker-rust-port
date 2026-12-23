@@ -469,17 +469,10 @@ fn paint(
 mod tests {
     use super::*;
     use crate::input::{ScreenInput, ScreenKey};
-    use crate::output::ascii_cell_grid::AsciiCellGrid;
-    use crate::ui::UiPlugin;
     use ScreenKey::*;
-    use bevy::state::app::StatesPlugin;
 
     fn app(state: GameState) -> App {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin))
-            .insert_state(state)
-            .insert_resource(AsciiCellGrid::new(106, 60))
-            .add_plugins(UiPlugin);
+        let mut app = crate::ui::tests::app(state);
         app.update();
         app
     }

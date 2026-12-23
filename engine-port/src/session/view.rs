@@ -22,11 +22,11 @@ use crate::input::{Intent, UiAreas, UiTarget};
 use crate::maps::CurrentMap;
 use crate::render::camera::GameCamera;
 use crate::settings::Settings;
-use crate::ui::{UiCells, UiState};
 use crate::ui::data::{
     ActorKind, ConnectionState, DamageNumber, DamageNumbers, LocalVitals, MapMarker, MapMarkers,
     OwnedItem, OwnedItems, RemoteActor, RemoteActors, Speech, SpeechFeed,
 };
+use crate::ui::{UiCells, UiState};
 
 /// Bubbles that hang over one speaker at a time.
 const MOST_BUBBLES: usize = 3;
@@ -227,11 +227,7 @@ pub(super) fn report_news(
 }
 
 /// The camera looks where the player looks. An open inventory pushes the scene to the right.
-pub(super) fn turn_camera(
-    intent: Res<Intent>,
-    ui: Res<UiState>,
-    mut camera: ResMut<GameCamera>,
-) {
+pub(super) fn turn_camera(intent: Res<Intent>, ui: Res<UiState>, mut camera: ResMut<GameCamera>) {
     camera.yaw = intent.yaw;
     camera.scene_shift = [ui.scene_shift / 2, 0];
 }
@@ -333,7 +329,9 @@ pub(super) fn show_vitals(
     *connection = ConnectionState {
         is_online: *client.phase() == Phase::Playing,
         lag_ms: client.lag_ms(),
-        max_players: client.joined().map_or(0, |joined| joined.max_players.into()),
+        max_players: client
+            .joined()
+            .map_or(0, |joined| joined.max_players.into()),
         is_reconnecting: matches!(client.phase(), Phase::Reconnecting(_)),
     };
     for actor in client.world().actors() {
