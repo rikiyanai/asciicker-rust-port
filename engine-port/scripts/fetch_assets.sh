@@ -1,40 +1,56 @@
 #!/usr/bin/env bash
-# Copies the meshes of the game into assets/meshes. The repository does not track them
-# (*.akm is ignored); without them the game leaves out most buildings and rocks, and the
-# tests that compare it with the C++ runtime check nothing.
+# Copies the meshes and maps of the C++ runtime into assets/meshes and assets/a3d. The
+# repository does not track them (*.akm and *.a3d are ignored); without them the game leaves
+# out most buildings and rocks and offers only its own map, and the tests that compare it
+# with the C++ runtime check nothing.
 #
 # Usage: fetch_assets.sh [RUNTIME_DIR]
 #   RUNTIME_DIR  checkout of https://github.com/rikiyanai/AsciickerY92-CP437-runtime.
-#                Without it the files are downloaded.
+#                Without it the files are downloaded (about 140 MB).
 #
-# Files that already exist are kept.
+# Files that already exist are kept. fetch_numabe.sh gets the map of Numabe.
 set -euo pipefail
 
 commit=9d4048936edffb1facb9cdfb33e20f1e452f21ba
-target=$(cd "$(dirname "$0")/../assets/meshes" && pwd)
+assets=$(cd "$(dirname "$0")/../assets" && pwd)
 
 if [ $# -gt 0 ]; then
-  source=$(cd "$1/assets/meshes" && pwd)
+  source=$(cd "$1" && pwd)
 else
   scratch=$(mktemp -d)
   trap 'rm -rf -- "$scratch"' EXIT
   git clone --quiet --filter=blob:none --no-checkout \
     https://github.com/rikiyanai/AsciickerY92-CP437-runtime.git "$scratch"
-  git -C "$scratch" sparse-checkout set --no-cone '/assets/meshes/*.akm' '/assets/meshes/fixtures/*.akm'
+  git -C "$scratch" sparse-checkout set --no-cone \
+    '/assets/meshes/*.akm' '/assets/meshes/fixtures/*.akm' \
+    '/assets/a3d/*.a3d' '/numabe/assets/a3d/*.a3d' '/numabe/assets/a3d/*.glyph_profile.json'
   git -C "$scratch" checkout --quiet "$commit"
-  source="$scratch/assets/meshes"
+  source=$scratch
 fi
 
 count=0
-for file in "$source"/*.akm; do
-  copy="$target/$(basename "$file")"
-  # Some meshes are links to others. Git on Windows writes a link as a file with the name.
-  if [ "$(head -c 3 -- "$file")" != ply ]; then
-    file="$source/$(cat -- "$file")"
-  fi
+# add FILE FOLDER
+add() {
+  local copy
+  copy="$2/$(basename "$1")"
   if [ ! -e "$copy" ]; then
-    cp -- "$file" "$copy"
+    cp -- "$1" "$copy"
     count=$((count + 1))
   fi
+}
+
+mkdir -p "$assets/a3d/numabe"
+for file in "$source"/assets/meshes/*.akm "$source"/assets/meshes/fixtures/*.akm; do
+  # Some meshes are links to those in fixtures. Git on Windows writes a link as a file with the name.
+  if [ "$(head -c 3 -- "$file")" = ply ]; then
+    add "$file" "$assets/meshes"
+  fi
 done
-echo "$count meshes added to $target"
+for file in "$source"/assets/a3d/*.a3d; do
+  add "$file" "$assets/a3d"
+done
+# The other engine has maps of the same name.
+for file in "$source"/numabe/assets/a3d/*.a3d "$source"/numabe/assets/a3d/*.glyph_profile.json; do
+  add "$file" "$assets/a3d/numabe"
+done
+echo "$count meshes and maps added to $assets"
