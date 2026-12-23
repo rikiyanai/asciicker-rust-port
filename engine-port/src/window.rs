@@ -153,6 +153,9 @@ pub fn primary_window(options: &LaunchOptions) -> Window {
 }
 
 fn title(map: &str) -> String {
+    if cfg!(target_arch = "wasm32") {
+        return "Asciicker".to_string();
+    }
     format!(
         "GAME TERM [{}] [{}] [{}]",
         env!("ASCIICKER_GIT_HASH"),

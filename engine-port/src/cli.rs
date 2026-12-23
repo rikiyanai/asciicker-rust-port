@@ -413,6 +413,19 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_client_is_packed_and_handed_out() {
+        let options = run("web-pack --web page a.a3d b.a3d");
+        assert_eq!(options.command, Command::WebPack);
+        assert_eq!(options.packed_maps, ["a.a3d", "b.a3d"]);
+        for args in ["web-pack a.a3d", "editor-pack", "server --listen here"] {
+            assert!(run_with(args, &[]).is_err(), "{args}");
+        }
+        let options = run("server --listen 127.0.0.1 --web page");
+        assert_eq!(options.listen, Ipv4Addr::LOCALHOST);
+        assert_eq!(options.web, Some("page".into()));
+    }
+
+    #[test]
     fn mistakes_are_reported() {
         for args in ["--mpa a.a3d", "--map", "--world-geometry flat", "wolfie"] {
             assert!(run_with(args, &[]).is_err(), "{args}");

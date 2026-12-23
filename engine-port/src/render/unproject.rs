@@ -86,10 +86,12 @@ mod tests {
             camera.update(164.0, 124.0);
             for cell in [[0, 0], [40, 30], [79, 59]] {
                 let point = camera.unproject_cell(cell, 250.0).expect("in front");
-                assert_eq!(
-                    camera.project_to_cell(point),
-                    Some(cell),
-                    "{perspective} {yaw}"
+                let back = camera.project_to_cell(point).expect("in front");
+                // As in C++, the flat picture is one sample, half a cell, beside it.
+                let aside = if perspective { 0 } else { 1 };
+                assert!(
+                    (0..2).all(|i| (back[i] - cell[i]).abs() <= aside),
+                    "{perspective} {yaw}: {cell:?} became {back:?}"
                 );
             }
         }
