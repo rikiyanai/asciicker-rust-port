@@ -208,7 +208,9 @@ impl<'a> View<'a> {
         let color = shown.find_map(|(layer, _)| color(layer.get(cell[0], cell[1])?, at));
         Some(color.unwrap_or(match self.board {
             None => [0; 3],
-            Some(corner) if (cell[0] - corner[0] + cell[1] - corner[1]) % 2 == 0 => [80; 3],
+            Some(corner) if (cell[0] - corner[0] + cell[1] - corner[1]).is_multiple_of(2) => {
+                [80; 3]
+            }
             Some(_) => [64; 3],
         }))
     }

@@ -40,7 +40,7 @@ pub fn find(picture: &Picture) -> Frames {
     let count = rows.first().map_or(0, Vec::len);
     let is_regular = rows.iter().all(|row| row.len() == count)
         && count > 0
-        && count % 2 == 0
+        && count.is_multiple_of(2)
         && count / 2 <= MAX_DIGIT
         && rows.len() <= MAX_DIGIT;
     if is_regular && confidence(&rows, picture.size) >= MIN_CONFIDENCE {

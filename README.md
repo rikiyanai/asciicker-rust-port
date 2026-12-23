@@ -90,6 +90,25 @@ used directly. The renderer `classic_cp437` chooses characters as the C++ runtim
 cargo test --manifest-path engine-port/Cargo.toml
 ```
 
+## Sprite editor
+
+`xp_sprite_editor [FILE.xp]` edits the sheets in `assets/sprites` cell by cell. The game starts it from its main menu. It is a
+port of the Python program `xp_tool.py` and needs no Bevy:
+
+```bash
+cargo run --release -p asciicker-xpedit -- assets/sprites/player-0000.xp
+```
+
+- A double click on the sheet opens a frame in the cell window, with paint (P), half block, dropper (D), select (S), eraser (E)
+  and replace. The buttons there go through angles and frames.
+- Ctrl+S saves, Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+C and Ctrl+V copy and paste cells, Ctrl+R rotates a selection.
+- The layers that hold the metadata of a reviewed sheet are locked until "Unlock metadata".
+- Import PNG makes a sheet of an image. It is not saved until you save it.
+- Other programs can ask for state, frames and reload with one JSON object on 127.0.0.1:9877.
+
+`cargo test -p asciicker-xpedit` repeats recorded edits of the Python program on every sheet and compares the cells and
+pictures. `crates/xpedit/scripts` records them again.
+
 ## Sprite viewers
 
 Two read-only terminal programs in `engine-port/crates/viewer` (no Bevy, quick to build), ported from the Python tools of
