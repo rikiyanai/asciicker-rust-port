@@ -1,6 +1,7 @@
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 
+use asciicker_engine::actors::ActorsPlugin;
 use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::audio::AsciickerAudioPlugin;
 use asciicker_engine::character::CharacterPlugin;
@@ -38,6 +39,7 @@ fn main() {
             AsciiOutputPlugin,
             PhysicsPlugin,
             CharacterPlugin,
+            ActorsPlugin,
             AsciickerAudioPlugin,
             NetworkPlugin,
             GamePlugin,

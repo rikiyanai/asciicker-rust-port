@@ -1,3 +1,4 @@
+pub mod actors;
 pub mod asset_loader;
 pub mod audio;
 pub mod character;

@@ -8,13 +8,14 @@ use bevy::prelude::*;
 
 use super::animation::AnimationState;
 use super::equipment::{SpriteReq, Weapon};
+use crate::actors::Actor;
 
 /// Marker component for character entities.
 ///
 /// Uses Bevy 0.18 Required Components to auto-insert ActionState, SpriteReq,
-/// AnimationState, and Transform when spawning with just `Character`.
+/// AnimationState, Actor and Transform when spawning with just `Character`.
 #[derive(Component, Default)]
-#[require(Transform, ActionState, SpriteReq, AnimationState)]
+#[require(Transform, ActionState, SpriteReq, AnimationState, Actor)]
 pub struct Character;
 
 /// Character action state.

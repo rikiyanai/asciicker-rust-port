@@ -32,16 +32,16 @@ scene house_105 80 70 45 1
 dead 2026-08-12-030327-wallace 91 90 0 45 105
 scene house_118 80 70 45 0
 dead 2026-08-12-030327-wallace 91 90 0 45 118
-scene shore_60 -30 -10 0 0
+scene shore_60 -8 -10 0 0
 dead 2026-10-08-grandma-plydie -48 -16 0 10 60
 npc wolfie-0000 -43 -18 0 60 0 0 60 100
-scene shore_80 -30 -10 0 1
+scene shore_80 -8 -10 0 1
 dead 2026-10-08-grandma-plydie -48 -16 0 10 80
 npc wolfie-0000 -43 -18 0 60 0 0 60 100
-scene shore_105 -30 -10 0 0
+scene shore_105 -8 -10 0 0
 dead 2026-10-08-grandma-plydie -48 -16 0 10 105
 npc wolfie-0000 -43 -18 0 60 0 0 60 100
-player bigbee-1111 -38 -28 70 -80 1 1
+npc bigbee-1111 -38 -28 70 -80 1 1 0 0
 scene skins 0 15 20 0
 player 2026-08-12-030327-wallace 0 15 0 20 0 0
 npc 2026-08-12-030327-gromit 5 17 0 20 0 0 100 100

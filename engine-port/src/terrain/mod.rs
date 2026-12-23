@@ -121,6 +121,48 @@ impl RuntimeTerrain {
         }
     }
 
+    /// Give the cells around a place another material, keeping their other flags. Port of
+    /// C++ `PaintTerrain`, which misses cells of the neighboring patch near a border.
+    pub fn paint(&mut self, center: [f32; 2], radius: f32, material: u8) {
+        let center = center.map(f64::from);
+        let radius = f64::from(radius);
+        let size = VISUAL_CELLS as f64;
+        let [xs, ys] = center.map(|c| {
+            let patch = |v: f64| (v / size).floor() as i32;
+            patch(c - radius)..=patch(c + radius)
+        });
+        for (x, y) in ys.flat_map(|y| xs.clone().map(move |x| (x, y))) {
+            let Some(patch) = self.patch_map.get_mut(&(x, y)) else {
+                continue;
+            };
+            for (v, row) in patch.visual.iter_mut().enumerate() {
+                for (u, cell) in row.iter_mut().enumerate() {
+                    let dx = u as f64 + x as f64 * size - center[0];
+                    let dy = v as f64 + y as f64 * size - center[1];
+                    if dx * dx + dy * dy < radius * radius {
+                        *cell = *cell & 0xff00 | u16::from(material);
+                    }
+                }
+            }
+            let mut node = self.root.as_mut();
+            let mut origin = [self.base_x, self.base_y];
+            for level in (0..self.level).rev() {
+                let Some(QuadNode::Interior { children, .. }) = node else {
+                    break;
+                };
+                let half = 1 << level;
+                let [east, north] = [x >= origin[0] + half, y >= origin[1] + half];
+                origin[0] += half * i32::from(east);
+                origin[1] += half * i32::from(north);
+                let child = usize::from(east) + 2 * usize::from(north);
+                node = children[child].as_deref_mut();
+            }
+            if let Some(QuadNode::Leaf(leaf)) = node {
+                leaf.visual = patch.visual;
+            }
+        }
+    }
+
     /// Look up a patch by its world coordinates. O(1) via HashMap.
     ///
     /// Returns `Some(&RuntimePatch)` if a patch exists at `(x, y)`, else `None`.

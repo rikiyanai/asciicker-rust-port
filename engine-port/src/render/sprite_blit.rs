@@ -1,6 +1,7 @@
 //! Sprites, drawn over the resolved cells from the farthest to the nearest.
 //! Ported from C++ `render_sprite_blit.cpp`.
 
+use asciicker_sim::rapture::timeline;
 use bevy::prelude::*;
 
 use crate::asset_loader::constants::{
@@ -28,7 +29,7 @@ pub const SPRITE_CELL_HEIGHT: f32 =
     (HEIGHT_SCALE as f64 / (COS30 * HEIGHT_CELLS as f64 * 0.375)) as f32;
 
 /// Sprites stand this much above their position (raw height).
-const LIFT: i32 = HEIGHT_SCALE as i32 / 2;
+pub const LIFT: i32 = HEIGHT_SCALE as i32 / 2;
 
 /// A sprite to draw this frame.
 #[derive(Debug, Clone, Default)]
@@ -43,9 +44,13 @@ pub struct SpriteRenderEntry {
     pub frame: usize,
     /// Characters are drawn at any distance.
     pub is_character: bool,
+    /// How far the body has dissolved in the beam of a saucer.
+    pub dissolve: u8,
+    /// Health and its maximum, to show in a bar.
+    pub health: Option<[i32; 2]>,
 }
 
-/// Sprites to draw this frame. Cleared in PreUpdate, filled with the characters in
+/// Sprites to draw this frame. Filled with actors and items in
 /// PostUpdate and with the world's sprites by `render_pipeline_system`, which drains it.
 #[derive(Resource, Default)]
 pub struct SpriteQueue {
@@ -74,6 +79,61 @@ impl SpriteQueue {
     }
 }
 
+/// The cells of a frame and the samples they were resolved from.
+pub struct Canvas<'a> {
+    pub cells: &'a mut [AnsiCell],
+    /// Columns in `cells`.
+    pub width: usize,
+    pub samples: &'a mut SampleBuffer,
+    /// Indices of the cells that have been drawn on.
+    pub drawn: Vec<usize>,
+}
+
+impl Canvas<'_> {
+    /// Columns and rows.
+    pub fn size(&self) -> [i32; 2] {
+        [self.width, self.cells.len() / self.width].map(|v| v as i32)
+    }
+
+    pub fn contains(&self, [x, y]: [i32; 2]) -> bool {
+        let [width, height] = self.size();
+        (0..width).contains(&x) && (0..height).contains(&y)
+    }
+
+    pub fn index(&self, [x, y]: [i32; 2]) -> usize {
+        y as usize * self.width + x as usize
+    }
+
+    pub fn cell(&self, at: [i32; 2]) -> AnsiCell {
+        self.cells[self.index(at)]
+    }
+
+    pub fn set(&mut self, at: [i32; 2], cell: AnsiCell) {
+        let index = self.index(at);
+        self.cells[index] = cell;
+        self.drawn.push(index);
+    }
+
+    /// The samples of a cell: lower left, lower right, upper left, upper right.
+    fn quadrants(&self, [x, y]: [i32; 2]) -> [usize; 4] {
+        let stride = self.samples.width as usize;
+        let first = (2 + 2 * x as usize) + (2 + 2 * y as usize) * stride;
+        [first, first + 1, first + stride, first + stride + 1]
+    }
+
+    /// Whether something at `height` is not hidden in the lower left of the cell.
+    pub fn is_visible(&self, at: [i32; 2], height: f32) -> bool {
+        self.samples.samples[self.quadrants(at)[0]].depth_test_ro(height)
+    }
+
+    pub fn is_any_quadrant_visible(&self, at: [i32; 2], height: f32) -> bool {
+        let quadrants = self.quadrants(at);
+        quadrants
+            .iter()
+            .any(|&i| self.samples.samples[i].depth_test_ro(height))
+    }
+}
+
 /// A sprite, or its reflection, projected to the screen.
 pub struct ProjectedSprite<'a> {
     atlas: &'a SpriteAtlas,
@@ -81,9 +141,11 @@ pub struct ProjectedSprite<'a> {
     frame: usize,
     angle: usize,
     /// Cell of the anchor.
-    cell: [i32; 2],
+    pub cell: [i32; 2],
     /// Raw height of the anchor.
-    height: i32,
+    pub height: i32,
+    dissolve: u8,
+    pub health: Option<[i32; 2]>,
     pub is_reflection: bool,
     /// Distance along the view direction, for the drawing order.
     pub dist: f32,
@@ -124,22 +186,16 @@ impl<'a> ProjectedSprite<'a> {
             angle: angle_index(entry.yaw - camera.yaw, atlas.angles),
             cell: sample.map(|v| (v - 1) >> 1),
             height: mirror.map_or(above, |water| (2.0 * water) as i32 - above),
+            dissolve: entry.dissolve,
+            health: entry.health,
             is_reflection: mirror.is_some(),
             dist,
         })
     }
 
-    /// Draw into `cells`, a grid of `width` columns that belongs to `samples`.
-    /// Only samples behind the sprite and on its side of the water are covered.
-    /// Calls `on_drawn` with the index of each changed cell.
-    pub fn blit(
-        &self,
-        cells: &mut [AnsiCell],
-        width: usize,
-        samples: &mut SampleBuffer,
-        water: f32,
-        mut on_drawn: impl FnMut(usize),
-    ) {
+    /// Draw on `canvas`. Only samples behind the sprite and on its side of the water are
+    /// covered.
+    pub fn blit(&self, canvas: &mut Canvas, water: f32) {
         let [frame_w, frame_h] = self.atlas.frame_size.map(|v| v as i32);
         let [anchor_x, anchor_y, anchor_z] = self.atlas.anchors[self.is_reflection as usize];
         let frame = self
@@ -147,11 +203,10 @@ impl<'a> ProjectedSprite<'a> {
             .frame(self.anim, self.frame, self.angle, self.is_reflection);
         let left = self.cell[0] - anchor_x / 2;
         let bottom = self.cell[1] - anchor_y / 2;
-        let stride = samples.width as usize;
-        let rows = (cells.len() / width) as i32;
+        let [columns, rows] = canvas.size();
 
         for y in bottom.max(0)..(bottom + frame_h).min(rows) {
-            for x in left.max(0)..(left + frame_w).min(width as i32) {
+            for x in left.max(0)..(left + frame_w).min(columns) {
                 let src = &frame[((y - bottom) * frame_w + x - left) as usize];
                 let height = (2 * src.spare as i32 + anchor_z) as f32 * 0.5 * SPRITE_CELL_HEIGHT
                     + self.height as f32;
@@ -164,20 +219,32 @@ impl<'a> ProjectedSprite<'a> {
                 }) {
                     continue;
                 }
-                let first = (2 + 2 * x as usize) + (2 + 2 * y as usize) * stride;
-                let quadrants = [first, first + 1, first + stride, first + stride + 1];
-                let cell = y as usize * width + x as usize;
+                let quadrants = canvas.quadrants([x, y]);
+                let cell = canvas.index([x, y]);
                 if blit_cell(
-                    &mut cells[cell],
-                    src,
-                    &mut samples.samples,
+                    &mut canvas.cells[cell],
+                    &dissolved(src, self.dissolve),
+                    &mut canvas.samples.samples,
                     quadrants,
                     height,
                 ) {
-                    on_drawn(cell);
+                    canvas.drawn.push(cell);
                 }
             }
         }
+    }
+}
+
+/// A cell of a body that fades into the beam.
+fn dissolved(cell: &AnsiCell, dissolve: u8) -> AnsiCell {
+    let fade = |color| match color {
+        SPRITE_TRANSPARENT_INDEX | SPRITE_SWOOSH_INDEX => color,
+        _ => timeline::dissolve_color(color, dissolve as f32 / 255.0),
+    };
+    AnsiCell {
+        fg: fade(cell.fg),
+        bk: fade(cell.bk),
+        ..*cell
     }
 }
 
@@ -213,6 +280,14 @@ fn shade(mask: u8) -> u8 {
     }
 }
 
+/// Whether nothing of a sprite cell can be seen.
+pub fn is_invisible(cell: &AnsiCell) -> bool {
+    const CLEAR: u8 = SPRITE_TRANSPARENT_INDEX;
+    let is_blank = cell.gl == b' ' || cell.gl == 0;
+    (cell.bk == CLEAR && (cell.fg == CLEAR || is_blank))
+        || (cell.gl == FULL_BLOCK && cell.fg == CLEAR)
+}
+
 /// Draw one sprite cell. Returns whether anything was visible.
 fn blit_cell(
     dst: &mut AnsiCell,
@@ -222,12 +297,10 @@ fn blit_cell(
     height: f32,
 ) -> bool {
     const CLEAR: u8 = SPRITE_TRANSPARENT_INDEX;
-    let is_blank = src.gl == b' ' || src.gl == 0;
-    if (src.bk == CLEAR && (src.fg == CLEAR || is_blank))
-        || (src.gl == FULL_BLOCK && src.fg == CLEAR)
-    {
+    if is_invisible(src) {
         return false;
     }
+    let is_blank = src.gl == b' ' || src.gl == 0;
 
     // Swooshes in the foreground do not hide what comes later.
     let is_fg_swoosh = src.fg == SPRITE_SWOOSH_INDEX;

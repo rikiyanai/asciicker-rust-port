@@ -53,29 +53,6 @@ pub enum GameSet {
 // Systems
 // ---------------------------------------------------------------------------
 
-/// Sync camera position and yaw to the player from physics output.
-///
-/// Runs in PostUpdate before SpritePush so sprites use updated camera pos.
-/// F235 FIX: Also recomputes view matrix so the pipeline sees updated position.
-/// F238 FIX: Camera Z is in raw u16 height units; physics Z is in world units
-/// (raw / HEIGHT_SCALE). Multiply by HEIGHT_SCALE to convert.
-fn sync_camera_to_player(
-    physics_io: Res<PhysicsIO>,
-    mut camera: ResMut<GameCamera>,
-    config: Res<crate::render::config::RenderConfig>,
-) {
-    camera.pos[0] = physics_io.pos[0];
-    camera.pos[1] = physics_io.pos[1];
-    camera.yaw = physics_io.yaw;
-    // Camera Z = raw height units. Physics Z = world units (raw / HEIGHT_SCALE).
-    camera.pos[2] = physics_io.pos[2] * crate::asset_loader::constants::HEIGHT_SCALE as f32;
-    // Recompute view matrix after position change so render pipeline uses correct view
-    let dw = config.sample_width() as f64;
-    let dh = config.sample_height() as f64;
-    camera.update(dw, dh);
-    camera.extract_frustum_planes(dw, dh);
-}
-
 /// Sync WaterLevel to PhysicsIO.water for buoyancy calculations.
 ///
 /// Runs in PreUpdate so FixedUpdate physics reads updated water level.
@@ -324,12 +301,11 @@ impl Plugin for GamePlugin {
             CharacterSet::SpritePush.before(RenderSet::Pipeline),
         );
 
-        // PostUpdate: sync physics output to camera + character transform
+        // PostUpdate: sync physics output to character transform
         // Gated on Playing state.
         app.add_systems(
             PostUpdate,
             (
-                sync_camera_to_player.before(CharacterSet::SpritePush),
                 sync_physics_to_character
                     .before(CharacterSet::SpritePush)
                     .in_set(CharacterSet::PhysicsSync),
@@ -339,9 +315,7 @@ impl Plugin for GamePlugin {
                 .run_if(in_state(GameState::Playing)),
         );
 
-        info!(
-            "GamePlugin registered (state machine, menu, water sync, camera follow, spatial grid, weather)"
-        );
+        info!("GamePlugin registered (state machine, menu, water sync, spatial grid, weather)");
     }
 }
 
@@ -375,21 +349,6 @@ mod tests {
 
         water_config.water_z = water_level.0 * HEIGHT_SCALE as f32;
         assert_eq!(water_config.water_z, 10.0 * HEIGHT_SCALE as f32);
-    }
-
-    #[test]
-    fn test_camera_follows_player() {
-        // R54: After physics updates pos, camera.pos matches physics_io.pos
-        let physics_io = PhysicsIO {
-            pos: [10.0, 20.0, 30.0],
-            ..Default::default()
-        };
-        let mut camera = GameCamera::default();
-
-        // Simulate sync_camera_to_player
-        camera.pos = [physics_io.pos[0], physics_io.pos[1], physics_io.pos[2]];
-
-        assert_eq!(camera.pos, [10.0, 20.0, 30.0]);
     }
 
     #[test]

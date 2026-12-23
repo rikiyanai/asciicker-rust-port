@@ -5,10 +5,13 @@
 
 use bevy::prelude::*;
 
+use asciicker_engine::actors::GameTick;
 use asciicker_engine::character::equipment::Shield;
 use asciicker_engine::character::{ActionState, AnimationState, Character, SpriteReq};
 use asciicker_engine::physics::PhysicsIO;
 use asciicker_engine::render::camera::GameCamera;
+use asciicker_engine::render::effects::Effects;
+use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 
 /// Helper to create a minimal app with character-related resources
@@ -20,6 +23,12 @@ fn make_character_test_app() -> App {
     app.init_resource::<GameCamera>();
     app.insert_resource(PhysicsIO::default());
     app.init_resource::<SpriteQueue>();
+    app.init_resource::<GameTick>();
+    app.init_resource::<Effects>();
+    let mut sprites = SpriteRegistry::default();
+    let player = SpriteAtlas::marker();
+    sprites.loaded.insert("player-0000".to_string(), player);
+    app.insert_resource(sprites);
 
     // Register character systems manually (cannot use CharacterPlugin because
     // it calls spawn_player which requires RuntimeTerrain)
@@ -29,7 +38,11 @@ fn make_character_test_app() -> App {
     );
     app.add_systems(
         PostUpdate,
-        asciicker_engine::character::sprite_query::query_character_sprites,
+        (
+            asciicker_engine::character::actor::sync_actor,
+            asciicker_engine::actors::show_actors,
+        )
+            .chain(),
     );
     app
 }
