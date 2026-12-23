@@ -1,8 +1,9 @@
 //! End-to-end CPU render pipeline benchmark (REND-10).
 //!
 //! Runs the real `render_pipeline_system` headlessly (no window, no GPU) on the
-//! map of the game and on the campus map, and reports the median, the fastest tenth
-//! and the median of each part from `PipelineTiming`, for each of the three render modes.
+//! map of the game, on the campus map and on one that covers a sphere, and reports the median,
+//! the fastest tenth and the median of each part from `PipelineTiming`, for each of the three
+//! render modes.
 //!
 //! The columns `fixed` time a constant calculation on one thread before and after the row. If
 //! they differ from row to row, the machine was busy with something else.
@@ -28,12 +29,15 @@ use std::path::Path;
 use std::time::Instant;
 
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
+use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::debug_cells::RenderDebugGrid;
 use asciicker_engine::render::pipeline::{PipelineTiming, render_pipeline_system};
 use asciicker_engine::render::shape_vector::{
     ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMode,
 };
+use asciicker_engine::render::spherical::Planet;
+use asciicker_sim::movement::spherical::Sphere;
 use bevy::app::TaskPoolOptions;
 use bevy::prelude::*;
 
@@ -43,10 +47,14 @@ const MEASURED_ORBITS: usize = 3;
 const BUDGET_MS: f64 = 1000.0 / 60.0;
 
 /// Name, map file and camera position (x, y); z is taken from the terrain height at that point.
-const SCENES: [(&str, Option<&str>, [f32; 2]); 2] = [
+const SCENES: [(&str, Option<&str>, [f32; 2]); 3] = [
     ("spawn", None, [0.0, 15.0]),
     ("campus", Some("a3d/numabe/sbu_work.a3d"), [978.86, 986.82]),
+    ("sphere", Some(SPHERE_MAP), [-2.8, -73.6]),
 ];
+/// A map that covers a sphere, with its curvature and anchor. See `scripts/fetch_assets.sh`.
+const SPHERE_MAP: &str = "a3d/numabe/game_map_y8_s3_local.a3d";
+const SPHERE: (f32, [f32; 3]) = (1.598_057_7e-4, [26.0, 26.0, 55.0]);
 
 const MODES: [ShapeVectorMode; 3] = [
     ShapeVectorMode::OriginalOnly,
@@ -164,6 +172,15 @@ fn main() {
         let mut world = scene::load_map(map);
         // Only captures of the game have it.
         world.remove_resource::<RenderDebugGrid>();
+        if map == Some(SPHERE_MAP) {
+            let sphere = Sphere::new(SPHERE.0, SPHERE.1).expect("curvature");
+            world.resource_mut::<GameCamera>().planet = Some(Planet {
+                sphere,
+                pose: sphere.pose_at(pos[0], pos[1]),
+                first_person: false,
+                pitch: 0.0,
+            });
+        }
         let mut schedule = Schedule::default();
         schedule.add_systems(render_pipeline_system);
         for (grid, mode, row) in rows {

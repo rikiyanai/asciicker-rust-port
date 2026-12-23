@@ -146,7 +146,7 @@ struct Band<'a> {
     reflection: Duration,
 }
 
-/// Draw the scene on `buffer`, whatever is there.
+/// Draw the scene on `buffer`, whatever is there. For spheres, `spherical::draw` does this.
 pub fn draw(scene: &Scene, buffer: &mut SampleBuffer, memory: &mut SceneMemory) -> SceneTiming {
     let start = Instant::now();
     let size = [buffer.width as i32, buffer.height as i32];

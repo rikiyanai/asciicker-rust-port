@@ -606,7 +606,8 @@ fn the_main_menu_reacts_like_in_cpp() {
                 Command::ZoomIn | Command::ZoomOut | Command::Fullscreen | Command::GamepadScreen
             );
             if command == Command::Continue {
-                menu = Menu::new(Style::Main, true);
+                // Mouse and fingers leave nothing selected.
+                menu = Menu::new(Style::Main, matches!(words[0], "key" | "pad"));
             }
         }
         let mut cells = ui_recording::pattern_cells(45, 36);

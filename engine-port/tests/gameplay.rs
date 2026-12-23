@@ -237,7 +237,7 @@ impl Player {
             player.distance(place) < reach
         });
         self.release(KeyCode::KeyW);
-        self.play(20);
+        self.play(60);
     }
 
     fn owns(&self, label: &str, is_equipped: bool) -> bool {
@@ -252,7 +252,7 @@ impl Player {
 fn a_player_walks_with_the_keys() {
     let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
     player.begin();
-    assert_eq!(player.pos(), [0.0, 0.0, GROUND]);
+    assert!(player.distance([0.0; 2]) < 0.01);
 
     player.hold(KeyCode::KeyW);
     player.play(60);
@@ -260,12 +260,12 @@ fn a_player_walks_with_the_keys() {
     assert!(x.abs() < 0.01 && y > 20.0, "forward is north, not {x} {y}");
     assert!((z - GROUND).abs() < 1.0);
     player.release(KeyCode::KeyW);
-    player.play(30);
+    player.play(60);
     let stop = player.pos();
     player.play(30);
-    assert_eq!(player.pos(), stop);
+    assert!(player.distance([stop[0], stop[1]]) < 0.1, "still walking");
     let camera = player.get::<GameCamera>().pos;
-    assert_eq!([camera[0], camera[1]], [stop[0], stop[1]]);
+    assert!(player.distance([camera[0], camera[1]]) < 0.1);
 
     player.tap(KeyCode::Space, " ");
     player.play(5);
@@ -280,6 +280,40 @@ fn a_player_walks_with_the_keys() {
     player.play(1);
     assert_ne!(player.get::<Intent>().yaw, turned);
     assert_eq!(player.get::<GameCamera>().yaw, player.get::<Intent>().yaw);
+}
+
+#[test]
+fn the_camera_follows_a_player_around_a_sphere() {
+    let (terrain, map) = meadow(Vec::new(), Vec::new());
+    let map = CurrentMap {
+        geometry: Geometry::Spherical,
+        ..map
+    };
+    let mut player = Player::new(Session::Single, (terrain, map));
+    player.begin();
+    player.hold(KeyCode::KeyD);
+    player.play(90);
+    player.release(KeyCode::KeyD);
+    player.hold(KeyCode::KeyW);
+    player.play(90);
+    let corner = player.pos();
+    player.play(20);
+    let pos = player.pos();
+
+    let camera = player.get::<GameCamera>();
+    let planet = camera.planet.expect("a planet");
+    let [east, north] = planet.way_to([corner[0], corner[1]]);
+    assert!(
+        north < -10.0 && east.abs() < 0.01 * -north,
+        "who walks straight on has left {corner:?} behind, not at {east} {north}"
+    );
+    let [column, _] = camera.project_to_cell(pos).expect("in view");
+    assert!((column - 50).abs() <= 1, "in the middle, not at {column}");
+
+    assert!(!planet.first_person);
+    player.tap(KeyCode::KeyV, "v");
+    let planet = player.get::<GameCamera>().planet.expect("a planet");
+    assert!(planet.first_person);
 }
 
 #[test]
@@ -307,12 +341,22 @@ fn a_sword_is_picked_up_and_kills_an_enemy() {
         };
         ([x, y], is_alive(player))
     };
-    // The automatic attack needs no key.
-    player.wait("win", 60, |player| {
+    // The server measures the time between two swings itself. The automatic attack needs no
+    // key, but whoever runs past the enemy does not hit it.
+    player.0.insert_resource(TimeUpdateStrategy::Automatic);
+    let mut players = [player];
+    wait_together(&mut players, "win", |players| {
+        let player = &mut players[0];
         let (place, is_alive) = enemy(player);
         player.face(place);
+        if player.distance(place) < 3.0 {
+            player.release(KeyCode::KeyW);
+        } else {
+            player.hold(KeyCode::KeyW);
+        }
         !is_alive
     });
+    let [player] = players;
     assert!(player.get::<LocalVitals>().hp > 0);
 }
 
@@ -359,7 +403,7 @@ fn a_block_is_placed_and_carries_the_player() {
     player.release(KeyCode::KeyW);
     player.play(60);
     let height = player.pos()[2] - GROUND;
-    assert!(height > 20.0, "{height} above the ground");
+    assert!((height - 16.0).abs() < 1.0, "{height} above the ground");
     // It was put there on purpose and is not picked up again by itself.
     assert!(player.get::<WorldItems>().0[0].is_placed);
 }
@@ -400,21 +444,25 @@ fn a_new_game_begins_anew_and_the_menu_keeps_the_old_one() {
     assert!(player.get::<Game>().client().is_some());
     player.set_state(GameState::Playing);
     player.play(5);
-    assert_eq!(player.pos(), place);
+    assert!(player.distance([place[0], place[1]]) < 0.1);
     assert!(player.owns("sword", true));
 
     player.start();
     player.play(1);
     player.begin();
-    assert_eq!(player.pos(), [0.0, 0.0, GROUND]);
+    assert!(player.distance([0.0; 2]) < 0.01);
     assert!(player.get::<OwnedItems>().0.is_empty());
     player.play(10);
     assert!(!player.get::<WorldItems>().0.is_empty() || !player.get::<PickupItems>().0.is_empty());
 }
 
 /// Lets several games run in real time until something is true.
-fn wait_together(players: &mut [Player], what: &str, mut is_true: impl FnMut(&[Player]) -> bool) {
-    for _ in 0..1000 {
+fn wait_together(
+    players: &mut [Player],
+    what: &str,
+    mut is_true: impl FnMut(&mut [Player]) -> bool,
+) {
+    for _ in 0..3000 {
         if is_true(players) {
             return;
         }

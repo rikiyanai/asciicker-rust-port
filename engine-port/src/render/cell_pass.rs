@@ -18,6 +18,7 @@ use crate::render::shape_vector::{
     ShapeVectorFrameStats, ShapeVectorMode, ShapeVectorSkipReason, optimize_glyph_colors,
 };
 use crate::render::simd::vectorized;
+use crate::render::spherical::flip_glyphs;
 use crate::render::types::AnsiCell;
 use crate::render::water::Ripples;
 
@@ -27,6 +28,8 @@ pub struct CellPass<'a> {
     pub materials: &'a [Material],
     /// Water surface height, or -inf without water.
     pub water: f32,
+    /// Whether the samples show a sphere, on which some of the world is upside down.
+    pub is_sphere: bool,
     pub ripples: Option<Ripples>,
     pub config: &'a ShapeVectorConfig,
     /// Without it, cells keep the glyphs of their materials.
@@ -149,6 +152,9 @@ vectorized! {
             band.debug.as_deref_mut(),
             pass.water,
         );
+        if pass.is_sphere {
+            flip_glyphs(band.cells, width, band.first_row, samples);
+        }
         lap(&mut band.timing.resolve);
         // Moves palette colors, so it comes before their conversion.
         if let Some(ripples) = &pass.ripples {

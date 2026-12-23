@@ -20,6 +20,7 @@ pub mod sample_buffer;
 pub mod scene_pass;
 pub mod shape_vector;
 mod simd;
+pub mod spherical;
 pub mod sprite_atlas;
 pub mod sprite_blit;
 pub mod terrain_shader;

@@ -23,8 +23,9 @@ pub trait RasterShader<const N: usize> {
 ///
 /// Matches C++ `BC_A(a, b, c)` macro from render.cpp:424.
 #[inline]
-fn bc_a(a: &[i32; 4], b: &[i32; 4], c: &[i32; 4]) -> i32 {
-    2 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+fn bc_a(a: &[i32; 4], b: &[i32; 4], c: &[i32; 4]) -> i64 {
+    let edge = |to: &[i32; 4], axis: usize| (to[axis] - a[axis]) as i64;
+    2 * (edge(b, 0) * edge(c, 1) - edge(b, 1) * edge(c, 0))
 }
 
 /// Evaluate edge function at pixel center (cx + 0.5, cy + 0.5).
@@ -41,7 +42,7 @@ fn bc_p(a: &[i32; 4], b: &[i32; 4], cx: i32, cy: i32) -> i32 {
 // ---------------------------------------------------------------------------
 
 /// Triangles at least this large (in `bc_a` units) are dropped, as in C++.
-const MAX_AREA: i32 = 0x10000;
+const MAX_AREA: i64 = 0x10000;
 
 /// Below this area, values are interpolated per pixel instead of by gradient.
 const GRADIENT_MIN_AREA: i32 = 64;
@@ -90,7 +91,7 @@ pub fn rasterize_rows<const N: usize>(
     if !is_drawn(v, double_sided) {
         return;
     }
-    let area = bc_a(v[0], v[1], v[2]);
+    let area = bc_a(v[0], v[1], v[2]) as i32;
     // Edge functions are linear, so step them instead of re-evaluating per pixel.
     // With the winding factored out they are non-negative inside the triangle.
     let winding = area.signum();

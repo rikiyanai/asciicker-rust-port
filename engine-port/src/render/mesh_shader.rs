@@ -57,14 +57,14 @@ impl RasterShader<4> for MeshShader {
 /// Transform `v` by a column-major 4x4 matrix, rounding the result to `f32` like
 /// C++ `Product`.
 #[inline(always)]
-fn transform(m: &[f64; 16], v: [f32; 4]) -> [f32; 3] {
+pub(super) fn transform(m: &[f64; 16], v: [f32; 4]) -> [f32; 3] {
     let [x, y, z, w] = v.map(f64::from);
     std::array::from_fn(|i| (m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i] * w) as f32)
 }
 
 /// Brightness (0-255) of a face, from its model-space corners.
 #[inline(always)]
-fn compute_face_diffuse(
+pub(super) fn compute_face_diffuse(
     [a, b, c]: [[f32; 3]; 3],
     instance_tm: &[f64; 16],
     camera: &GameCamera,
@@ -92,7 +92,7 @@ fn compute_face_diffuse(
 pub type MeshInstance<'a> = (&'a AkmMesh, &'a [f64; 16]);
 
 /// How a mesh face or edge is drawn.
-enum Shape {
+pub(super) enum Shape {
     Face {
         /// Vertex colors.
         colors: [[u8; 3]; 3],
@@ -104,7 +104,7 @@ enum Shape {
 }
 
 /// Part of a mesh in sample-buffer coordinates, ready to rasterize.
-struct ProjectedShape {
+pub(super) struct ProjectedShape {
     vertices: [[i32; 4]; 3],
     /// Screen rows the shape can touch.
     rows: Range<i32>,
@@ -114,7 +114,7 @@ struct ProjectedShape {
 impl ProjectedShape {
     /// `None` if it is entirely off one side of the buffer.
     #[inline(always)]
-    fn new(vertices: [[i32; 4]; 3], shape: Shape) -> Option<Self> {
+    pub fn new(vertices: [[i32; 4]; 3], shape: Shape) -> Option<Self> {
         let [a, b, c] = &vertices;
         (a[3] & b[3] & c[3] == 0).then(|| Self {
             rows: a[1].min(b[1]).min(c[1])..a[1].max(b[1]).max(c[1]) + 1,
@@ -131,7 +131,7 @@ impl ProjectedShape {
     }
 
     #[inline(always)]
-    fn draw_rows(
+    pub fn draw_rows(
         &self,
         buf: &mut [Sample],
         buf_w: i32,
@@ -350,8 +350,6 @@ pub fn render_meshes(
     water_z: Option<f32>,
     reflection: bool,
 ) {
-    const BAND_ROWS: usize = 16;
-
     let water = water_z.unwrap_or(f32::NEG_INFINITY);
     let mut projected: Vec<ProjectedMesh> = Vec::new();
     projected.resize_with(instances.len(), ProjectedMesh::default);

@@ -46,23 +46,23 @@ fn port_map(map: &str) -> Option<String> {
 #[test]
 fn frames_of_maps_match_the_cp437_runtime() {
     let views = std::fs::read_to_string(golden("cp437_maps/views.txt")).expect("views");
-    let mut schedule = Schedule::default();
-    schedule.add_systems(render_pipeline_system);
-    let mut loaded: Option<(&str, World)> = None;
+    let mut loaded: Option<(&str, World, Schedule)> = None;
     let mut failures = Vec::new();
     for line in views.lines().filter(|line| !line.starts_with('#')) {
         let fields: Vec<_> = line.split_whitespace().collect();
         let &[name, map, x, y, yaw, perspective, frame] = fields.as_slice() else {
             panic!("bad view: {line}");
         };
-        if loaded.as_ref().is_none_or(|(loaded, _)| *loaded != map) {
+        if loaded.as_ref().is_none_or(|(loaded, ..)| *loaded != map) {
             let Some(copy) = port_map(map) else { continue };
             let mut world = scene::load_map(Some(&copy));
             world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
             world.init_resource::<ExtendedCells>();
-            loaded = Some((map, world));
+            let mut schedule = Schedule::default();
+            schedule.add_systems(render_pipeline_system);
+            loaded = Some((map, world, schedule));
         }
-        let (_, world) = loaded.as_mut().expect("map");
+        let (_, world, schedule) = loaded.as_mut().expect("map");
         if scene::lacks_meshes(world) {
             continue;
         }

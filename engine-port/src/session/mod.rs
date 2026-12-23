@@ -137,7 +137,7 @@ fn stop(mut game: ResMut<Game>, mut choice: ResMut<MapChoice>) {
 
 fn stop_without_map(status: Res<MapStatus>, mut exit: Exit) {
     if let MapStatus::Failed(error) = &*status {
-        exit.to_menu(error.clone());
+        exit.show_menu(error.clone());
     }
 }
 
@@ -149,7 +149,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
     if wishes.options.world_geometry == WorldGeometry::Spherical
         && map.current.geometry == Geometry::Flat
     {
-        return exit.to_menu("This map is not spherical.".to_string());
+        return exit.show_menu("This map is not spherical.".to_string());
     }
     let surroundings = Arc::new(MapSurroundings::new(&map.terrain, &map.world, &map.meshes));
     match wishes.open(&map, &surroundings) {
@@ -163,7 +163,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
                 is_stained: false,
             });
         }
-        Err(reason) => exit.to_menu(reason),
+        Err(reason) => exit.show_menu(reason),
     }
 }
 
@@ -244,7 +244,7 @@ struct Exit<'w> {
 }
 
 impl Exit<'_> {
-    fn to_menu(&mut self, reason: String) {
+    fn show_menu(&mut self, reason: String) {
         info!("{reason}");
         self.has_game.0 = false;
         self.notice.0 = reason;
@@ -298,7 +298,7 @@ fn follow_phase(
     };
     *is_older_contract_tried = false;
     game.0 = None;
-    exit.to_menu(ending);
+    exit.show_menu(ending);
 }
 
 fn is_wrong_contract(phase: &Phase) -> bool {

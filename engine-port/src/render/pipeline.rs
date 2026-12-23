@@ -30,7 +30,7 @@ use crate::render::sprite_blit::{
 };
 use crate::render::types::AnsiCell;
 use crate::render::water::Ripples;
-use crate::render::{cell_pass, scene_pass};
+use crate::render::{cell_pass, scene_pass, spherical};
 use crate::terrain::RuntimeTerrain;
 use crate::ui::UiCells;
 use crate::world::RuntimeWorld;
@@ -60,7 +60,7 @@ pub struct PipelineTiming {
     pub world_us: u64,
     /// Shadow of the player.
     pub shadow_us: u64,
-    /// The mirrored world in the water.
+    /// The mirrored world in the water, or the water of a sphere.
     pub reflection_us: u64,
     /// Samples to palette cells.
     pub resolve_us: u64,
@@ -285,7 +285,11 @@ pub fn render_pipeline_system(
     }
 
     // Every stage below works with the water level that is actually drawn.
-    let water_level = camera.water_surface(water_config.water_z);
+    // On a sphere the heights in the samples have another meaning, there is no reflection and
+    // the water does not move.
+    let water_surface = camera.water_surface(water_config.water_z);
+    let sphere_view = camera.sphere_view.as_ref();
+    let water_level = sphere_view.map_or(water_surface, |_| f32::NEG_INFINITY);
 
     let placed = sprites.placed_meshes(&mesh_registry);
 
@@ -297,9 +301,12 @@ pub fn render_pipeline_system(
         mesh_registry: &mesh_registry,
         placed: &placed,
         materials: materials.as_ref().map(|materials| &materials.0[..]),
-        water: water_level,
+        water: water_surface,
     };
-    let drawn = scene_pass::draw(&scene, &mut sample_buffer, &mut memory.scene);
+    let drawn = match sphere_view {
+        Some(view) => spherical::draw(view, &scene, &mut sample_buffer),
+        None => scene_pass::draw(&scene, &mut sample_buffer, &mut memory.scene),
+    };
     timing.project_us = us(drawn.project);
     timing.clear_us = us(drawn.clear);
     timing.terrain_us = us(drawn.terrain);
@@ -361,6 +368,7 @@ pub fn render_pipeline_system(
             samples: &sample_buffer,
             materials: &mats.0,
             water: water_level,
+            is_sphere: sphere_view.is_some(),
             ripples: has_water
                 .then(|| Ripples::new(&camera, water_level, water_config.ripple_time)),
             config,
