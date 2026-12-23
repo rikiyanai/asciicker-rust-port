@@ -1,0 +1,179 @@
+//! The maps that come with the game.
+
+use std::path::{Path, PathBuf};
+
+use asciicker_sim::map_data::MapItem;
+
+use super::base_path;
+
+const LOCAL_MAP: &str = "assets/original_game_map_y8.a3d";
+const TRACKED_MAP: &str = "../ORIGINALGAMEgame_map_y8.a3d";
+
+/// What a map file does not say about itself.
+pub(super) struct KnownMap {
+    /// Name, with a folder if others have the same.
+    file: &'static str,
+    title: &'static str,
+    /// For maps without a start that do not reach the default one.
+    pub start: Option<[f32; 2]>,
+    /// Definition and place of items that are missing in the map.
+    items: &'static [(u16, [f32; 2])],
+}
+
+impl KnownMap {
+    pub fn items(&self) -> impl Iterator<Item = MapItem> {
+        self.items.iter().map(|&(definition, [x, y])| MapItem {
+            definition,
+            style: 0,
+            pos: [x, y, 0.0],
+            story_id: -1,
+        })
+    }
+}
+
+const fn known(file: &'static str, title: &'static str) -> KnownMap {
+    KnownMap {
+        file,
+        title,
+        start: None,
+        items: &[],
+    }
+}
+
+/// The start of `work.a3d`, a later version of the campus.
+const CAMPUS_START: Option<[f32; 2]> = Some([978.86, 986.82]);
+
+/// The original map is older than mounts and blocks.
+const NEW_ITEMS: &[(u16, [f32; 2])] = &[
+    (412, [14.0, 6.0]),
+    (413, [-14.0, 6.0]),
+    (420, [8.0, -10.0]),
+    (420, [10.0, -10.0]),
+    (420, [12.0, -10.0]),
+    (420, [14.0, -10.0]),
+    (421, [8.0, -13.0]),
+    (421, [11.0, -13.0]),
+];
+
+/// In the order of the menu.
+const KNOWN_MAPS: &[KnownMap] = &[
+    KnownMap {
+        items: NEW_ITEMS,
+        ..known("ORIGINALGAMEgame_map_y8.a3d", "ORIGINAL MAP")
+    },
+    known("game_map_y8.a3d", "ROCKET"),
+    KnownMap {
+        start: CAMPUS_START,
+        ..known("sbu_work.a3d", "STONY BROOK")
+    },
+    KnownMap {
+        start: CAMPUS_START,
+        ..known("sbu_work2.a3d", "STONY BROOK 2")
+    },
+    known("work.a3d", "STONY BROOK 3"),
+    known("sandbox_20x20.a3d", "SANDBOX"),
+    known("game_map_y8_extended_sandbox.a3d", "EXTENDED SANDBOX"),
+    known("fl4131_kana_math_demo.a3d", "KANA DEMO"),
+    known("big_map.a3d", "BIG MAP"),
+    known("game_map_y8_s3_local.a3d", "SPHERE"),
+    known("numabe_town/output.a3d", "NUMABE TOWN"),
+];
+
+pub(super) fn find(map: &Path) -> Option<&'static KnownMap> {
+    if map.ends_with(LOCAL_MAP) {
+        return KNOWN_MAPS.first();
+    }
+    KNOWN_MAPS.iter().find(|known| map.ends_with(known.file))
+}
+
+/// A map for the menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapEntry {
+    /// In capitals, digits, spaces and points, for the large font.
+    pub title: String,
+    /// For `MapChoice::map`.
+    pub map: Option<String>,
+}
+
+/// The maps in `assets/a3d` and the folders in it. The original map is first, then those with a
+/// title, then the others by name.
+pub fn available_maps() -> Vec<MapEntry> {
+    let mut files = Vec::new();
+    let folder = base_path().join("assets/a3d");
+    files.extend(maps_in(&folder));
+    files.extend(entries(&folder).flat_map(|folder| maps_in(&folder)));
+    let rank = |file: &PathBuf| {
+        let known = KNOWN_MAPS
+            .iter()
+            .position(|known| file.ends_with(known.file));
+        known.unwrap_or(usize::MAX)
+    };
+    files.sort_by_cached_key(|file| (rank(file), file.clone()));
+
+    let mut maps = vec![MapEntry {
+        title: KNOWN_MAPS[0].title.to_string(),
+        map: None,
+    }];
+    maps.extend(files.iter().map(|file| {
+        let title = match find(file) {
+            Some(known) => known.title.to_string(),
+            None => title_of(file),
+        };
+        MapEntry {
+            title,
+            map: Some(file.to_string_lossy().into_owned()),
+        }
+    }));
+    maps
+}
+
+fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|entry| entry.path())
+}
+
+fn maps_in(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    entries(folder).filter(|path| path.extension().is_some_and(|extension| extension == "a3d"))
+}
+
+fn title_of(file: &Path) -> String {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let words = stem.split(|c: char| !c.is_ascii_alphanumeric());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ").to_ascii_uppercase()
+}
+
+/// Where the chosen map is.
+pub(super) fn map_file(base: &Path, map: Option<&str>) -> PathBuf {
+    let Some(map) = map else {
+        let local = base.join(LOCAL_MAP);
+        return if local.exists() {
+            local
+        } else {
+            base.join(TRACKED_MAP)
+        };
+    };
+    let candidates = ["", "assets", "assets/a3d"].map(|folder| base.join(folder).join(map));
+    std::iter::once(PathBuf::from(map))
+        .chain(candidates)
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from(map))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_original_map_is_always_there() {
+        let maps = available_maps();
+        assert_eq!(maps[0].title, "ORIGINAL MAP");
+        assert!(map_file(&base_path(), None).is_file());
+    }
+
+    #[test]
+    fn titles_can_be_written_in_the_large_font() {
+        let title = title_of(Path::new("a/fl4131_shape-lab.a3d"));
+        assert_eq!(title, "FL4131 SHAPE LAB");
+    }
+}

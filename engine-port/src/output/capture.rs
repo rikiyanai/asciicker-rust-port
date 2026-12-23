@@ -12,10 +12,10 @@ use serde::Serialize;
 use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::game::WaterLevel;
 use crate::game::state::GameState;
-use crate::physics::PhysicsIO;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, RenderDebugGrid, debug_flags};
 use crate::render::shape_vector::ShapeVectorFrameStats;
+use crate::ui::data::LocalVitals;
 
 use super::ascii_cell_grid::AsciiCellGrid;
 
@@ -273,7 +273,7 @@ pub fn visual_capture_system(
     capture_config: Res<VisualCaptureConfig>,
     grid: Res<AsciiCellGrid>,
     camera: Res<GameCamera>,
-    physics_io: Option<Res<PhysicsIO>>,
+    player: Option<Res<LocalVitals>>,
     water_level: Option<Res<WaterLevel>>,
     debug_grid: Option<Res<RenderDebugGrid>>,
     shape_vector_stats: Option<Res<ShapeVectorFrameStats>>,
@@ -309,7 +309,7 @@ pub fn visual_capture_system(
         capture_state.playing_frames,
         &grid,
         &camera,
-        physics_io.as_deref(),
+        player.as_deref(),
         water_level.as_deref(),
         None,
         debug_grid.as_deref(),
@@ -340,15 +340,13 @@ pub fn build_frame_capture_metadata(
     frame_index: u32,
     grid: &AsciiCellGrid,
     camera: &GameCamera,
-    physics_io: Option<&PhysicsIO>,
+    player: Option<&LocalVitals>,
     water_level: Option<&WaterLevel>,
     previous_grid: Option<&PreviousFrameGrid>,
     debug_grid: Option<&RenderDebugGrid>,
     shape_vector_stats: Option<&ShapeVectorFrameStats>,
     map_path_override: Option<String>,
 ) -> FrameCaptureMetadata {
-    let player_pos = physics_io.map(|io| io.pos).unwrap_or(camera.pos);
-    let player_dir = physics_io.map(|io| io.yaw).unwrap_or(camera.yaw);
     let water_world = water_level
         .map(|level| level.0)
         .unwrap_or(f32::NEG_INFINITY);
@@ -373,8 +371,8 @@ pub fn build_frame_capture_metadata(
             cam_shift: 0,
         },
         player: PlayerSnapshot {
-            pos: player_pos,
-            dir: player_dir,
+            pos: player.map_or(camera.pos, |player| player.pos),
+            dir: player.map_or(camera.yaw, |player| player.dir),
         },
         light: LightSnapshot {
             dir: camera.light_dir,

@@ -8,6 +8,7 @@ use crate::asset_loader::a3d_terrain::TerrainPatch;
 use crate::asset_loader::constants::{HEIGHT_SCALE, VISUAL_CELLS};
 
 use super::patch_runtime::RuntimePatch;
+use crate::world::instance::Bbox;
 
 // ---------------------------------------------------------------------------
 // QuadNode enum
@@ -94,13 +95,7 @@ pub fn build_quadtree(patches: &[TerrainPatch]) -> (Option<QuadNode>, i32, i32, 
         (max_extent - 1).ilog2() as i32 + 1
     };
 
-    // Convert to RuntimePatches
-    let runtime_patches: Vec<RuntimePatch> = patches
-        .iter()
-        .map(RuntimePatch::from_terrain_patch)
-        .collect();
-
-    let root = build_node(&runtime_patches, level, base_x, base_y);
+    let root = build_node(patches.iter().collect(), level, base_x, base_y);
 
     (root, level, base_x, base_y)
 }
@@ -108,84 +103,64 @@ pub fn build_quadtree(patches: &[TerrainPatch]) -> (Option<QuadNode>, i32, i32, 
 /// Recursively build a quadtree node for patches within the given region.
 ///
 /// Region covers `[bx .. bx + 2^level) x [by .. by + 2^level)` in patch coords.
-fn build_node(patches: &[RuntimePatch], level: i32, bx: i32, by: i32) -> Option<QuadNode> {
-    if patches.is_empty() {
-        return None;
-    }
-
-    // Base case: single patch at level 0
+fn build_node(patches: Vec<&TerrainPatch>, level: i32, bx: i32, by: i32) -> Option<QuadNode> {
+    let first = patches.first()?;
     if level == 0 {
-        // There should be exactly one patch here
-        if let Some(p) = patches.iter().find(|p| p.x == bx && p.y == by) {
-            return Some(QuadNode::Leaf(p.clone()));
-        }
-        return None;
+        return Some(QuadNode::Leaf(RuntimePatch::from_terrain_patch(first)));
     }
 
     let half = 1i32 << (level - 1);
-    let mid_x = bx + half;
-    let mid_y = by + half;
-
-    // Partition patches into 4 quadrants
-    let mut quadrants: [Vec<&RuntimePatch>; 4] = [vec![], vec![], vec![], vec![]];
-
-    for p in patches {
-        // FIX TERRAIN-001: C++ terrain.cpp:613 used 'x' instead of 'y' for quadrant
-        // Both X and Y must use their respective variables for correct quadrant placement.
-        let east = p.x >= mid_x;
-        let south = p.y >= mid_y;
-
-        let idx = match (east, south) {
-            (false, false) => 0, // NW
-            (true, false) => 1,  // NE
-            (false, true) => 2,  // SW
-            (true, true) => 3,   // SE
-        };
-        quadrants[idx].push(p);
+    let mut quadrants: [Vec<&TerrainPatch>; 4] = Default::default();
+    for patch in patches {
+        quadrants[quadrant(patch.x, patch.y, bx + half, by + half)].push(patch);
     }
-
-    // Build children recursively
-    let child_offsets = [
-        (bx, by),       // NW
-        (mid_x, by),    // NE
-        (bx, mid_y),    // SW
-        (mid_x, mid_y), // SE
-    ];
-
-    let mut children: [Option<Box<QuadNode>>; 4] = [None, None, None, None];
-    let mut any_child = false;
-
-    for i in 0..4 {
-        let child_patches: Vec<RuntimePatch> = quadrants[i].iter().map(|p| (*p).clone()).collect();
-        if let Some(node) = build_node(
-            &child_patches,
-            level - 1,
-            child_offsets[i].0,
-            child_offsets[i].1,
-        ) {
-            children[i] = Some(Box::new(node));
-            any_child = true;
-        }
-    }
-
-    if !any_child {
-        return None;
-    }
+    let mut i = 0;
+    let children = quadrants.map(|patches| {
+        let (east, south) = (i % 2, i / 2);
+        i += 1;
+        build_node(patches, level - 1, bx + east * half, by + south * half).map(Box::new)
+    });
 
     // Propagate height bounds from children
-    let mut lo = u16::MAX;
-    let mut hi = u16::MIN;
-    for node in children.iter().flatten() {
-        let (child_lo, child_hi) = node.height_bounds();
-        if child_lo < lo {
-            lo = child_lo;
-        }
-        if child_hi > hi {
-            hi = child_hi;
+    let bounds = children.iter().flatten().map(|child| child.height_bounds());
+    let (lo, hi) = bounds.fold((u16::MAX, u16::MIN), |(lo, hi), (child_lo, child_hi)| {
+        (lo.min(child_lo), hi.max(child_hi))
+    });
+    Some(QuadNode::Interior { children, lo, hi })
+}
+
+/// Index of the child that covers patch `(x, y)`, for a node with this middle.
+///
+/// FIX TERRAIN-001: C++ terrain.cpp:613 used 'x' instead of 'y' for quadrant.
+fn quadrant(x: i32, y: i32, mid_x: i32, mid_y: i32) -> usize {
+    usize::from(x >= mid_x) + 2 * usize::from(y >= mid_y)
+}
+
+/// The patch at `(x, y)` in the tree, which covers `2^level` patches from `(bx, by)`.
+pub fn find_patch(
+    mut node: &QuadNode,
+    mut level: i32,
+    [mut bx, mut by]: [i32; 2],
+    [x, y]: [i32; 2],
+) -> Option<&RuntimePatch> {
+    let size = 1i64 << level;
+    let is_inside = |v: i32, base: i32| (0..size).contains(&(v as i64 - base as i64));
+    if !is_inside(x, bx) || !is_inside(y, by) {
+        return None;
+    }
+    loop {
+        match node {
+            QuadNode::Leaf(patch) => return Some(patch),
+            QuadNode::Interior { children, .. } => {
+                level -= 1;
+                let half = 1 << level;
+                let child = quadrant(x, y, bx + half, by + half);
+                bx += (child % 2) as i32 * half;
+                by += (child / 2) as i32 * half;
+                node = children[child].as_deref()?;
+            }
         }
     }
-
-    Some(QuadNode::Interior { children, lo, hi })
 }
 
 // ---------------------------------------------------------------------------
@@ -352,6 +327,34 @@ pub fn query_terrain_frustum<'a, F>(
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Visit the patches with bounds that pass the test, in world units with raw heights.
+pub fn visit_where<'a>(
+    node: &'a QuadNode,
+    level: i32,
+    [bx, by]: [i32; 2],
+    test: &impl Fn(Bbox) -> bool,
+    visit: &mut impl FnMut(&'a RuntimePatch),
+) {
+    let [x0, y0] = [bx, by].map(|v| v as f64 * VISUAL_CELLS as f64);
+    let size = (VISUAL_CELLS << level) as f64;
+    let (lo, hi) = node.height_bounds();
+    if !test([x0, x0 + size, y0, y0 + size, lo as f64, hi as f64]) {
+        return;
+    }
+    match node {
+        QuadNode::Leaf(patch) => visit(patch),
+        QuadNode::Interior { children, .. } => {
+            let half = 1 << (level - 1);
+            for (i, child) in children.iter().enumerate() {
+                if let Some(child) = child {
+                    let base = [bx + (i % 2) as i32 * half, by + (i / 2) as i32 * half];
+                    visit_where(child, level - 1, base, test, visit);
                 }
             }
         }

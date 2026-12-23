@@ -310,9 +310,18 @@ impl ClientSession {
         self.act_on_item(item_action::DROP, item_id);
     }
 
-    /// Sets a held block down in front of the character.
-    pub fn place_item(&mut self, item_id: u16) {
-        self.act_on_item(item_action::PLACE, item_id);
+    /// Sets a held block down in front of the character. Servers that let players fly put it
+    /// `lift` higher.
+    pub fn place_item(&mut self, item_id: u16, lift: f32) {
+        let Some(me) = self.me() else {
+            return;
+        };
+        let [x, y, z] = me.state.pos;
+        self.send(ClientMessage::Item(ItemAction {
+            kind: item_action::PLACE,
+            item_id,
+            pos: [x, y, z + lift],
+        }));
     }
 
     pub fn next_skin(&mut self) {

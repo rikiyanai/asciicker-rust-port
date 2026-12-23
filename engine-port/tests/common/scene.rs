@@ -5,14 +5,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use asciicker_engine::asset_loader::a3d_terrain::{parse_material_section, parse_terrain_section};
-use asciicker_engine::asset_loader::a3d_world::parse_world_section;
-use asciicker_engine::asset_loader::akm_mesh::parse_akm;
 use asciicker_engine::asset_loader::constants::HEIGHT_SCALE;
 use asciicker_engine::asset_loader::xp_sprite::parse_xp;
+use asciicker_engine::maps::load::Progress;
+use asciicker_engine::maps::{self, MapChoice};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
-use asciicker_engine::render::assembly::{MeshRegistry, RuntimeMaterials, convert_material_table};
+use asciicker_engine::render::assembly::{MeshRegistry, RuntimeMaterials};
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::debug_cells::RenderDebugGrid;
@@ -24,7 +23,6 @@ use asciicker_engine::render::shape_vector::{
 use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::terrain::RuntimeTerrain;
-use asciicker_engine::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_engine::world::instance::RuntimeInstance;
 use bevy::prelude::*;
@@ -55,41 +53,29 @@ fn load_all<T>(
     })
 }
 
-/// The map as the game shows it once everything is loaded.
+/// The original map as the game shows it once everything is loaded.
 pub fn load() -> World {
-    let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ORIGINALGAMEgame_map_y8.a3d");
-    let bytes = std::fs::read(&map).unwrap_or_else(|e| panic!("{}: {e}", map.display()));
-    let (terrain, t_len) = parse_terrain_section(&bytes).expect("terrain section");
-    let (materials, m_len) = parse_material_section(&bytes[t_len..]).expect("material section");
-    let world_data = parse_world_section(&bytes[t_len + m_len..]).expect("world section");
+    load_map(None)
+}
 
-    let mut meshes = MeshRegistry::default();
-    meshes.loaded.extend(load_all("meshes", "akm", |bytes| {
-        parse_akm(std::str::from_utf8(bytes).expect("mesh is text")).expect("mesh")
-    }));
-    // The map refers to sprites by file name.
+/// Any map, see `MapChoice`.
+pub fn load_map(map: Option<&str>) -> World {
+    let choice = MapChoice {
+        map: map.map(str::to_string),
+        ..Default::default()
+    };
+    let loaded = maps::load::load_map(&choice, &Progress::default()).expect("map");
     let mut sprites = SpriteRegistry::default();
     sprites.loaded.extend(load_all("sprites", "xp", |bytes| {
         SpriteAtlas::from_xp(&parse_xp(bytes).expect("sprite")).expect("sprite atlas")
     }));
-
-    let mut terrain = RuntimeTerrain::build_from_parsed(&terrain);
-    let mut runtime_world = RuntimeWorld::build_from_parsed(&world_data, None);
-    runtime_world.fit_mesh_bounds(&meshes.loaded);
-    runtime_world.fit_sprite_bounds(&sprites.loaded);
-    update_terrain_dark(
-        &mut terrain,
-        &runtime_world,
-        &meshes.loaded,
-        &sprites.loaded,
-        LIGHT_DIR,
-    );
+    sprites.loaded.extend(loaded.sprites);
 
     let mut world = World::new();
-    world.insert_resource(terrain);
-    world.insert_resource(runtime_world);
-    world.insert_resource(RuntimeMaterials(convert_material_table(&materials)));
-    world.insert_resource(meshes);
+    world.insert_resource(loaded.terrain);
+    world.insert_resource(loaded.world);
+    world.insert_resource(RuntimeMaterials(loaded.materials));
+    world.insert_resource(loaded.meshes);
     world.insert_resource(sprites);
     world.insert_resource(WaterConfig {
         water_z: WATER_Z,

@@ -6,6 +6,8 @@ use super::{Block, Support, SupportSource};
 const MIN_SUPPORT_NORMAL: f32 = 0.25;
 /// Boxes support characters whose center is up to this far beside them, in radii.
 const BOX_SUPPORT_MARGIN: f32 = 1.02;
+/// Triangles support characters up to this part of their size beyond their edges.
+const EDGE_TOLERANCE: f32 = 0.02;
 
 /// A rectangle in world units, seen from above.
 #[derive(Debug, Clone, Copy)]
@@ -148,7 +150,7 @@ impl Triangle {
     }
 
     /// Height of the triangle at `[x, y]`, slightly beyond its edges too.
-    fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+    pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
         let [a, b, c] = &self.tri;
         let v0 = [b[0] - a[0], b[1] - a[1]];
         let v1 = [c[0] - a[0], c[1] - a[1]];
@@ -163,7 +165,9 @@ impl Triangle {
         let v = (d11 * d20 - d01 * d21) / area;
         let w = (d00 * d21 - d01 * d20) / area;
         let u = 1.0 - v - w;
-        let is_inside = [u, v, w].iter().all(|k| (-0.02..=1.02).contains(k));
+        let is_inside = [u, v, w]
+            .iter()
+            .all(|k| (-EDGE_TOLERANCE..=1.0 + EDGE_TOLERANCE).contains(k));
         is_inside.then(|| u * a[2] + v * b[2] + w * c[2])
     }
 }
@@ -176,16 +180,41 @@ pub struct Soup {
     pub(super) mul_z: f32,
     /// Raw height of the highest triangle.
     pub(super) max_height: f32,
+    /// What the character can reach in world units. Triangles beyond do not matter.
+    reach: [[f32; 2]; 2],
 }
 
 impl Soup {
-    pub(super) fn new(radius: f32, height: f32, water: f32) -> Self {
+    /// For a character at `pos` that moves by `motion`, sliding in any direction. Unlike
+    /// `pos` the `motion` has three numbers in the same unit.
+    pub(super) fn new(
+        radius: f32,
+        height: f32,
+        water: f32,
+        pos: [f32; 3],
+        motion: [f32; 3],
+    ) -> Self {
+        let distance = motion.iter().map(|m| m * m).sum::<f32>().sqrt();
+        let reach = distance + radius * (BOX_SUPPORT_MARGIN + 0.1);
         Self {
             triangles: Vec::new(),
             mul_xy: 1.0 / radius,
             mul_z: 2.0 / height,
             max_height: water,
+            reach: [0, 1].map(|i| [pos[i] - reach, pos[i] + reach]),
         }
+    }
+
+    /// Whether the character may touch something with the given corners in world units.
+    fn is_near(&self, corners: &[[f32; 3]]) -> bool {
+        self.reach.iter().enumerate().all(|(i, [low, high])| {
+            let along = || corners.iter().map(|corner| corner[i]);
+            let min = along().fold(f32::INFINITY, f32::min);
+            let max = along().fold(f32::NEG_INFINITY, f32::max);
+            // Triangles support characters slightly beside them too.
+            let margin = 2.5 * EDGE_TOLERANCE * (max - min);
+            min - margin <= *high && max + margin >= *low
+        })
     }
 
     pub fn add_patch(&mut self, patch: &TerrainPatch) {
@@ -196,6 +225,13 @@ impl Soup {
         }
         for row in 0..4 {
             for col in 0..4 {
+                let [x, y] = [
+                    (patch.corner[0] + 2 * col as i32) as f32,
+                    (patch.corner[1] + 2 * row as i32) as f32,
+                ];
+                if !self.is_near(&[[x, y, 0.0], [x + 2.0, y + 2.0, 0.0]]) {
+                    continue;
+                }
                 let visual = patch.visual[2 * row][2 * col];
                 let material = match visual & 0x3F {
                     4 => 0,
@@ -226,17 +262,20 @@ impl Soup {
     }
 
     pub fn add_faces(&mut self, faces: &[Face]) {
-        self.triangles.reserve(faces.len());
         for face in faces {
             self.add_face(face, Origin::Mesh);
         }
     }
 
     fn add_face(&mut self, face: &Face, origin: Origin) {
-        let tri = face.corners.map(|[x, y, z]| {
+        for [_, _, z] in face.corners {
             self.max_height = self.max_height.max(z);
-            [x * self.mul_xy, y * self.mul_xy, z * self.mul_z]
-        });
+        }
+        if !self.is_near(&face.corners) {
+            return;
+        }
+        let scale = |[x, y, z]: [f32; 3]| [x * self.mul_xy, y * self.mul_xy, z * self.mul_z];
+        let tri = face.corners.map(scale);
         // C++ measures the plane from the last corner.
         let [a, b, c] = tri;
         let triangle = Triangle::new(tri, [c, a, b], face.material, origin);

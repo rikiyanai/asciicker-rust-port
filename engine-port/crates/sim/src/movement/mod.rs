@@ -5,6 +5,7 @@
 
 mod actor;
 mod facing;
+mod ground;
 mod soup;
 pub mod spherical;
 mod step;
@@ -13,6 +14,7 @@ pub mod testing;
 
 pub use actor::Actor;
 pub use facing::{facing_towards, local_force};
+pub use ground::material_below;
 pub use soup::{Area, Face, Soup, TerrainPatch};
 pub use step::step;
 

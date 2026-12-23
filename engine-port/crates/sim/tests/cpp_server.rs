@@ -467,7 +467,7 @@ fn blocks_are_picked_up_held_and_placed() {
     // The companion may stand in the way; then somewhere else.
     for step in 1.. {
         assert!(step < 10, "no place for the block");
-        ann.session.place_item(id);
+        ann.session.place_item(id, 0.0);
         play_for(&mut [&mut ann], 300);
         if item(&ann).kind == item_change::PLACE {
             break;

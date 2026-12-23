@@ -20,6 +20,7 @@ use crate::asset_loader::error::AssetError;
 use crate::asset_loader::xp_sprite::{XpCell, XpSprite};
 use crate::render::glyph_coverage::{average_glyph_transparent, lighten_color};
 use crate::render::quantize::rgb2pal;
+use crate::render::sprite_blit::is_invisible;
 use crate::render::types::AnsiCell;
 use crate::world::instance::Bbox;
 
@@ -48,6 +49,16 @@ pub struct SpriteAtlas {
 
 impl SpriteAtlas {
     pub fn from_xp(xp: &XpSprite) -> Result<Self, AssetError> {
+        Self::cut(xp, &merge_layers(xp))
+    }
+
+    /// Only what is on the last layer.
+    pub fn from_last_layer(xp: &XpSprite) -> Result<Self, AssetError> {
+        Self::cut(xp, &xp.layers[xp.layers.len() - 1].cells)
+    }
+
+    /// Cut `cells`, laid out as `xp`, into frames.
+    fn cut(xp: &XpSprite, cells: &[XpCell]) -> Result<Self, AssetError> {
         let (width, height) = (xp.width as usize, xp.height as usize);
         for layer in &xp.layers[..3] {
             if let Some(cell) = layer.cells.iter().find(|cell| cell.glyph > 255) {
@@ -96,7 +107,6 @@ impl SpriteAtlas {
             }
         }
 
-        let merged = merge_layers(xp);
         let heights = &xp.layers[1].cells;
         let mut frames = Vec::with_capacity(angles * columns);
         for angle in 0..angles {
@@ -104,20 +114,20 @@ impl SpriteAtlas {
                 // Reflections are darker.
                 let is_reflection = has_reflection && 2 * column >= columns;
                 let divisor = if is_reflection { 400 } else { 255 };
-                let mut cells = Vec::with_capacity(frame_size[0] * frame_size[1]);
+                let mut frame = Vec::with_capacity(frame_size[0] * frame_size[1]);
                 for y in (0..frame_size[1]).rev() {
                     for x in 0..frame_size[0] {
                         let i = (column * frame_size[0] + x) * height + angle * frame_size[1] + y;
                         let key = layout[i].bg;
-                        cells.push(convert_cell(
-                            &merged[i],
+                        frame.push(convert_cell(
+                            &cells[i],
                             key,
                             cell_height(heights[i].glyph),
                             divisor,
                         ));
                     }
                 }
-                frames.push(cells);
+                frames.push(frame);
             }
         }
 
@@ -129,6 +139,56 @@ impl SpriteAtlas {
             anchors,
             frames,
         })
+    }
+
+    /// A rider swinging a sword on a bee, which has no sheet of its own: the wing beats of
+    /// `bee` below the `swoosh` of the attack on foot.
+    pub fn bee_sword_attack(bee: &Self, swoosh: &Self) -> Self {
+        let columns = bee.frame_size[0];
+        let mut frames = Vec::with_capacity(swoosh.frames.len());
+        for angle in 0..swoosh.angles {
+            for is_reflection in [false, true] {
+                for i in 0..swoosh.anims[0] {
+                    let mut frame = bee
+                        .frame(1, i % bee.anims[1], angle, is_reflection)
+                        .to_vec();
+                    let over = swoosh.frame(0, i, angle, is_reflection);
+                    for (y, row) in over.chunks(swoosh.frame_size[0]).enumerate() {
+                        for (x, cell) in row.iter().enumerate() {
+                            if !is_invisible(cell) {
+                                frame[y * columns + x] = *cell;
+                            }
+                        }
+                    }
+                    frames.push(frame);
+                }
+            }
+        }
+        Self {
+            anims: vec![swoosh.anims[0]],
+            frames,
+            ..bee.clone()
+        }
+    }
+
+    /// The red marker shown for actors nobody has drawn.
+    pub fn marker() -> Self {
+        let mut cells = [b'#'; 9];
+        cells[4] = b'!';
+        let frame = cells.map(|gl| AnsiCell {
+            fg: 196,
+            bk: 16,
+            gl,
+            spare: 0,
+        });
+        Self {
+            has_reflection: true,
+            angles: 1,
+            anims: vec![1],
+            frame_size: [3, 3],
+            anchors: [[3, 0, 0], [3, 6, 0]],
+            frames: vec![frame.to_vec(); 2],
+        }
     }
 
     /// `anim` if the sprite has it, else the first one.
@@ -272,8 +332,8 @@ fn merge_swoosh(base: &mut XpCell, mut swoosh: XpCell, key: [u8; 3]) {
     base.glyph = swoosh.glyph;
     base.bg = if swoosh.bg != key {
         swoosh.bg
-    } else if below == SPRITE_TRANSPARENT_INDEX {
-        // As in C++, which tests the color below the swoosh here too.
+    } else if below == SPRITE_TRANSPARENT_INDEX || beside == SPRITE_TRANSPARENT_INDEX {
+        // C++ takes a transparent color beside the swoosh for a real one.
         key
     } else {
         palette_rgb(beside)
