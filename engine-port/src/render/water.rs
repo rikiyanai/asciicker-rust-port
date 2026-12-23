@@ -9,6 +9,8 @@
 //! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to all water
 //!   cells in the resolve buffer (xterm-256 palette domain).
 
+use std::sync::OnceLock;
+
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin}; // MultiFractal provides set_octaves()
 
 use crate::render::assembly::MeshRegistry;
@@ -99,7 +101,9 @@ pub fn apply_water_ripple_pass(
     time: f32,
     debug_cells: &mut [RenderDebugCell],
 ) {
-    let fbm = Fbm::<Perlin>::default().set_octaves(4);
+    // Building the noise tables costs more than a row of cells: keep them.
+    static NOISE: OnceLock<Fbm<Perlin>> = OnceLock::new();
+    let fbm = NOISE.get_or_init(|| Fbm::<Perlin>::default().set_octaves(4));
     let surface = WaterPlane::new(camera, water_z);
     let grid_w = grid_w as usize;
     let sample_w = 2 * grid_w + 4;

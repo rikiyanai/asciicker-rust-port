@@ -24,9 +24,9 @@ use crate::render::resolve::resolve_with_debug;
 use crate::render::resolve_bridge::XTERM_256_PALETTE;
 use crate::render::sample_buffer::SampleBuffer;
 use crate::render::shape_vector::{
-    CellShape, FrameSamples, ShapeVectorAlphabetRegistry, ShapeVectorAnalyzer, ShapeVectorConfig,
+    FrameSamples, ShapeVectorAlphabetRegistry, ShapeVectorAnalyzer, ShapeVectorConfig,
     ShapeVectorDecision, ShapeVectorFrameStats, ShapeVectorMatcher, ShapeVectorMode,
-    ShapeVectorSkipReason, match_cell_shape, optimize_glyph_colors,
+    ShapeVectorSkipReason, optimize_glyph_colors,
 };
 use crate::render::sprite_blit::{SpriteQueue, blit_sprite};
 use crate::render::types::AnsiCell;
@@ -792,8 +792,8 @@ pub fn render_pipeline_system(
         }
 
         // Step 3: Glyph selection + RGBA conversion to cell_grid.
-        // Sampling (3a) and coloring (3c) are pure and run in parallel. Matching
-        // (3b) and stats (3d) depend on cell order and stay sequential.
+        // Matching (3a) and coloring (3b) are pure and run in parallel; stats and
+        // output (3c) are sequential.
         let config = &*shape_vector_config;
         let use_shapes =
             shape_vec_matcher.is_some() && config.mode != ShapeVectorMode::OriginalOnly;
@@ -809,28 +809,24 @@ pub fn render_pipeline_system(
                 matcher.rebuild_from_alphabet(config.alphabet, alphabet);
             }
 
-            // 3a: sample every cell that is not gated.
+            // 3a: sample and match every cell that is not gated.
             let analyzer = ShapeVectorAnalyzer::new(
                 &sample_buffer,
                 frame,
                 alphabet,
                 config,
+                &matcher,
                 water_config.water_z,
             );
-            let mut shapes: Vec<Option<CellShape>> = vec![None; ascii_w * ascii_h];
-            par_rows(&mut shapes, ascii_w, 1, |cy, row| {
-                analyzer.analyze_row(cy, row, |cx| is_gated(&resolve_buf[cy * ascii_w + cx]));
-            });
-
-            // 3b: match glyphs in cell order.
-            for (decision, shape) in decisions.iter_mut().zip(shapes) {
-                if let Some(shape) = shape {
-                    *decision = match_cell_shape(&mut matcher, config, shape);
+            par_rows(&mut decisions, ascii_w, 2, |first_row, rows| {
+                for (i, row) in rows.chunks_exact_mut(ascii_w).enumerate() {
+                    let cy = first_row + i;
+                    analyzer.analyze_row(cy, row, |cx| is_gated(&resolve_buf[cy * ascii_w + cx]));
                 }
-            }
+            });
         }
 
-        // 3c: final glyph and colors.
+        // 3b: final glyph and colors.
         let mut finals = vec![FinalCell::default(); ascii_w * ascii_h];
         par_fill_cells(&mut finals, ascii_w, |cx, cy| {
             let i = cy * ascii_w + cx;
@@ -871,7 +867,7 @@ pub fn render_pipeline_system(
             }
         });
 
-        // 3d: stats, debug flags and output, in cell order.
+        // 3c: stats, debug flags and output, in cell order.
         for (i, (final_cell, decision)) in finals.iter().zip(&decisions).enumerate() {
             let FinalCell { glyph, fg, bg, .. } = *final_cell;
             let resolve_glyph = resolve_buf[i].gl;

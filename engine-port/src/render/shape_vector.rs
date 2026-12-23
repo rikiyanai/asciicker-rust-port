@@ -6,18 +6,14 @@
 //! - 10 external sampling circles
 //! - directional crunch affects-mapping
 //!
-//! The runtime path stays CPU-side: [`ShapeVectorAnalyzer`] samples cells (pure,
-//! parallel), then [`match_cell_shape`] picks glyphs in cell order.
+//! The runtime path stays CPU-side: [`ShapeVectorAnalyzer`] samples cells and picks
+//! their glyphs. It is pure, so rows can be analyzed in parallel.
 
-use std::collections::BTreeSet;
-use std::num::NonZeroUsize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use image::{RgbaImage, load_from_memory};
-use kiddo::KdTree;
-use kiddo::float::distance::SquaredEuclidean;
-use lru::LruCache;
 use serde::Deserialize;
 
 use crate::render::material::Material;
@@ -31,7 +27,6 @@ const GOLDEN_ANGLE: f32 = 3.883_222;
 const DEFAULT_SAMPLING_QUALITY: usize = 8;
 const RUNTIME_FONT_CHAR_WIDTH: u32 = 10;
 const RUNTIME_FONT_CHAR_HEIGHT: u32 = 16;
-const RUNTIME_FONT_PIXELS: usize = (RUNTIME_FONT_CHAR_WIDTH * RUNTIME_FONT_CHAR_HEIGHT) as usize;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CharacterEntry {
@@ -339,13 +334,25 @@ fn sample_runtime_font_region(
     total / quality as f32
 }
 
-fn quantize_to_key(v: &[f32; 6]) -> u32 {
-    let mut key: u32 = 0;
-    for &component in v {
-        let q = ((component * 32.0).floor() as u32).min(31);
-        key = (key << 5) | q;
+/// `x.powf(exponent)` for `x >= 0`, much faster if the exponent is a small multiple of 0.5.
+#[inline]
+fn fast_powf(x: f32, exponent: f32) -> f32 {
+    let halves = exponent * 2.0;
+    if !(0.0..=64.0).contains(&halves) || halves.fract() != 0.0 {
+        return x.powf(exponent);
     }
-    key
+    let mut halves = halves as u32;
+    let mut result = if halves & 1 == 1 { x.sqrt() } else { 1.0 };
+    halves >>= 1;
+    let mut square = x;
+    while halves > 0 {
+        if halves & 1 == 1 {
+            result *= square;
+        }
+        square *= square;
+        halves >>= 1;
+    }
+    result
 }
 
 fn crunch_vector(v: &mut [f32; 6], exponent: f32) {
@@ -355,7 +362,7 @@ fn crunch_vector(v: &mut [f32; 6], exponent: f32) {
     }
     for component in v.iter_mut() {
         let normalized = *component / max;
-        let enhanced = normalized.powf(exponent);
+        let enhanced = fast_powf(normalized, exponent);
         *component = enhanced * max;
     }
 }
@@ -380,7 +387,7 @@ fn directional_crunch_vector(
         }
 
         let normalized = value / context_value;
-        let enhanced = normalized.powf(exponent);
+        let enhanced = fast_powf(normalized, exponent);
         vector[idx] = enhanced * context_value;
     }
 }
@@ -604,14 +611,19 @@ fn rgb_is_black(rgb: [u8; 3]) -> bool {
     rgb == [0, 0, 0]
 }
 
+/// Glyphs compared at once by [`ShapeVectorMatcher`].
+const MATCH_LANES: usize = 8;
+
+/// Finds the glyph whose shape vector is nearest to a cell's.
+///
+/// An alphabet has at most 95 glyphs, so comparing with all of them in SIMD-sized
+/// blocks beats a tree search or a cache, and the result depends on the vector only.
 #[derive(Resource)]
 pub struct ShapeVectorMatcher {
     active_alphabet: ShapeVectorAlphabetId,
-    tree: KdTree<f32, 6>,
-    cache: LruCache<u32, (u8, f32)>,
-    entries: Vec<CharacterEntry>,
-    cache_hits: u64,
-    cache_misses: u64,
+    glyphs: Vec<u8>,
+    /// `[block][axis][lane]`; unused lanes are infinitely far away.
+    blocks: Vec<[[f32; MATCH_LANES]; 6]>,
 }
 
 impl ShapeVectorMatcher {
@@ -620,53 +632,48 @@ impl ShapeVectorMatcher {
     }
 
     pub fn new(active_alphabet: ShapeVectorAlphabetId, characters: &[CharacterEntry]) -> Self {
-        let mut tree = KdTree::<f32, 6>::new();
-        for (idx, entry) in characters.iter().enumerate() {
-            tree.add(&entry.vector, idx as u64);
-        }
-
+        assert!(!characters.is_empty(), "alphabet has no glyphs");
+        let blocks = characters
+            .chunks(MATCH_LANES)
+            .map(|entries| {
+                std::array::from_fn(|axis| {
+                    std::array::from_fn(|lane| {
+                        entries
+                            .get(lane)
+                            .map_or(f32::INFINITY, |entry| entry.vector[axis])
+                    })
+                })
+            })
+            .collect();
         Self {
             active_alphabet,
-            tree,
-            cache: LruCache::new(NonZeroUsize::new(8192).unwrap()),
-            entries: characters.to_vec(),
-            cache_hits: 0,
-            cache_misses: 0,
+            glyphs: characters.iter().map(|entry| entry.glyph).collect(),
+            blocks,
         }
     }
 
-    pub fn find_glyph_with_distance(&mut self, vector: [f32; 6]) -> (u8, f32) {
-        let key = quantize_to_key(&vector);
-        if let Some(&(glyph, distance)) = self.cache.get(&key) {
-            self.cache_hits += 1;
-            return (glyph, distance);
+    /// The nearest glyph and its squared distance. The first glyph wins ties.
+    pub fn find_glyph_with_distance(&self, vector: [f32; 6]) -> (u8, f32) {
+        let mut nearest = (0, f32::INFINITY);
+        for (block_index, block) in self.blocks.iter().enumerate() {
+            let mut distances = [0.0f32; MATCH_LANES];
+            for (components, value) in block.iter().zip(vector) {
+                for (distance, component) in distances.iter_mut().zip(components) {
+                    let difference = component - value;
+                    *distance += difference * difference;
+                }
+            }
+            for (lane, distance) in distances.into_iter().enumerate() {
+                if distance < nearest.1 {
+                    nearest = (block_index * MATCH_LANES + lane, distance);
+                }
+            }
         }
-
-        self.cache_misses += 1;
-        let nearest = self.tree.nearest_one::<SquaredEuclidean>(&vector);
-        let glyph = self.entries[nearest.item as usize].glyph;
-        let distance = nearest.distance;
-        self.cache.put(key, (glyph, distance));
-        (glyph, distance)
+        (self.glyphs[nearest.0], nearest.1)
     }
 
-    pub fn find_glyph(&mut self, vector: [f32; 6]) -> u8 {
+    pub fn find_glyph(&self, vector: [f32; 6]) -> u8 {
         self.find_glyph_with_distance(vector).0
-    }
-
-    pub fn cache_hit_rate(&self) -> f64 {
-        let total = self.cache_hits + self.cache_misses;
-        if total == 0 {
-            0.0
-        } else {
-            self.cache_hits as f64 / total as f64
-        }
-    }
-
-    pub fn clear_cache(&mut self) {
-        self.cache.clear();
-        self.cache_hits = 0;
-        self.cache_misses = 0;
     }
 
     pub fn active_alphabet(&self) -> ShapeVectorAlphabetId {
@@ -878,47 +885,9 @@ impl FrameSamples {
         }
     }
 
-    fn bilinear_rgb(&self, px: f32, py: f32) -> [f32; 3] {
-        let x = AxisTap::new(px, self.width);
-        let y = AxisTap::new(py, self.height);
-        let (fx, fy) = (x.fraction, y.fraction);
-        let at = |x: u32, y: u32| self.rgb[(y * self.width + x) as usize];
-        let lerp = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
-            [
-                a[0] * (1.0 - t) + b[0] * t,
-                a[1] * (1.0 - t) + b[1] * t,
-                a[2] * (1.0 - t) + b[2] * t,
-            ]
-        };
-        let top = lerp(at(x.lo, y.lo), at(x.hi, y.lo), fx);
-        let bottom = lerp(at(x.lo, y.hi), at(x.hi, y.hi), fx);
-        lerp(top, bottom, fy)
-    }
-
     fn lightness_row(&self, y: u32) -> &[f32] {
         let width = self.width as usize;
         &self.lightness[y as usize * width..][..width]
-    }
-}
-
-/// One axis of a bilinear tap: the two texels it blends and the blend fraction.
-#[derive(Debug, Clone, Copy)]
-struct AxisTap {
-    lo: u32,
-    hi: u32,
-    fraction: f32,
-}
-
-impl AxisTap {
-    fn new(position: f32, size: u32) -> Self {
-        let position = position.clamp(0.0, (size - 1) as f32);
-        // Truncation equals floor: the position is non-negative.
-        let lo = position as u32;
-        Self {
-            lo,
-            hi: (lo + 1).min(size - 1),
-            fraction: position - lo as f32,
-        }
     }
 }
 
@@ -931,18 +900,60 @@ fn glyph_ink(pixel: image::Rgba<u8>) -> f32 {
     if a > 0.0 { lum * a } else { lum }
 }
 
-/// Ink coverage of every runtime font pixel: `table[glyph][gy * WIDTH + gx]`.
-fn glyph_ink_table() -> &'static [[f32; RUNTIME_FONT_PIXELS]] {
-    static TABLE: OnceLock<Vec<[f32; RUNTIME_FONT_PIXELS]>> = OnceLock::new();
-    TABLE.get_or_init(|| {
+/// Least-squares system for the two colors of one glyph.
+///
+/// Font pixels are bilinear taps at fixed positions inside a cell, so everything
+/// except the texel colors is known in advance.
+struct GlyphColorFit {
+    ink_ink: f32,
+    ink_paper: f32,
+    paper_paper: f32,
+    /// `[(ink, paper)]` weights of the 3x3 texels from the cell's first sample.
+    texels: [[f32; 2]; 9],
+}
+
+impl GlyphColorFit {
+    fn new(ink_at: impl Fn(u32, u32) -> f32) -> Self {
+        let mut fit = Self {
+            ink_ink: 0.0,
+            ink_paper: 0.0,
+            paper_paper: 0.0,
+            texels: [[0.0; 2]; 9],
+        };
+        for gy in 0..RUNTIME_FONT_CHAR_HEIGHT {
+            for gx in 0..RUNTIME_FONT_CHAR_WIDTH {
+                let ink = ink_at(gx, gy);
+                let paper = 1.0 - ink;
+                fit.ink_ink += ink * ink;
+                fit.ink_paper += ink * paper;
+                fit.paper_paper += paper * paper;
+
+                let x = (gx as f32 + 0.5) / RUNTIME_FONT_CHAR_WIDTH as f32 * 2.0;
+                let y = (gy as f32 + 0.5) / RUNTIME_FONT_CHAR_HEIGHT as f32 * 2.0;
+                let (fx, fy) = (x.fract(), y.fract());
+                for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+                    for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                        let texel = &mut fit.texels[(y as usize + dy) * 3 + x as usize + dx];
+                        texel[0] += ink * wx * wy;
+                        texel[1] += paper * wx * wy;
+                    }
+                }
+            }
+        }
+        fit
+    }
+}
+
+/// [`GlyphColorFit`] of every glyph in the runtime font.
+fn glyph_color_fits() -> &'static [GlyphColorFit] {
+    static FITS: OnceLock<Vec<GlyphColorFit>> = OnceLock::new();
+    FITS.get_or_init(|| {
         let image = runtime_font_image();
         (0..256u32)
             .map(|glyph| {
                 let glyph_x = (glyph % 16) * RUNTIME_FONT_CHAR_WIDTH;
                 let glyph_y = (glyph / 16) * RUNTIME_FONT_CHAR_HEIGHT;
-                std::array::from_fn(|i| {
-                    let gx = i as u32 % RUNTIME_FONT_CHAR_WIDTH;
-                    let gy = i as u32 / RUNTIME_FONT_CHAR_WIDTH;
+                GlyphColorFit::new(|gx, gy| {
                     glyph_ink(*image.get_pixel(glyph_x + gx, glyph_y + gy)).clamp(0.0, 1.0)
                 })
             })
@@ -950,6 +961,7 @@ fn glyph_ink_table() -> &'static [[f32; RUNTIME_FONT_PIXELS]] {
     })
 }
 
+/// Foreground and background that make `glyph` look most like the cell's samples.
 pub fn optimize_glyph_colors(
     frame: &FrameSamples,
     cell_x: usize,
@@ -959,51 +971,32 @@ pub fn optimize_glyph_colors(
     if glyph == b' ' {
         return None;
     }
-
-    let ink_table = &glyph_ink_table()[glyph as usize];
-    let base_x = (2 + 2 * cell_x) as f32;
-    let base_y = (2 + 2 * cell_y) as f32;
-
-    let mut aa = 0.0f32;
-    let mut ab = 0.0f32;
-    let mut bb = 0.0f32;
-    let mut rhs_a = [0.0f32; 3];
-    let mut rhs_b = [0.0f32; 3];
-
-    for gy in 0..RUNTIME_FONT_CHAR_HEIGHT {
-        for gx in 0..RUNTIME_FONT_CHAR_WIDTH {
-            let ink = ink_table[(gy * RUNTIME_FONT_CHAR_WIDTH + gx) as usize];
-            let bg = 1.0 - ink;
-            let sample_x = base_x + ((gx as f32 + 0.5) / RUNTIME_FONT_CHAR_WIDTH as f32) * 2.0;
-            let sample_y = base_y + ((gy as f32 + 0.5) / RUNTIME_FONT_CHAR_HEIGHT as f32) * 2.0;
-            let src = frame.bilinear_rgb(sample_x, sample_y);
-
-            aa += ink * ink;
-            ab += ink * bg;
-            bb += bg * bg;
-
-            for channel in 0..3 {
-                rhs_a[channel] += ink * src[channel];
-                rhs_b[channel] += bg * src[channel];
-            }
-        }
-    }
-
-    let det = aa * bb - ab * ab;
+    let fit = &glyph_color_fits()[glyph as usize];
+    let det = fit.ink_ink * fit.paper_paper - fit.ink_paper * fit.ink_paper;
     if det.abs() < 1e-6 {
         return None;
     }
 
-    let mut fg = [0u8; 3];
-    let mut bk = [0u8; 3];
-    for channel in 0..3 {
-        let fg_value = (rhs_a[channel] * bb - rhs_b[channel] * ab) / det;
-        let bk_value = (aa * rhs_b[channel] - ab * rhs_a[channel]) / det;
-        fg[channel] = fg_value.clamp(0.0, 255.0).round() as u8;
-        bk[channel] = bk_value.clamp(0.0, 255.0).round() as u8;
+    let mut ink = [0.0f32; 3];
+    let mut paper = [0.0f32; 3];
+    let corner = (2 + 2 * cell_y) * frame.width as usize + 2 + 2 * cell_x;
+    for (row, weights) in fit.texels.chunks_exact(3).enumerate() {
+        let colors = &frame.rgb[corner + row * frame.width as usize..][..3];
+        for (color, [ink_weight, paper_weight]) in colors.iter().zip(weights) {
+            for channel in 0..3 {
+                ink[channel] += ink_weight * color[channel];
+                paper[channel] += paper_weight * color[channel];
+            }
+        }
     }
 
-    Some((fg, bk))
+    let to_u8 = |value: f32| (value / det).clamp(0.0, 255.0).round() as u8;
+    let solve_ink = |i: usize| ink[i] * fit.paper_paper - paper[i] * fit.ink_paper;
+    let solve_paper = |i: usize| fit.ink_ink * paper[i] - fit.ink_paper * ink[i];
+    Some((
+        std::array::from_fn(|i| to_u8(solve_ink(i))),
+        std::array::from_fn(|i| to_u8(solve_paper(i))),
+    ))
 }
 
 /// Golden-angle spiral offsets of the taps inside one sampling circle.
@@ -1022,70 +1015,103 @@ fn circle_taps(circle_radius: f32, quality: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
-/// Samples the average lightness inside sampling circles for whole cell rows.
+/// Averages lightness inside sampling circles for whole cell rows.
 ///
-/// Horizontal tap positions depend only on the column, so they are tabulated once.
+/// Cells are two samples apart, so a tap hits the same bilinear position in every
+/// cell. All taps of a circle therefore add up to one small kernel of texel weights.
 struct CircleSampler {
-    points: Vec<SamplingPoint>,
-    taps: Vec<[f32; 2]>,
+    kernels: Vec<Vec<KernelTexel>>,
     columns: usize,
-    /// `[(point * taps + tap) * columns + column]`
-    x_taps: Vec<AxisTap>,
+    /// Furthest kernel column from the cell origin, in samples.
+    reach: usize,
+}
+
+/// Weight of the texel at `(dx, dy)` from a cell's first sample.
+struct KernelTexel {
+    dx: i32,
+    dy: i32,
+    weight: f32,
 }
 
 impl CircleSampler {
-    fn new(
-        points: Vec<SamplingPoint>,
-        taps: Vec<[f32; 2]>,
-        columns: usize,
-        frame_width: u32,
-    ) -> Self {
-        let mut x_taps = Vec::with_capacity(points.len() * taps.len() * columns);
-        for point in &points {
-            for [dx, _] in &taps {
-                x_taps.extend((0..columns).map(|cell_x| {
-                    let center_x = (2 + 2 * cell_x) as f32 + point.x * 2.0;
-                    AxisTap::new(center_x + dx, frame_width)
-                }));
-            }
-        }
+    fn new(points: &[SamplingPoint], taps: &[[f32; 2]], columns: usize) -> Self {
+        let kernels: Vec<_> = points
+            .iter()
+            .map(|point| circle_kernel(point, taps))
+            .collect();
+        let reach = kernels
+            .iter()
+            .flatten()
+            .map(|texel| texel.dx.unsigned_abs() as usize)
+            .max()
+            .unwrap_or(0);
         Self {
-            points,
-            taps,
+            kernels,
             columns,
-            x_taps,
+            reach,
         }
     }
 
     /// Averages for cell row `cell_y`, laid out as `[point * columns + column]`.
     fn sample_row(&self, frame: &FrameSamples, cell_y: usize) -> Vec<f32> {
-        let mut averages = vec![0.0f32; self.points.len() * self.columns];
-        let mut x_taps = self.x_taps.chunks_exact(self.columns);
-        for (point, totals) in self
-            .points
+        let mut averages = vec![0.0f32; self.kernels.len() * self.columns];
+        let mut rows: BTreeMap<i32, [Vec<f32>; 2]> = BTreeMap::new();
+        for (kernel, totals) in self
+            .kernels
             .iter()
             .zip(averages.chunks_exact_mut(self.columns))
         {
-            let center_y = (2 + 2 * cell_y) as f32 + point.y * 2.0;
-            for ([_, dy], x_taps) in self.taps.iter().zip(&mut x_taps) {
-                let y = AxisTap::new(center_y + dy, frame.height);
-                let (top, bottom) = (frame.lightness_row(y.lo), frame.lightness_row(y.hi));
-                let fy = y.fraction;
-                for (total, x) in totals.iter_mut().zip(x_taps) {
-                    let (lo, hi, fx) = (x.lo as usize, x.hi as usize, x.fraction);
-                    *total += (top[lo] * (1.0 - fx) * (1.0 - fy)
-                        + top[hi] * fx * (1.0 - fy)
-                        + bottom[lo] * (1.0 - fx) * fy
-                        + bottom[hi] * fx * fy)
-                        .clamp(0.0, 1.0);
+            for texel in kernel {
+                let row = rows.entry(texel.dy).or_insert_with(|| {
+                    let y = (2 + 2 * cell_y as i32 + texel.dy).clamp(0, frame.height as i32 - 1);
+                    self.split_columns(frame.lightness_row(y as u32))
+                });
+                let start = (texel.dx + self.reach as i32) as usize;
+                let values = &row[start % 2][start / 2..][..self.columns];
+                for (total, value) in totals.iter_mut().zip(values) {
+                    *total += texel.weight * value;
                 }
             }
             for total in totals {
-                *total /= self.taps.len() as f32;
+                *total = total.min(1.0);
             }
         }
         averages
     }
+
+    /// Split a texel row by parity, so that one texel of every cell is contiguous.
+    ///
+    /// Element `c` of half `p` is texel `2 + 2 * c + p - reach`, clamped to the row.
+    fn split_columns(&self, row: &[f32]) -> [Vec<f32>; 2] {
+        let last = row.len() as i32 - 1;
+        std::array::from_fn(|parity| {
+            (0..self.columns + self.reach + 1)
+                .map(|column| {
+                    let x = (2 + 2 * column + parity) as i32 - self.reach as i32;
+                    row[x.clamp(0, last) as usize]
+                })
+                .collect()
+        })
+    }
+}
+
+/// Sum of the bilinear weights of all taps around `point`, divided by their number.
+fn circle_kernel(point: &SamplingPoint, taps: &[[f32; 2]]) -> Vec<KernelTexel> {
+    let mut weights = BTreeMap::new();
+    for [tap_x, tap_y] in taps {
+        let (x, y) = (point.x * 2.0 + tap_x, point.y * 2.0 + tap_y);
+        let (fx, fy) = (x - x.floor(), y - y.floor());
+        for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+            for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                let texel = (y.floor() as i32 + dy, x.floor() as i32 + dx);
+                *weights.entry(texel).or_insert(0.0) += wx * wy / taps.len() as f32;
+            }
+        }
+    }
+    weights
+        .into_iter()
+        .map(|((dy, dx), weight)| KernelTexel { dx, dy, weight })
+        .collect()
 }
 
 pub fn sample_cell_vector(
@@ -1097,28 +1123,21 @@ pub fn sample_cell_vector(
     let alphabet = default_alphabet();
     let columns = cell_x + 1;
     let row = CircleSampler::new(
-        alphabet.sampling_points.to_vec(),
-        circle_taps(alphabet.circle_radius, DEFAULT_SAMPLING_QUALITY),
+        &alphabet.sampling_points,
+        &circle_taps(alphabet.circle_radius, DEFAULT_SAMPLING_QUALITY),
         columns,
-        buffer.width,
     )
     .sample_row(&FrameSamples::new(buffer, materials), cell_y);
     std::array::from_fn(|point| row[point * columns + cell_x])
 }
 
-/// What the shape-vector pass sees in one cell, before glyph matching.
-#[derive(Debug, Clone, Copy)]
-pub enum CellShape {
-    Skipped(ShapeVectorSkipReason),
-    Vector([f32; 6]),
-}
-
-/// Computes [`CellShape`]s. Pure and `Sync`, so cells can be analyzed in parallel.
+/// Picks glyphs from sampled cell shapes. Pure and `Sync`, so rows can run in parallel.
 pub struct ShapeVectorAnalyzer<'a> {
     buffer: &'a SampleBuffer,
     frame: &'a FrameSamples,
     alphabet: &'a ShapeVectorAlphabetData,
     config: &'a ShapeVectorConfig,
+    matcher: &'a ShapeVectorMatcher,
     water_z: f32,
     /// Samples the 6 internal points, then the external ones if they are in use.
     sampler: CircleSampler,
@@ -1130,6 +1149,7 @@ impl<'a> ShapeVectorAnalyzer<'a> {
         frame: &'a FrameSamples,
         alphabet: &'a ShapeVectorAlphabetData,
         config: &'a ShapeVectorConfig,
+        matcher: &'a ShapeVectorMatcher,
         water_z: f32,
     ) -> Self {
         let mut points = alphabet.sampling_points.to_vec();
@@ -1141,12 +1161,12 @@ impl<'a> ShapeVectorAnalyzer<'a> {
             frame,
             alphabet,
             config,
+            matcher,
             water_z,
             sampler: CircleSampler::new(
-                points,
-                circle_taps(alphabet.circle_radius, config.sampling_quality),
+                &points,
+                &circle_taps(alphabet.circle_radius, config.sampling_quality),
                 (buffer.width as usize - 4) / 2,
-                buffer.width,
             ),
         }
     }
@@ -1155,18 +1175,18 @@ impl<'a> ShapeVectorAnalyzer<'a> {
     pub fn analyze_row(
         &self,
         cell_y: usize,
-        out: &mut [Option<CellShape>],
+        out: &mut [ShapeVectorDecision],
         skip: impl Fn(usize) -> bool,
     ) {
         let lightness = self.sampler.sample_row(self.frame, cell_y);
         for (cell_x, out) in out.iter_mut().enumerate() {
             if !skip(cell_x) {
-                *out = Some(self.analyze_cell(cell_x, cell_y, &lightness));
+                *out = self.analyze_cell(cell_x, cell_y, &lightness);
             }
         }
     }
 
-    fn analyze_cell(&self, cell_x: usize, cell_y: usize, lightness: &[f32]) -> CellShape {
+    fn analyze_cell(&self, cell_x: usize, cell_y: usize, lightness: &[f32]) -> ShapeVectorDecision {
         let sx = (2 + 2 * cell_x) as u32;
         let sy = (2 + 2 * cell_y) as u32;
 
@@ -1180,13 +1200,13 @@ impl<'a> ShapeVectorAnalyzer<'a> {
             .iter()
             .all(|&height| height <= crate::render::sample_buffer::Sample::CLEAR_HEIGHT)
         {
-            return CellShape::Skipped(ShapeVectorSkipReason::Clear);
+            return ShapeVectorDecision::skipped(ShapeVectorSkipReason::Clear, None);
         }
 
         if self.water_z > f32::NEG_INFINITY
             && heights.iter().copied().fold(f32::NEG_INFINITY, f32::max) < self.water_z
         {
-            return CellShape::Skipped(ShapeVectorSkipReason::Underwater);
+            return ShapeVectorDecision::skipped(ShapeVectorSkipReason::Underwater, None);
         }
 
         let mut at_cell = lightness.iter().skip(cell_x).step_by(self.sampler.columns);
@@ -1205,38 +1225,45 @@ impl<'a> ShapeVectorAnalyzer<'a> {
         if self.config.enable_global_crunch {
             crunch_vector(&mut vector, self.config.global_crunch_exponent);
         }
-        CellShape::Vector(vector)
+        self.match_vector(vector)
     }
-}
 
-/// Match an analyzed cell to a glyph.
-///
-/// Must be called in row-major cell order: the matcher's LRU cache returns the
-/// result of the first vector seen in each quantization bucket.
-pub fn match_cell_shape(
-    matcher: &mut ShapeVectorMatcher,
-    config: &ShapeVectorConfig,
-    shape: CellShape,
-) -> ShapeVectorDecision {
-    let vector = match shape {
-        CellShape::Skipped(reason) => return ShapeVectorDecision::skipped(reason, None),
-        CellShape::Vector(vector) => vector,
-    };
-    let effective_threshold = effective_distance_threshold(
-        config.distance_threshold,
-        vector_contrast(&vector),
-        config.contrast_adaptive_threshold_boost,
-        config.enable_contrast_adaptive_threshold,
-    );
-    let (glyph, distance) = matcher.find_glyph_with_distance(vector);
-    if distance > effective_threshold {
-        return ShapeVectorDecision::threshold_rejected(glyph, distance);
+    fn match_vector(&self, vector: [f32; 6]) -> ShapeVectorDecision {
+        let effective_threshold = effective_distance_threshold(
+            self.config.distance_threshold,
+            vector_contrast(&vector),
+            self.config.contrast_adaptive_threshold_boost,
+            self.config.enable_contrast_adaptive_threshold,
+        );
+        let (glyph, distance) = self.matcher.find_glyph_with_distance(vector);
+        if distance > effective_threshold {
+            return ShapeVectorDecision::threshold_rejected(glyph, distance);
+        }
+        ShapeVectorDecision::accepted(glyph, distance)
     }
-    ShapeVectorDecision::accepted(glyph, distance)
 }
 
 #[cfg(test)]
 mod tests {
+    /// One axis of a clamped bilinear tap: the two texels it blends and the fraction.
+    struct AxisTap {
+        lo: u32,
+        hi: u32,
+        fraction: f32,
+    }
+
+    impl AxisTap {
+        fn new(position: f32, size: u32) -> Self {
+            let position = position.clamp(0.0, (size - 1) as f32);
+            let lo = position as u32;
+            Self {
+                lo,
+                hi: (lo + 1).min(size - 1),
+                fraction: position - lo as f32,
+            }
+        }
+    }
+
     use super::*;
     use crate::render::material::test_materials;
     use crate::render::sample_buffer::{Sample, spare_bits as sb};
@@ -1249,19 +1276,6 @@ mod tests {
         assert_eq!(alphabet.external_points.len(), 10);
         assert_eq!(alphabet.affects_mapping.len(), 6);
         assert!((alphabet.circle_radius - 0.28125).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_quantize_to_key_deterministic() {
-        let v = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
-        assert_eq!(quantize_to_key(&v), quantize_to_key(&v));
-    }
-
-    #[test]
-    fn test_quantize_to_key_distinct() {
-        let v1 = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
-        let v2 = [0.6, 0.5, 0.4, 0.3, 0.2, 0.1];
-        assert_ne!(quantize_to_key(&v1), quantize_to_key(&v2));
     }
 
     #[test]
@@ -1278,37 +1292,57 @@ mod tests {
 
     #[test]
     fn test_find_glyph_returns_valid_cp437() {
-        let mut matcher = ShapeVectorMatcher::new_default();
+        let matcher = ShapeVectorMatcher::new_default();
         let glyph = matcher.find_glyph([0.1, 0.1, 0.3, 0.3, 0.05, 0.05]);
         assert!((0x20..=0x7E).contains(&glyph));
     }
 
     #[test]
-    fn test_cache_hit() {
-        let mut matcher = ShapeVectorMatcher::new_default();
-        let v = [0.1, 0.2, 0.3, 0.4, 0.05, 0.05];
-        let g1 = matcher.find_glyph(v);
-        let g2 = matcher.find_glyph(v);
-        assert_eq!(g1, g2);
-        assert_eq!(matcher.cache_hits, 1);
-        assert_eq!(matcher.cache_misses, 1);
+    fn matcher_finds_the_nearest_glyph_of_the_whole_alphabet() {
+        let entries = &default_alphabet().entries;
+        // 95 glyphs do not fill the last block, so its padding is covered too.
+        assert_ne!(entries.len() % MATCH_LANES, 0);
+        let matcher = ShapeVectorMatcher::new_default();
+        let squared = |a: &[f32; 6], b: &[f32; 6]| -> f32 {
+            a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum()
+        };
+        for i in 0..4096u32 {
+            let vector = std::array::from_fn(|axis| ((i >> (2 * axis)) % 4) as f32 / 3.0);
+            let (glyph, distance) = matcher.find_glyph_with_distance(vector);
+            let best = entries
+                .iter()
+                .map(|entry| squared(&entry.vector, &vector))
+                .fold(f32::INFINITY, f32::min);
+            assert!((distance - best).abs() < 1e-6, "{vector:?}");
+            let chosen = entries.iter().find(|entry| entry.glyph == glyph).unwrap();
+            assert!((squared(&chosen.vector, &vector) - best).abs() < 1e-6);
+        }
     }
 
     #[test]
-    fn test_cache_bounded() {
-        let mut matcher = ShapeVectorMatcher::new_default();
-        for i in 0..8193u32 {
-            let v = [
-                (i % 32) as f32 / 32.0,
-                ((i / 32) % 32) as f32 / 32.0,
-                ((i / 1024) % 32) as f32 / 32.0,
-                0.0,
-                0.0,
-                0.0,
-            ];
-            matcher.find_glyph(v);
+    fn color_fit_reproduces_a_cell_drawn_with_the_glyph() {
+        let mut buf = SampleBuffer::new(4, 4);
+        let materials = test_materials();
+        let mesh = |visual| Sample {
+            visual,
+            diffuse: 255,
+            spare: sb::MESH_FLAG,
+            height: 50.0,
+        };
+        // A uniform cell must fit to its own color, whatever the glyph.
+        buf.samples.fill(mesh(0b00000_11111_00000));
+        let frame = FrameSamples::new(&buf, &materials);
+        for glyph in [b'#', b'/', b'.'] {
+            let (fg, bk) = optimize_glyph_colors(&frame, 1, 1, glyph).unwrap();
+            assert_eq!((fg, bk), ([0, 255, 0], [0, 255, 0]), "{}", glyph as char);
         }
-        assert_eq!(matcher.cache.len(), 8192);
+        // '_' has its ink at the end of the cell: that is where the bright row goes.
+        for x in 0..buf.width {
+            *buf.sample_at_mut(x, 6) = mesh(0b11111_00000_00000);
+        }
+        let frame = FrameSamples::new(&buf, &materials);
+        let (fg, bk) = optimize_glyph_colors(&frame, 1, 1, b'_').unwrap();
+        assert!(fg[2] > bk[2] && fg[1] < bk[1], "fg {fg:?}, bk {bk:?}");
     }
 
     #[test]
@@ -1317,7 +1351,7 @@ mod tests {
             glyph: b'X',
             vector: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
         }];
-        let mut matcher = ShapeVectorMatcher::new(ShapeVectorAlphabetId::Default, &entries);
+        let matcher = ShapeVectorMatcher::new(ShapeVectorAlphabetId::Default, &entries);
         let (glyph, dist) = matcher.find_glyph_with_distance([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
         assert_eq!(glyph, b'X');
         assert!(dist < 1e-10);
@@ -1337,6 +1371,20 @@ mod tests {
     }
 
     #[test]
+    fn fast_powf_matches_powf() {
+        for exponent in [0.0, 0.5, 1.0, 2.5, 3.3, 6.0, 7.0, 12.5, 40.0] {
+            for i in 0..=100 {
+                let x = i as f32 / 100.0;
+                let (fast, exact) = (fast_powf(x, exponent), x.powf(exponent));
+                assert!(
+                    (fast - exact).abs() < 1e-6,
+                    "{x}^{exponent}: {fast} != {exact}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn test_crunch_vector_preserves_max() {
         let mut v = [0.1, 0.3, 0.2, 0.4, 0.15, 0.05];
         let max_before = v.iter().copied().fold(0.0f32, f32::max);
@@ -1352,6 +1400,57 @@ mod tests {
         let mapping = default_alphabet().affects_mapping.clone();
         directional_crunch_vector(&mut v, &external, &mapping, 7.0);
         assert!(v.iter().all(|&c| c < 0.2));
+    }
+
+    #[test]
+    fn circle_kernels_equal_the_average_of_all_taps() {
+        let (width, height) = (24u32, 16u32);
+        let mut buf = SampleBuffer::new((width - 4) / 2, (height - 4) / 2);
+        assert_eq!((buf.width, buf.height), (width, height));
+        for (i, sample) in buf.samples.iter_mut().enumerate() {
+            *sample = Sample {
+                visual: (i * 7919 % 32768) as u16,
+                diffuse: (i * 31 % 256) as u8,
+                spare: sb::MESH_FLAG,
+                height: 50.0,
+            };
+        }
+        let frame = FrameSamples::new(&buf, &test_materials());
+        let alphabet = default_alphabet();
+        let mut points = alphabet.sampling_points.to_vec();
+        points.extend(&alphabet.external_points);
+
+        for quality in [1, 3, 8, 32] {
+            let taps = circle_taps(alphabet.circle_radius, quality);
+            let sampler = CircleSampler::new(&points, &taps, 10);
+            // Every cell row, so that taps past each edge are covered.
+            for cell_y in 0..6 {
+                let row = sampler.sample_row(&frame, cell_y);
+                for (i, average) in row.iter().enumerate() {
+                    let (point, cell_x) = (&points[i / 10], i % 10);
+                    let tap_sum: f32 = taps
+                        .iter()
+                        .map(|[dx, dy]| {
+                            let at = |cell: usize, offset: f32| (2 + 2 * cell) as f32 + offset;
+                            let x = AxisTap::new(at(cell_x, point.x * 2.0 + dx), width);
+                            let y = AxisTap::new(at(cell_y, point.y * 2.0 + dy), height);
+                            let texel = |x: u32, y: u32| frame.lightness_row(y)[x as usize];
+                            let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+                            mix(
+                                mix(texel(x.lo, y.lo), texel(x.hi, y.lo), x.fraction),
+                                mix(texel(x.lo, y.hi), texel(x.hi, y.hi), x.fraction),
+                                y.fraction,
+                            )
+                        })
+                        .sum();
+                    let expected = tap_sum / taps.len() as f32;
+                    assert!(
+                        (average - expected).abs() < 1e-5,
+                        "quality {quality}, cell ({cell_x}, {cell_y}): {average} != {expected}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1386,14 +1485,12 @@ mod tests {
             ..Default::default()
         };
         let frame = FrameSamples::new(buf, &test_materials());
-        let analyzer = ShapeVectorAnalyzer::new(buf, &frame, default_alphabet(), &config, water_z);
-        let mut shapes = [None; 4];
-        analyzer.analyze_row(0, &mut shapes, |_| false);
-        match_cell_shape(
-            &mut ShapeVectorMatcher::new_default(),
-            &config,
-            shapes[0].unwrap(),
-        )
+        let matcher = ShapeVectorMatcher::new_default();
+        let analyzer =
+            ShapeVectorAnalyzer::new(buf, &frame, default_alphabet(), &config, &matcher, water_z);
+        let mut decisions = [ShapeVectorDecision::resolve_fallback(); 4];
+        analyzer.analyze_row(0, &mut decisions, |_| false);
+        decisions[0]
     }
 
     #[test]

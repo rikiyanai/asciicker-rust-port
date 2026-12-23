@@ -175,8 +175,6 @@ fn main() {
                 continue;
             }
             world.resource_mut::<ShapeVectorConfig>().mode = mode;
-            // Glyph cache contents affect output, so start every row cold.
-            world.resource_mut::<ShapeVectorMatcher>().clear_cache();
 
             // Warm-up orbit doubles as the output-hash orbit.
             let mut hash = 0xcbf2_9ce4_8422_2325;
