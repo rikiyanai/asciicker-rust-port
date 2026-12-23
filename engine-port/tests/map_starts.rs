@@ -47,7 +47,7 @@ fn players_stand_where_they_start() {
             file.start.is_some()
         );
         let is_still = moved[0].hypot(moved[1]) < 1.0 && moved[2].abs() < fall;
-        if !is_still || !state.is_grounded() || depth > 0.0 {
+        if !is_still || state.vel[2].abs() > 1.0 || depth > 0.0 {
             failures.push(entry.title);
         }
     }

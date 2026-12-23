@@ -141,6 +141,7 @@ pub(super) fn describe_situation(
         let target_in_reach = client.world().actors().any(|actor| {
             let state = &actor.state;
             actor.id != me.id
+                && !client.world().is_companion(actor.id)
                 && state.state_flags & snapshot_state::ALIVE != 0
                 && is_in_reach(swung, me.state.pos, actor.id, state.pos)
         });

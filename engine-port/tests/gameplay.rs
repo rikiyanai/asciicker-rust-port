@@ -11,7 +11,7 @@ use asciicker_engine::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::{InputPlugin, Intent};
+use asciicker_engine::input::{InputPlugin, Intent, Situation};
 use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
@@ -21,7 +21,7 @@ use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::session::{Game, SessionPlugin};
-use asciicker_engine::settings::Settings;
+use asciicker_engine::settings::{Settings, SettingsPlugin};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::ui::data::{
@@ -42,6 +42,7 @@ use bevy::window::WindowEvent;
 
 const GROUND: f32 = 100.0;
 const SWORD: u16 = 409;
+const CROSSBOW: u16 = 417;
 const BLOCK: u16 = 420;
 
 /// A player at the keyboard.
@@ -132,6 +133,7 @@ impl Player {
                 ActorsPlugin,
                 GamePlugin,
                 SessionPlugin,
+                SettingsPlugin { is_saved: false },
             ));
         let mut player = Self(app);
         player.0.update();
@@ -329,6 +331,23 @@ fn a_player_wins_who_swings_when_an_enemy_comes_near() {
             player.release(KeyCode::KeyR);
         }
     }));
+}
+
+/// Nobody hits companions, and swinging at them would leave no time for enemies.
+#[test]
+fn the_companion_is_no_target() {
+    let map = meadow(vec![item(CROSSBOW, 0.0, 5.0)], Vec::new());
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.wait("take the crossbow", 10, |player| {
+        player.owns("crossbow", true)
+    });
+    player.play(30);
+    let near = &player.get::<RemoteActors>().0;
+    let companion = near.iter().find(|actor| actor.kind == ActorKind::Creature);
+    let [x, y, _] = companion.expect("a companion").pos;
+    assert!(player.distance([x, y]) < 14.0, "the crossbow reaches it");
+    assert!(!player.get::<Situation>().target_in_reach);
 }
 
 #[test]

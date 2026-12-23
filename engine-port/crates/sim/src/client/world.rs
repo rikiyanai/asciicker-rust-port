@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::smoothing::{LocalTrack, Pose, RemoteTrack, distance_squared};
+use crate::catalog::profile_id;
 use crate::protocol::{
     Appearance, ItemChange, NOBODY, PlayerJoined, Snapshot, SnapshotEntity, appearance_type,
     combat, item_change, life, locomotion, mount, presentation, snapshot_state, snapshot_type,
@@ -64,6 +65,12 @@ impl WorldView {
     /// Whether the id belongs to a player and not to a creature.
     pub fn is_player(&self, id: u16) -> bool {
         id < self.max_players
+    }
+
+    /// Whether the id belongs to somebody's companion, whom nobody can hit.
+    pub fn is_companion(&self, id: u16) -> bool {
+        let look = self.appearance(id);
+        !self.is_player(id) && look.is_some_and(|look| look.profile == profile_id::GROMIT)
     }
 
     /// Players have names, creatures have none.
