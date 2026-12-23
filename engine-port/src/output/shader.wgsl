@@ -20,6 +20,7 @@
 struct Uniforms {
     font_width: u32,
     font_height: u32,
+    origin: vec2<u32>,
 }
 
 @group(1) @binding(0) var<uniform> uniforms: Uniforms;
@@ -27,7 +28,7 @@ struct Uniforms {
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // Pixel center adjustment (Bevy positions are at pixel center, offset by 0.5)
-    let p = vec2<f32>(pos.x - 0.5, pos.y - 0.5);
+    let p = vec2<i32>(pos.xy - 0.5) - vec2<i32>(uniforms.origin);
 
     let fw = i32(uniforms.font_width);
     let fh = i32(uniforms.font_height);
@@ -36,11 +37,14 @@ fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // Y-flip: the CPU rasterizer's sample buffer uses y-up convention
     // (matching C++ render.cpp), but WebGPU screen has y=0 at top.
     // Flip the grid lookup so higher world-z appears higher on screen.
-    let grid_h = i32(textureDimensions(t_fore).y);
-    let cp = vec2<i32>(i32(p.x) / fw, grid_h - 1 - i32(p.y) / fh);
+    let grid = vec2<i32>(textureDimensions(t_fore));
+    if any(p < vec2<i32>(0)) || any(p >= grid * vec2<i32>(fw, fh)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let cp = vec2<i32>(p.x / fw, grid.y - 1 - p.y / fh);
 
     // Local pixel coordinates within the cell
-    let lp = vec2<i32>(i32(p.x) % fw, i32(p.y) % fh);
+    let lp = vec2<i32>(p.x % fw, p.y % fh);
 
     // Load cell data from the per-cell textures
     let fore = textureLoad(t_fore, cp, 0);
