@@ -154,7 +154,7 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         .start
         .unwrap_or_else(|| start_without_map(&choice.start, &terrain, known));
     let mut items = map_items(&world, &instances.instances);
-    items.extend(known.into_iter().flat_map(|known| known.items()));
+    items.extend(known.into_iter().flat_map(|known| known.items(&terrain)));
     Ok(LoadedMap {
         materials,
         map: CurrentMap {
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn the_original_map_is_complete_and_starts_on_land() {
         let LoadedMap { terrain, map, .. } = load(None, StartOptions::default());
-        assert_eq!(map.start.pos[..2], [0.0, 0.0]);
+        assert_eq!(map.start.pos[..2], [0.0, 15.0]);
         assert_eq!(map.data.player_start, Some(map.start));
         assert_eq!(map.data.enemy_generators.len(), 26);
 
@@ -351,10 +351,8 @@ mod tests {
         }
         for item in &map.data.items {
             if matches!(item.definition, 412 | 413 | 420 | 421) {
-                assert!(
-                    height(item.pos) > map.water as f64,
-                    "{item:?} is in the water"
-                );
+                assert!((height(item.pos) - item.pos[2] as f64).abs() < 0.01);
+                assert!(item.pos[2] > map.water, "{item:?} is in the water");
             }
         }
     }

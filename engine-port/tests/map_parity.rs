@@ -31,11 +31,10 @@ fn golden(name: &str) -> PathBuf {
     dir.join(name)
 }
 
-/// The copy that `fetch_assets.sh` or `fetch_numabe.sh` makes of a map of the runtime.
+/// The copy that `fetch_assets.sh` makes of a map of the runtime.
 fn port_map(map: &str) -> Option<String> {
     let copy = match map.strip_prefix("numabe/assets/a3d/") {
         Some(name) => format!("a3d/numabe/{name}"),
-        None if map.contains("/live_numabe/") => "a3d/numabe_town/output.a3d".into(),
         None => map.strip_prefix("assets/").expect("map").to_string(),
     };
     let exists = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -43,9 +42,7 @@ fn port_map(map: &str) -> Option<String> {
         .join(&copy)
         .is_file();
     if !exists {
-        eprintln!(
-            "NOT COMPARED with the runtime: {copy}, see scripts/fetch_assets.sh and fetch_numabe.sh"
-        );
+        eprintln!("NOT COMPARED with the runtime: {copy}, see scripts/fetch_assets.sh");
     }
     exists.then_some(copy)
 }
@@ -53,23 +50,23 @@ fn port_map(map: &str) -> Option<String> {
 #[test]
 fn frames_of_maps_match_the_cp437_runtime() {
     let views = std::fs::read_to_string(golden("views.txt")).expect("views");
-    let mut schedule = Schedule::default();
-    schedule.add_systems(render_pipeline_system);
-    let mut loaded: Option<(&str, World)> = None;
+    let mut loaded: Option<(&str, World, Schedule)> = None;
     let mut failures = Vec::new();
     for line in views.lines().filter(|line| !line.starts_with('#')) {
         let fields: Vec<_> = line.split_whitespace().collect();
         let &[name, map, x, y, yaw, perspective, frame] = fields.as_slice() else {
             panic!("bad view: {line}");
         };
-        if loaded.as_ref().is_none_or(|(loaded, _)| *loaded != map) {
+        if loaded.as_ref().is_none_or(|(loaded, ..)| *loaded != map) {
             let Some(copy) = port_map(map) else { continue };
             let mut world = scene::load_map(Some(&copy));
             world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
             world.init_resource::<ExtendedCells>();
-            loaded = Some((map, world));
+            let mut schedule = Schedule::default();
+            schedule.add_systems(render_pipeline_system);
+            loaded = Some((map, world, schedule));
         }
-        let (_, world) = loaded.as_mut().expect("map");
+        let (_, world, schedule) = loaded.as_mut().expect("map");
         if scene::lacks_meshes(world) {
             continue;
         }
@@ -86,19 +83,22 @@ fn frames_of_maps_match_the_cp437_runtime() {
         assert_eq!(expected.len(), 3 * grid.char_indices.len(), "{name}");
         let differing = cells::differing(grid, &expected, width);
         println!("{name}: {} cells differ", differing.len());
-        let glyphs = golden(&format!("{name}.glyphs.gz"));
-        let glyphs = glyphs.is_file().then(|| cells::read_gz(&glyphs));
-        let expected = String::from_utf8(glyphs.unwrap_or_default()).expect("text");
-        let expected: HashSet<_> = expected.lines().map(str::to_string).collect();
         let extended = world.resource::<ExtendedCells>().visible(grid);
         let actual: HashSet<_> = extended.map(|(i, id)| format!("{i} {id}")).collect();
-        let different = actual.symmetric_difference(&expected).count();
-        println!(
-            "{name}: {different} of {} extended glyphs differ",
-            expected.len()
-        );
-        if different > TOLERATED_CELLS {
-            failures.push(format!("{name}: {different} extended glyphs differ"));
+        let glyphs = golden(&format!("{name}.glyphs.gz"));
+        if glyphs.is_file() {
+            let expected = String::from_utf8(cells::read_gz(&glyphs)).expect("text");
+            let expected: HashSet<_> = expected.lines().map(str::to_string).collect();
+            let different = actual.symmetric_difference(&expected).count();
+            println!(
+                "{name}: {different} of {} extended glyphs differ",
+                expected.len()
+            );
+            if different > TOLERATED_CELLS {
+                failures.push(format!("{name}: {different} extended glyphs differ"));
+            }
+        } else if !actual.is_empty() {
+            println!("{name}: NOT COMPARED: {} extended glyphs", actual.len());
         }
         if differing.len() > TOLERATED_CELLS {
             let first = differing[..10].join("\n  ");

@@ -16,6 +16,7 @@ pub fn read_gz(path: &Path) -> Vec<u8> {
 }
 
 /// Descriptions of the cells that look different.
+#[allow(dead_code)]
 pub fn differing(grid: &AsciiCellGrid, expected: &[u8], width: usize) -> Vec<String> {
     let rgb = |index: u8| XTERM_256_PALETTE[index as usize];
     let mut differing = Vec::new();
