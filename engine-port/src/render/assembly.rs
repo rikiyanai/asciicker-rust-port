@@ -21,6 +21,7 @@ use crate::render::material::{MatCell as RenderMatCell, Material};
 use crate::terrain::RuntimeTerrain;
 use crate::terrain::shadow::{default_light_dir, update_terrain_dark};
 use crate::world::RuntimeWorld;
+use crate::world::instance::RuntimeInstance;
 
 // ---------------------------------------------------------------------------
 // Resources
@@ -88,7 +89,7 @@ pub fn a3d_assembly_system(
     mut runtime_world: ResMut<RuntimeWorld>,
     asset_server: Res<AssetServer>,
     _akm_assets: Res<Assets<AkmMesh>>,
-    mesh_registry: ResMut<MeshRegistry>,
+    mut mesh_registry: ResMut<MeshRegistry>,
 ) {
     // Guard 1: already assembled
     if assembly.assembled {
@@ -133,6 +134,19 @@ pub fn a3d_assembly_system(
     // (b) Build RuntimeWorld
     let built_world = RuntimeWorld::build_from_parsed(world, Some(&asset_server));
     let instance_count = built_world.instances.len();
+    for instance in &built_world.instances {
+        if let RuntimeInstance::Mesh {
+            mesh_id,
+            mesh_handle,
+            ..
+        } = instance
+        {
+            mesh_registry
+                .meshes
+                .entry(mesh_id.clone())
+                .or_insert_with(|| mesh_handle.clone());
+        }
+    }
     *runtime_world = built_world;
 
     // (c) Extract MaterialTable and insert as standalone Resource
@@ -155,29 +169,42 @@ pub fn a3d_assembly_system(
 /// System that polls pending AKM mesh handles and transfers loaded data
 /// into `MeshRegistry.loaded` for the render pipeline to consume.
 ///
-/// Runs each frame until all meshes are loaded. Once `meshes` (pending) is
-/// empty, all queued meshes have been transferred to `loaded`.
-pub fn poll_akm_meshes(mut mesh_registry: ResMut<MeshRegistry>, akm_assets: Res<Assets<AkmMesh>>) {
+/// Runs each frame until no mesh is pending. World instances get their real
+/// bounds as their meshes arrive. Meshes that fail to load are dropped.
+pub fn poll_akm_meshes(
+    mut mesh_registry: ResMut<MeshRegistry>,
+    akm_assets: Res<Assets<AkmMesh>>,
+    asset_server: Option<Res<AssetServer>>,
+    mut runtime_world: ResMut<RuntimeWorld>,
+) {
     if mesh_registry.meshes.is_empty() {
         return;
     }
 
-    let mut newly_loaded = Vec::new();
-    for (name, handle) in mesh_registry.meshes.iter() {
-        if let Some(mesh) = akm_assets.get(handle) {
-            newly_loaded.push((name.clone(), mesh.clone()));
+    let registry = &mut *mesh_registry;
+    let loaded_before = registry.loaded.len();
+    let loaded = &mut registry.loaded;
+    registry.meshes.retain(|name, handle| {
+        if let Some(mesh) = akm_assets.get(&*handle) {
+            info!(
+                "AKM mesh loaded: '{}' ({} vertices, {} faces)",
+                name,
+                mesh.vertices.len(),
+                mesh.faces.len(),
+            );
+            loaded.insert(name.clone(), mesh.clone());
+            return false;
         }
-    }
-
-    for (name, mesh) in newly_loaded {
-        mesh_registry.meshes.remove(&name);
-        let verts = mesh.vertices.len();
-        let faces = mesh.faces.len();
-        mesh_registry.loaded.insert(name.clone(), mesh);
-        info!(
-            "AKM mesh loaded: '{}' ({} vertices, {} faces)",
-            name, verts, faces,
-        );
+        let failed = asset_server
+            .as_ref()
+            .is_some_and(|server| server.load_state(&*handle).is_failed());
+        if failed {
+            warn!("AKM mesh '{name}' is missing; its instances will not be drawn");
+        }
+        !failed
+    });
+    if registry.loaded.len() != loaded_before {
+        runtime_world.fit_mesh_bounds(&registry.loaded);
     }
 }
 

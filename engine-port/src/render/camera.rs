@@ -217,6 +217,28 @@ impl GameCamera {
         self.extract_perspective_frustum(dw, dh, sinyaw, cosyaw);
     }
 
+    /// This camera with the world mirrored about the water plane (`z' = 2 * water_z - z`).
+    ///
+    /// Ports the matrix flip of the C++ reflection stage. The projection then maps
+    /// geometry above the water to its mirror image below, for terrain and meshes alike.
+    pub fn reflected(&self, water_z: f32) -> Self {
+        let water_z = water_z as f64;
+        let mut camera = self.clone();
+        let screen_y_per_z = self.view_tm[9];
+        camera.view_tm[9] = -screen_y_per_z;
+        camera.view_tm[10] = -1.0;
+        camera.view_tm[13] += 2.0 * water_z * screen_y_per_z;
+        camera.view_tm[14] = 2.0 * water_z;
+        camera.mul[5] = -screen_y_per_z;
+        camera.add[1] += 2.0 * water_z * screen_y_per_z;
+        camera.add[2] = 2.0 * water_z;
+        for plane in &mut camera.frustum_planes {
+            plane[3] += 2.0 * water_z * plane[2];
+            plane[2] = -plane[2];
+        }
+        camera
+    }
+
     /// Perspective frustum: transform screen corners through inv(view_tm),
     /// intersect with neutral plane, build planes from focus_node + corners.
     /// Ports C++ render.cpp:3065-3136.

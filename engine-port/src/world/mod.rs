@@ -5,6 +5,8 @@
 //! data and provides frustum-culled visibility queries with near-child-first
 //! ordering, plus sphere queries for physics geometry collection.
 
+use std::collections::HashMap;
+
 use bevy::math::{DMat4, DVec3};
 use bevy::prelude::*;
 
@@ -49,7 +51,26 @@ impl RuntimeWorld {
             .iter()
             .map(|wi| RuntimeInstance::from_world_instance(wi, asset_server))
             .collect();
+        Self::index(instances)
+    }
 
+    /// Give every instance of a loaded mesh its real bounds and rebuild the BSP tree.
+    ///
+    /// Until then mesh bounds are placeholders, so culling and sphere queries miss
+    /// parts of the mesh.
+    pub fn fit_mesh_bounds(&mut self, meshes: &HashMap<String, AkmMesh>) {
+        let mut instances = std::mem::take(&mut self.instances);
+        for instance in &mut instances {
+            if let RuntimeInstance::Mesh { mesh_id, .. } = instance
+                && let Some(mesh) = meshes.get(mesh_id)
+            {
+                instance.fit_bbox(mesh);
+            }
+        }
+        *self = Self::index(instances);
+    }
+
+    fn index(instances: Vec<RuntimeInstance>) -> Self {
         let mut tree_items = Vec::new();
         let mut flat_list = Vec::new();
 

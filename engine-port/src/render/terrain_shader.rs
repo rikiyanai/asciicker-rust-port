@@ -49,37 +49,47 @@ pub struct TerrainShader {
     pub material_index: u16,
     /// Base diffuse lighting value, modulated by shadow state.
     pub diffuse_base: u8,
-    /// Water surface height (raw u16 units). When set, per-pixel heights
-    /// below this are clamped UP to water_z. C++ render.cpp:1584.
-    /// This is PER-PIXEL clamping (not vertex-level) so screen position
-    /// is preserved while the z-buffer fills at water level.
+    /// Water surface height (raw u16 units), if there is water.
     pub water_z: Option<f32>,
+    /// Whether this pass draws the world mirrored below the water.
+    pub reflection: bool,
 }
 
 impl RasterShader for TerrainShader {
+    /// Ports the C++ `RenderPatch` shader, including its water rules: the lake bed
+    /// is not drawn, so the mirrored world of the reflection pass can show there.
     fn blend(&self, sample: &mut Sample, z: f32, _bc: [f32; 3]) {
         // Depth test: LARGER z = closer/on top (Z-up world; higher objects occlude lower).
-        // C++ render.cpp uses `if(sam.z < z)` — write if new fragment is higher.
-        if sample.height < z || sample.height == Sample::CLEAR_HEIGHT {
-            // Preserve full material index including bit 15 (elevation flag)
-            sample.visual = self.material_index;
-            sample.diffuse = self.diffuse_base;
-            sample.spare = 0; // NO MESH_FLAG for terrain
-            // C++ render.cpp:1602-1603: if bit 15 set, add HEIGHT_SCALE to height
-            if self.material_index & 0x8000 != 0 {
-                sample.height = z + HEIGHT_SCALE as f32;
-            } else {
-                sample.height = z;
-            }
-            // C++ render.cpp:1584: clamp underwater terrain height to water level.
-            // Per-pixel clamping preserves screen coverage (triangles stay in place)
-            // while making underwater terrain visible as a flat z-buffer surface.
-            if let Some(wz) = self.water_z {
-                if sample.height < wz {
-                    sample.height = wz;
+        if !(sample.height < z || sample.height == Sample::CLEAR_HEIGHT) {
+            return;
+        }
+        let shore = HEIGHT_SCALE as f32 / 8.0;
+        let mut height = z;
+        if let Some(water_z) = self.water_z {
+            if self.reflection {
+                if z >= water_z + shore {
+                    return;
                 }
+                height = z.min(water_z);
+            } else {
+                if z < water_z - shore {
+                    return;
+                }
+                height = z.max(water_z);
             }
         }
+        // Bit 15 of the material raises the surface by one height step.
+        if !self.reflection && self.material_index & 0x8000 != 0 {
+            height += HEIGHT_SCALE as f32;
+        }
+        sample.visual = self.material_index;
+        sample.diffuse = self.diffuse_base;
+        sample.spare = if self.reflection {
+            spare_bits::REFLECTION
+        } else {
+            0 // NO MESH_FLAG for terrain
+        };
+        sample.height = height;
     }
 }
 
@@ -131,7 +141,7 @@ pub fn render_patch(
         buf_h,
         draw_grid_cross,
     )
-    .draw_rows(buf, buf_w, 0..buf_h, water_z);
+    .draw_rows(buf, buf_w, 0..buf_h, water_z, false);
 }
 
 /// Render `patches` in order, as repeated [`render_patch`] calls would, using
@@ -144,8 +154,10 @@ pub fn render_patches(
     patches: &[&RuntimePatch],
     camera: &GameCamera,
     water_z: Option<f32>,
-    draw_grid_cross: bool,
+    reflection: bool,
 ) {
+    // The grid cross belongs to the visible surface, not to its mirror image.
+    let draw_grid_cross = !reflection;
     const PATCHES_PER_ROW: usize = 8;
     const BAND_ROWS: usize = 16;
 
@@ -166,7 +178,7 @@ pub fn render_patches(
         let first_row = first_row as i32;
         let rows = first_row..first_row + band.len() as i32 / buf_w;
         for patch in projected.iter().flatten() {
-            patch.draw_rows(band, buf_w, rows.clone(), water_z);
+            patch.draw_rows(band, buf_w, rows.clone(), water_z, reflection);
         }
     });
 }
@@ -214,16 +226,30 @@ impl<'a> ProjectedPatch<'a> {
     }
 
     /// Draw the part of the patch inside screen rows `rows`; `buf` holds only those.
-    fn draw_rows(&self, buf: &mut [Sample], buf_w: i32, rows: Range<i32>, water_z: Option<f32>) {
+    fn draw_rows(
+        &self,
+        buf: &mut [Sample],
+        buf_w: i32,
+        rows: Range<i32>,
+        water_z: Option<f32>,
+        reflection: bool,
+    ) {
         if self.rows.start < rows.end && rows.start < self.rows.end {
-            self.draw_cells(buf, buf_w, &rows, water_z);
+            self.draw_cells(buf, buf_w, &rows, water_z, reflection);
         }
         for (from, to) in self.grid_cross.into_iter().flatten() {
             bresenham_rows(buf, buf_w, rows.clone(), from, to, spare_bits::GRID);
         }
     }
 
-    fn draw_cells(&self, buf: &mut [Sample], buf_w: i32, rows: &Range<i32>, water_z: Option<f32>) {
+    fn draw_cells(
+        &self,
+        buf: &mut [Sample],
+        buf_w: i32,
+        rows: &Range<i32>,
+        water_z: Option<f32>,
+        reflection: bool,
+    ) {
         let Self {
             patch, vertices, ..
         } = self;
@@ -254,6 +280,7 @@ impl<'a> ProjectedPatch<'a> {
                 material_index: patch.visual[v][u],
                 diffuse_base: if is_shadowed { diffuse / 2 } else { diffuse },
                 water_z,
+                reflection,
             };
 
             // Diag bit selects the triangle split direction
@@ -442,6 +469,7 @@ mod tests {
             material_index: 42,
             diffuse_base: 200,
             water_z: None,
+            reflection: false,
         };
         shader.blend(&mut sample, 100.0, [0.33, 0.33, 0.34]);
 
@@ -459,6 +487,7 @@ mod tests {
             material_index: 10,
             diffuse_base: 200,
             water_z: None,
+            reflection: false,
         };
         shader_low.blend(&mut sample, 50.0, [0.33, 0.33, 0.34]);
         assert_eq!(sample.visual, 10);
@@ -468,6 +497,7 @@ mod tests {
             material_index: 20,
             diffuse_base: 100,
             water_z: None,
+            reflection: false,
         };
         shader_high.blend(&mut sample, 200.0, [0.33, 0.33, 0.34]);
         assert_eq!(
@@ -480,6 +510,7 @@ mod tests {
             material_index: 30,
             diffuse_base: 255,
             water_z: None,
+            reflection: false,
         };
         shader_below.blend(&mut sample, 25.0, [0.33, 0.33, 0.34]);
         assert_eq!(

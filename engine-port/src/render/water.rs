@@ -6,7 +6,7 @@
 //! Two public functions:
 //! - `render_water_reflections`: Re-runs terrain+world rendering with flipped
 //!   view matrix below water plane, producing reflected geometry in SampleBuffer.
-//! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to reflected
+//! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to all water
 //!   cells in the resolve buffer (xterm-256 palette domain).
 
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin}; // MultiFractal provides set_octaves()
@@ -14,27 +14,21 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin}; // MultiFractal provides set_oc
 use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, debug_flags};
-use crate::render::mesh_shader::render_mesh;
+use crate::render::mesh_shader::render_meshes;
 use crate::render::parallel::par_rows2;
-use crate::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
+use crate::render::sample_buffer::{Sample, SampleBuffer};
+use crate::render::terrain_shader::render_patches;
 use crate::render::types::AnsiCell;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
 use crate::world::bsp::VisibleInstance;
 use crate::world::instance::RuntimeInstance;
 
-/// Re-runs terrain and world rendering with a flipped view matrix
-/// below the water plane, producing reflected geometry in the SampleBuffer.
+/// Render the world mirrored about the water plane into the water area.
 ///
-/// Called from render_pipeline_system (pipeline.rs) at Stage 5 (REFLECTION),
-/// between SHADOW and RESOLVE stages.
-///
-/// # Arguments
-/// * `sample_buffer` - The SampleBuffer to render reflected geometry into
-/// * `terrain` - Runtime terrain for query_visible
-/// * `world` - Runtime world (unused in current implementation; BSP query for reflection)
-/// * `camera` - Current camera state for view matrix
-/// * `water_z` - Water surface height in game units
+/// Port of C++ render_scene.cpp stage 5. The lake bed was not drawn by the
+/// terrain pass, so mirrored geometry lands on samples that are still clear and
+/// marks them with `REFLECTION`. Where nothing is mirrored, plain water remains.
 pub fn render_water_reflections(
     sample_buffer: &mut SampleBuffer,
     terrain: &RuntimeTerrain,
@@ -43,462 +37,340 @@ pub fn render_water_reflections(
     camera: &GameCamera,
     water_z: f32,
 ) {
-    // Step 1: Create flipped view matrix (Z-reflection about water plane)
-    //
-    // R19-F06 FIX (HIGH): C++ recomputes tm[12,13] with full dot-product formula.
-    // render.cpp:3274-3282 does:
-    //   tm[8..10] negate (Z-axis flip)
-    //   tm[12] = dw*0.5 - (pos[0]*tm[0]*HC + pos[1]*tm[4]*HC + (2*water-pos[2])*tm[8]) + shift_x*2
-    //   tm[13] = dh*0.5 - (pos[0]*tm[1]*HC + pos[1]*tm[5]*HC + (2*water-pos[2])*tm[9]) + shift_y*2
-    //   tm[14] = 2*water
-    let mut flipped_tm = camera.view_tm;
-    flipped_tm[8] = -camera.view_tm[8];
-    flipped_tm[9] = -camera.view_tm[9];
-    flipped_tm[10] = -camera.view_tm[10];
+    let size = [sample_buffer.width as i32, sample_buffer.height as i32];
+    let camera = camera.reflected(water_z);
 
-    // Full translation recomputation (matches C++ render.cpp:3278-3280)
-    let hc = crate::asset_loader::constants::HEIGHT_CELLS as f64;
-    let reflected_z = 2.0 * water_z as f64 - camera.pos[2] as f64;
-    let dw = sample_buffer.width as f64;
-    let dh = sample_buffer.height as f64;
-    flipped_tm[12] = dw * 0.5
-        - (camera.pos[0] as f64 * flipped_tm[0] * hc
-            + camera.pos[1] as f64 * flipped_tm[4] * hc
-            + reflected_z * flipped_tm[8])
-        + camera.scene_shift[0] as f64 * 2.0;
-    flipped_tm[13] = dh * 0.5
-        - (camera.pos[0] as f64 * flipped_tm[1] * hc
-            + camera.pos[1] as f64 * flipped_tm[5] * hc
-            + reflected_z * flipped_tm[9])
-        + camera.scene_shift[1] as f64 * 2.0;
-    flipped_tm[14] = 2.0 * water_z as f64;
+    let mut patches = Vec::new();
+    terrain.query_visible(&camera.frustum_planes, |patch| patches.push(patch));
+    render_patches(
+        &mut sample_buffer.samples,
+        size[0],
+        size[1],
+        &patches,
+        &camera,
+        Some(water_z),
+        true,
+    );
 
-    // Step 2: Re-extract frustum planes from flipped matrix
-    let flipped_planes = extract_frustum_planes_from_tm(&flipped_tm, camera, dw, dh);
-
-    // Step 3: Query terrain patches visible from flipped camera
-    // Render terrain into sample_buffer with flipped_tm
-    let buf_w = sample_buffer.width as i32;
-    let buf_h = sample_buffer.height as i32;
-
-    if terrain.root.is_some() {
-        // F242 FIX: Save pre-reflection heights to identify underwater cells.
-        // After the reflection render, we can't tell which cells were originally
-        // underwater vs above-water, so we save heights before rendering.
-        let before = sample_buffer.samples.clone();
-
-        // Build a flipped camera for the terrain shader.
-        // F242 FIX: Set perspective=false so render_patch uses the flipped view_tm
-        // via transform_vertex(). In perspective mode, render_patch ignores view_tm
-        // and uses view_pos/view_dir/mul/add/view_ofs (which are NOT flipped),
-        // making the reflection render a complete no-op.
-        let mut flipped_camera = camera.clone();
-        flipped_camera.view_tm = flipped_tm;
-        flipped_camera.frustum_planes = flipped_planes.clone();
-        flipped_camera.perspective = false;
-
-        let mut flipped_world_camera = camera.clone();
-        flipped_world_camera.pos[2] = reflected_z as f32;
-        flipped_world_camera.update(dw, dh);
-        flipped_world_camera.extract_frustum_planes(dw, dh);
-
-        let mut patches = Vec::new();
-        terrain.query_visible(&flipped_planes, |patch| patches.push(patch));
-        crate::render::terrain_shader::render_patches(
-            &mut sample_buffer.samples,
-            buf_w,
-            buf_h,
-            &patches,
-            &flipped_camera,
-            Some(water_z),
-            false,
-        );
-
-        let reflected_camera_pos = [camera.pos[0] as f64, camera.pos[1] as f64, reflected_z];
-        for visible in
-            world.query_visible(&flipped_world_camera.frustum_planes, reflected_camera_pos)
-        {
+    let camera_pos = camera.pos.map(f64::from);
+    let meshes: Vec<_> = world
+        .query_visible(&camera.frustum_planes, camera_pos)
+        .into_iter()
+        .filter_map(|visible| {
             let VisibleInstance::Mesh(id) = visible else {
-                continue;
+                return None;
             };
-            let Some(RuntimeInstance::Mesh { mesh_id, tm, .. }) = world.instances.get(id.0) else {
-                continue;
+            let RuntimeInstance::Mesh { mesh_id, tm, .. } = world.instances.get(id.0)? else {
+                return None;
             };
-            if let Some(mesh) = mesh_registry.loaded.get(mesh_id) {
-                render_mesh(
-                    &mut sample_buffer.samples,
-                    buf_w,
-                    buf_h,
-                    mesh,
-                    tm,
-                    &flipped_world_camera,
-                    Some(water_z),
-                    true,
-                );
-            }
-        }
-
-        // Step 5: Keep reflected output only on the original underwater mask.
-        // Anything the reflection pass wrote outside the pre-existing underwater
-        // region reads like the world folding onto the sky/ceiling.
-        for (sample, before) in sample_buffer.samples.iter_mut().zip(&before) {
-            if before.height > Sample::CLEAR_HEIGHT && before.height <= water_z {
-                sample.spare = (sample.spare & !spare_bits::PARITY_MASK) | spare_bits::REFLECTION;
-            } else {
-                *sample = *before;
-            }
-        }
-    }
+            Some((mesh_registry.loaded.get(mesh_id)?, tm))
+        })
+        .collect();
+    render_meshes(
+        &mut sample_buffer.samples,
+        size,
+        &meshes,
+        &camera,
+        Some(water_z),
+        true,
+    );
 }
 
-/// Extract frustum planes from a given view matrix.
+/// Animate the water surface with Perlin noise color shifts.
 ///
-/// Simplified version that re-derives planes using the same approach as
-/// GameCamera::extract_frustum_planes but with an arbitrary transform.
-fn extract_frustum_planes_from_tm(
-    _tm: &[f64; 16],
-    camera: &GameCamera,
-    _dw: f64,
-    _dh: f64,
-) -> Vec<[f64; 4]> {
-    // For reflected rendering, we use the original camera's frustum planes
-    // expanded slightly to catch geometry that might be visible in reflection.
-    // The reflected geometry is at mirrored positions so the original frustum
-    // planes (which define the visible screen area) are still valid for culling.
-    camera.frustum_planes.clone()
-}
-
-/// Apply Perlin noise ripple color shifts to reflected water cells.
-///
-/// Port of C++ render.cpp:3860-3903.
-///
-/// This is the buffer-level function that iterates samples and cells in sync.
-/// For cells where `sample.spare & PARITY_MASK == REFLECTION`, applies a
-/// Perlin noise-based color shift in the xterm-256 palette domain.
+/// Port of the C++ water pass in render_resolve.cpp. Applies to every cell whose
+/// four samples all lie below the water: reflections as well as open water. The
+/// noise is sampled where the cell meets the water plane, so waves stay put when
+/// the camera moves.
 ///
 /// # Arguments
-/// * `samples` - Sample buffer for reflection detection via spare bits
+/// * `samples` - Sample buffer the cells were resolved from
 /// * `cells` - Resolve buffer (AnsiCell with xterm-256 palette indices)
 /// * `grid_w` - ASCII grid width
+/// * `camera` - Camera the frame was rendered with
+/// * `water_z` - Water surface height
 /// * `time` - Animation time for noise offset
 pub fn apply_water_ripple_pass(
     samples: &[Sample],
     cells: &mut [AnsiCell],
     grid_w: i32,
+    camera: &GameCamera,
+    water_z: f32,
     time: f32,
     debug_cells: &mut [RenderDebugCell],
 ) {
     let fbm = Fbm::<Perlin>::default().set_octaves(4);
-    par_rows2(
-        cells,
-        debug_cells,
-        grid_w as usize,
-        4,
-        |row, cells, debug| {
-            ripple_rows(samples, cells, grid_w, row as i32, time, &fbm, debug);
-        },
-    );
-}
-
-/// Ripple the rows starting at `first_row` that `cells` and `debug_cells` hold.
-fn ripple_rows(
-    samples: &[Sample],
-    cells: &mut [AnsiCell],
-    grid_w: i32,
-    first_row: i32,
-    time: f32,
-    fbm: &Fbm<Perlin>,
-    debug_cells: &mut [RenderDebugCell],
-) {
-    let rows = cells.len() as i32 / grid_w;
-    for cy in first_row..first_row + rows {
-        for cx in 0..grid_w {
-            let cell_idx = ((cy - first_row) * grid_w + cx) as usize;
-
-            // Check if corresponding sample has REFLECTION spare bits
-            // Sample coordinates: sx = 2 + 2*cx, sy = 2 + 2*cy
-            let sx = 2 + 2 * cx;
-            let sy = 2 + 2 * cy;
-            let sample_w = 2 * grid_w + 4;
-            let sample_idx = (sy * sample_w + sx) as usize;
-
-            if sample_idx >= samples.len() {
+    let surface = WaterPlane::new(camera, water_z);
+    let grid_w = grid_w as usize;
+    let sample_w = 2 * grid_w + 4;
+    par_rows2(cells, debug_cells, grid_w, 4, |first_row, cells, debug| {
+        for (i, (cell, debug)) in cells.iter_mut().zip(debug).enumerate() {
+            let (cx, cy) = (i % grid_w, first_row + i / grid_w);
+            // Skip the 2-sample border
+            let corner = (2 + 2 * cy) * sample_w + 2 + 2 * cx;
+            let block = [corner, corner + 1, corner + sample_w, corner + sample_w + 1];
+            if !block.iter().all(|&i| samples[i].height < water_z) {
                 continue;
             }
-
-            let sample = &samples[sample_idx];
-            if sample.spare & spare_bits::PARITY_MASK != spare_bits::REFLECTION {
+            let Some([x, y]) = surface.unproject([2 * cx, 2 * cy].map(|v| v as f64)) else {
                 continue;
-            }
-
-            // Apply ripple to this cell
-            if apply_water_ripple(fbm, &mut cells[cell_idx], cx, cy, time) {
-                debug_cells[cell_idx].flags |= debug_flags::APPLIED_RIPPLE;
+            };
+            let noise = fbm.get([x * 0.05, y * 0.05, time as f64]);
+            if ripple_cell(cell, (noise + 1.0) * 0.5) {
+                debug.flags |= debug_flags::APPLIED_RIPPLE;
             }
         }
+    });
+}
+
+/// Maps screen positions back onto the water plane, in render-space units.
+struct WaterPlane {
+    /// Solves `transform_vertex_perspective` for x and y at a fixed z.
+    mul: [f64; 4],
+    add: [f64; 2],
+    view_pos: [f64; 2],
+    view_dir: [f64; 2],
+    view_ofs: [f64; 2],
+}
+
+impl WaterPlane {
+    fn new(camera: &GameCamera, water_z: f32) -> Self {
+        let ofs = camera.view_ofs.map(f64::from);
+        Self {
+            mul: [camera.mul[0], camera.mul[1], camera.mul[2], camera.mul[3]],
+            add: [
+                camera.add[0] - ofs[0],
+                camera.add[1] - ofs[1] + camera.mul[5] * water_z as f64,
+            ],
+            view_pos: [camera.view_pos[0] as f64, camera.view_pos[1] as f64],
+            view_dir: [camera.view_dir[0] as f64, camera.view_dir[1] as f64],
+            view_ofs: [ofs[0], ofs[1]],
+        }
+    }
+
+    /// `None` if the view ray through `screen` misses the plane in front of the camera.
+    fn unproject(&self, screen: [f64; 2]) -> Option<[f64; 2]> {
+        // Projection: (screen - ofs) * dist = mul * (x, y) + add,
+        // with dist = view_dir . ((x, y) - view_pos). Linear in x and y.
+        let s = [screen[0] - self.view_ofs[0], screen[1] - self.view_ofs[1]];
+        let [dx, dy] = self.view_dir;
+        let a = self.mul[0] - s[0] * dx;
+        let b = self.mul[2] - s[0] * dy;
+        let c = self.mul[1] - s[1] * dx;
+        let d = self.mul[3] - s[1] * dy;
+        let dist_at_origin = -(dx * self.view_pos[0] + dy * self.view_pos[1]);
+        let right = [
+            s[0] * dist_at_origin - self.add[0],
+            s[1] * dist_at_origin - self.add[1],
+        ];
+        let det = a * d - b * c;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let x = (right[0] * d - b * right[1]) / det;
+        let y = (a * right[1] - c * right[0]) / det;
+        (dx * x + dy * y + dist_at_origin > 0.0).then_some([x, y])
     }
 }
 
-/// Internal per-cell ripple helper (NOT exported).
+/// Shift a cell's foreground one palette step lighter or darker.
 ///
-/// `cx`/`cy` are grid coordinates used as world-space proxies for noise sampling.
-fn apply_water_ripple(fbm: &Fbm<Perlin>, cell: &mut AnsiCell, cx: i32, cy: i32, time: f32) -> bool {
-    // Perlin noise sampling with world-space coordinates
-    let d = fbm.get([cx as f64 * 0.05, cy as f64 * 0.05, time as f64]);
-    let d_norm = (d + 1.0) * 0.5; // Normalize [-1,1] to [0,1]
-
-    // Color shift computation (C++ WRAP logic, NOT clamp)
-    let mut id = (d_norm * 5.0) as i32 - 2;
+/// `noise` is in `[0, 1]`. Returns whether the cell changed.
+fn ripple_cell(cell: &mut AnsiCell, noise: f64) -> bool {
+    // C++ runs these two checks in sequence, so both extremes end up at -2.
+    let mut id = (noise * 5.0) as i32 - 2;
     if id < -1 {
-        id = 2; // wrap extreme dark -> light
+        id = 2;
     }
     if id > 1 {
-        id = -2; // wrap extreme light -> dark
+        id = -2;
+    }
+    if id == 0 || !(16..=231).contains(&cell.fg) {
+        return false; // Only the 6x6x6 color cube can be shifted
     }
 
-    // Apply shift to fg color in xterm-256 6x6x6 RGB cube
-    let c = cell.fg as i32;
-    if !(16..=231).contains(&c) {
-        return false; // Only shift cube colors (16-231)
+    let mut rest = cell.fg as i32 - 16;
+    let red = rest / 36;
+    rest -= red * 36;
+    let green = rest / 6;
+    // R19-F07: C++ subtracts `red * 6` where `green * 6` was meant.
+    // Replicated on purpose for visual fidelity with the C++ engine.
+    let blue = rest - red * 6;
+
+    const RED_GREEN: u8 = 36 + 6;
+    if id > 0 {
+        if red == 5 || green == 5 {
+            return false;
+        }
+        cell.fg += RED_GREEN + (blue < 5) as u8;
+    } else {
+        if red == 0 || green == 0 {
+            return false;
+        }
+        cell.fg -= RED_GREEN + (blue > 0) as u8;
     }
-
-    // RGB cube decomposition (render.cpp:3873-3876)
-    // R19-F07 FIX: C++ has a BUG at line 3875: `c -= cr * 6` should be `c -= cg * 6`.
-    // INTENTIONALLY REPLICATE this bug for visual fidelity with the C++ engine.
-    let c_rel = c - 16;
-    let cr = c_rel / 36;
-    let c_after_r = c_rel - cr * 36;
-    let cg = c_after_r / 6;
-    let cb = c_after_r - cr * 6; // BUG REPLICATED: cr instead of cg (matches C++ line 3875)
-
-    // Apply shift: id > 0 lightens, id < 0 darkens
-    // Shift by +/-(1 + 6 + 36) steps in 6x6x6 RGB cube
-    let shift = id; // Per-channel shift amount
-    let new_cr = (cr + shift).clamp(0, 5);
-    let new_cg = (cg + shift).clamp(0, 5);
-    let new_cb = (cb + shift).clamp(0, 5);
-
-    let new_c = 16 + new_cr * 36 + new_cg * 6 + new_cb;
-    let updated = new_c.clamp(16, 231) as u8;
-    let changed = updated != cell.fg;
-    cell.fg = updated;
-    changed
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::math::transform_vertex_perspective;
+
+    const WATER_Z: f32 = 55.0;
+    const SIZE: [i32; 2] = [484, 274];
+
+    fn camera(yaw: f32) -> GameCamera {
+        let mut camera = GameCamera {
+            pos: [12.0, -7.0, 90.0],
+            yaw,
+            ..Default::default()
+        };
+        camera.update(SIZE[0] as f64, SIZE[1] as f64);
+        camera.extract_frustum_planes(SIZE[0] as f64, SIZE[1] as f64);
+        camera
+    }
+
+    fn cell(fg: u8) -> AnsiCell {
+        AnsiCell {
+            fg,
+            bk: 16,
+            gl: b'#',
+            spare: 0xFF,
+        }
+    }
 
     #[test]
-    fn test_ripple_produces_nonzero_color_shifts() {
-        // R16-F201: Strengthen assertion -- different cells get DIFFERENT color shifts
-        let fbm = Fbm::<Perlin>::default().set_octaves(4);
-
-        // Cell at (10, 10) with a mid-range color
-        let mut cell1 = AnsiCell {
-            fg: 100, // mid-range xterm cube color
-            bk: 16,
-            gl: b'#',
-            spare: 0xFF,
-        };
-        let original_fg1 = cell1.fg;
-        apply_water_ripple(&fbm, &mut cell1, 10, 10, 1.0);
-
-        // Cell at (50, 50) with same original color
-        let mut cell2 = AnsiCell {
-            fg: 100,
-            bk: 16,
-            gl: b'#',
-            spare: 0xFF,
-        };
-        apply_water_ripple(&fbm, &mut cell2, 50, 50, 1.0);
-
-        // At least one cell should have shifted
-        let shifted = (cell1.fg != original_fg1) || (cell2.fg != 100);
-        assert!(
-            shifted,
-            "Ripple should produce color shifts for at least one cell"
-        );
-
-        // The two cells at different positions should get different shifts
-        // (verifies noise varies spatially, not uniform)
-        // Note: they COULD coincidentally get the same shift, so we test multiple positions
-        let mut different_found = false;
-        for x in 0..20 {
-            let mut ca = AnsiCell {
-                fg: 100,
-                bk: 16,
-                gl: b'#',
-                spare: 0xFF,
-            };
-            let mut cb = AnsiCell {
-                fg: 100,
-                bk: 16,
-                gl: b'#',
-                spare: 0xFF,
-            };
-            apply_water_ripple(&fbm, &mut ca, x, 0, 1.0);
-            apply_water_ripple(&fbm, &mut cb, x + 10, 5, 1.0);
-            if ca.fg != cb.fg {
-                different_found = true;
-                break;
+    fn reflected_camera_sees_mirrored_points() {
+        for yaw in [0.0, 45.0, 200.0] {
+            let camera = camera(yaw);
+            let mirrored = camera.reflected(WATER_Z);
+            for z in [55.0, 80.0, 300.0] {
+                let project = |camera, z| {
+                    transform_vertex_perspective([40.0, 10.0, z], camera, SIZE[0], SIZE[1]).unwrap()
+                };
+                let reflected = project(&mirrored, z);
+                let expected = project(&camera, 2.0 * WATER_Z as f64 - z);
+                // One pixel of slack: both sides round after floating-point work.
+                for axis in 0..3 {
+                    assert!(
+                        (reflected[axis] - expected[axis]).abs() <= 1,
+                        "yaw {yaw} z {z}: {reflected:?} vs {expected:?}"
+                    );
+                }
             }
         }
-        assert!(
-            different_found,
-            "Different positions should produce different color shifts"
-        );
     }
 
     #[test]
-    fn test_z_flip_math() {
-        // Verify: reflected_z = 2 * water_z - original_z
-        let water_z: f64 = 5.0;
-        let original_z: f64 = 3.0;
-        let reflected_z = 2.0 * water_z - original_z;
-        assert!(
-            (reflected_z - 7.0).abs() < 1e-10,
-            "Reflected Z should be 7.0, got {reflected_z}"
-        );
-
-        // Surface point reflects to itself
-        let surface_z = water_z;
-        let reflected_surface = 2.0 * water_z - surface_z;
-        assert!((reflected_surface - water_z).abs() < 1e-10);
+    fn reflected_frustum_accepts_what_the_mirrored_point_would_pass() {
+        let camera = camera(45.0);
+        let mirrored = camera.reflected(WATER_Z);
+        let side = |plane: &[f64; 4], [x, y, z]: [f64; 3]| {
+            plane[0] * x + plane[1] * y + plane[2] * z + plane[3]
+        };
+        for (plane, flipped) in camera.frustum_planes.iter().zip(&mirrored.frustum_planes) {
+            let above = side(flipped, [3.0, 4.0, 200.0]);
+            let below = side(plane, [3.0, 4.0, 2.0 * WATER_Z as f64 - 200.0]);
+            assert!((above - below).abs() < 1e-6 * below.abs().max(1.0));
+        }
     }
 
     #[test]
-    fn test_spare_bit_marking() {
-        // Verify: REFLECTION flag (0x03) is set on reflected samples
-        let mut buf = SampleBuffer::new(4, 4);
+    fn unproject_inverts_the_projection_on_the_water_plane() {
+        let camera = camera(30.0);
+        let plane = WaterPlane::new(&camera, WATER_Z);
+        for point in [[60.0, -20.0], [0.0, 0.0], [-90.0, 45.0]] {
+            let world = [point[0], point[1], WATER_Z as f64];
+            let screen = transform_vertex_perspective(world, &camera, SIZE[0], SIZE[1]).unwrap();
+            let back = plane
+                .unproject([screen[0] as f64, screen[1] as f64])
+                .unwrap();
+            // Screen coordinates are rounded to whole samples.
+            assert!((back[0] - point[0]).abs() < 4.0, "{back:?} vs {point:?}");
+            assert!((back[1] - point[1]).abs() < 4.0, "{back:?} vs {point:?}");
+        }
+    }
 
-        // Write a sample above clear height
-        buf.sample_at_mut(5, 5).height = 10.0;
-        buf.sample_at_mut(5, 5).spare = 0;
+    #[test]
+    fn ripple_shifts_one_step_and_darkens_both_extremes() {
+        let base = 16 + 2 * 36 + 2 * 6 + 2;
+        let shifted = |noise| {
+            let mut c = cell(base);
+            ripple_cell(&mut c, noise);
+            c.fg as i32 - base as i32
+        };
+        assert_eq!(shifted(0.5), 0, "middle: unchanged");
+        assert_eq!(shifted(0.7), 43, "lighter");
+        assert_eq!(shifted(0.3), -43, "darker");
+        assert_eq!(shifted(0.1), -43, "extreme dark wraps twice, back to dark");
+        assert_eq!(shifted(0.9), -43, "extreme light wraps to dark");
+    }
 
-        // Simulate the spare bit marking from render_water_reflections
-        for sample in buf.samples.iter_mut() {
-            if sample.height > Sample::CLEAR_HEIGHT {
-                sample.spare |= spare_bits::REFLECTION;
+    #[test]
+    fn ripple_leaves_cube_edges_and_greys_alone() {
+        for fg in [0, 15, 240, 255] {
+            assert!(!ripple_cell(&mut cell(fg), 0.7));
+        }
+        assert!(
+            !ripple_cell(&mut cell(231), 0.7),
+            "white cannot get lighter"
+        );
+        assert!(!ripple_cell(&mut cell(16), 0.3), "black cannot get darker");
+    }
+
+    #[test]
+    fn rgb_cube_decomposition_bug_is_replicated() {
+        // fg 150: red 3, green 4, blue 2. C++ computes blue as 26 - 3 * 6 = 8,
+        // so the lighter shift skips the blue step it should have taken.
+        let mut c = cell(150);
+        assert!(ripple_cell(&mut c, 0.7));
+        assert_eq!(c.fg, 150 + 42);
+    }
+
+    #[test]
+    fn ripple_pass_covers_open_water_but_not_land() {
+        let (grid_w, grid_h) = (240usize, 135usize);
+        let camera = camera(45.0);
+        let mut buf = SampleBuffer::new(grid_w as u32, grid_h as u32);
+        // Left half is land above the water, right half is open (clear) water.
+        let width = buf.width as usize;
+        for (i, sample) in buf.samples.iter_mut().enumerate() {
+            if i % width < width / 2 {
+                sample.height = WATER_Z + 10.0;
             }
         }
-
-        // The modified sample should have REFLECTION set
-        let s = buf.sample_at(5, 5);
-        assert_eq!(
-            s.spare & spare_bits::PARITY_MASK,
-            spare_bits::REFLECTION,
-            "Reflected sample should have REFLECTION spare bits"
-        );
-
-        // Clear samples should NOT have REFLECTION set (they remain at CLEAR_HEIGHT)
-        // Check a sample that was clear_state (MESH_FLAG=0x08, height=CLEAR_HEIGHT)
-        let clear_s = buf.sample_at(0, 0);
-        assert_eq!(
-            clear_s.height,
-            Sample::CLEAR_HEIGHT,
-            "Clear sample should remain at CLEAR_HEIGHT"
-        );
-    }
-
-    #[test]
-    fn test_ripple_pass_respects_reflection_flag() {
-        // Only cells with REFLECTION spare bits should be modified
-        let grid_w = 4i32;
-        let grid_h = 4i32;
-        let sample_w = 2 * grid_w + 4;
-        let sample_h = 2 * grid_h + 4;
-        let mut samples = vec![Sample::clear_state(); (sample_w * sample_h) as usize];
-        let mut cells = vec![
-            AnsiCell {
-                fg: 100,
-                bk: 16,
-                gl: b'#',
-                spare: 0xFF,
-            };
-            (grid_w * grid_h) as usize
-        ];
-
-        // Mark ONE sample as reflected (cell at (1,1) -> sample at (4, 4))
-        let sx = 2 + 2 * 1;
-        let sy = 2 + 2 * 1;
-        let idx = (sy * sample_w + sx) as usize;
-        samples[idx].spare = spare_bits::REFLECTION;
-        samples[idx].height = 10.0;
-
-        let original_fgs: Vec<u8> = cells.iter().map(|c| c.fg).collect();
-
-        let mut debug = vec![RenderDebugCell::default(); cells.len()];
-        apply_water_ripple_pass(&samples, &mut cells, grid_w, 1.0, &mut debug);
-
-        // Cell (0,0) should be unchanged (no reflection flag)
-        assert_eq!(
-            cells[0].fg, original_fgs[0],
-            "Non-reflected cell should be unchanged"
-        );
-
-        // Cell (1,1) may have changed (has reflection flag)
-        // (It might not change if noise at that position is exactly 0, but that's unlikely)
-        // We just verify the function doesn't crash and processes the right cells
-    }
-
-    #[test]
-    fn test_ripple_time_effect() {
-        // Different times should produce different results for the same position
-        let fbm = Fbm::<Perlin>::default().set_octaves(4);
-
-        let mut cell_t0 = AnsiCell {
-            fg: 100,
-            bk: 16,
-            gl: b'#',
-            spare: 0xFF,
+        let run = |time| {
+            let mut cells = vec![cell(16 + 2 * 36 + 2 * 6 + 2); grid_w * grid_h];
+            let mut debug = vec![RenderDebugCell::default(); cells.len()];
+            apply_water_ripple_pass(
+                &buf.samples,
+                &mut cells,
+                grid_w as i32,
+                &camera,
+                WATER_Z,
+                time,
+                &mut debug,
+            );
+            cells
         };
-        let mut cell_t1 = AnsiCell {
-            fg: 100,
-            bk: 16,
-            gl: b'#',
-            spare: 0xFF,
+        let cells = run(0.0);
+        let changed = |cells: &[AnsiCell], columns: std::ops::Range<usize>| {
+            (0..cells.len())
+                .filter(|i| columns.contains(&(i % grid_w)))
+                .filter(|&i| cells[i].fg != cell(16 + 2 * 36 + 2 * 6 + 2).fg)
+                .count()
         };
-
-        let _ = apply_water_ripple(&fbm, &mut cell_t0, 10, 10, 0.0);
-        let _ = apply_water_ripple(&fbm, &mut cell_t1, 10, 10, 5.0);
-
-        // At different times, the noise values should differ
-        // (not guaranteed for every position, but for (10,10) with t=0 vs t=5 it will)
-        // This is a soft check -- we verify the function runs without panic
-    }
-
-    #[test]
-    fn test_rgb_cube_decomposition_bug_replicated() {
-        // Verify the C++ bug is replicated: cb uses cr instead of cg
-        let c_rel: i32 = 100 - 16; // = 84
-        let cr = c_rel / 36; // = 2
-        let c_after_r = c_rel - cr * 36; // = 84 - 72 = 12
-        let cg = c_after_r / 6; // = 2
-        let cb_buggy = c_after_r - cr * 6; // BUG: uses cr (=2) instead of cg (=2)
-        let cb_correct = c_after_r - cg * 6;
-
-        // In this specific case cr == cg so the bug doesn't manifest
-        // Use a case where cr != cg to verify the bug
-        let c_rel2: i32 = 150 - 16; // = 134
-        let cr2 = c_rel2 / 36; // = 3
-        let c_after_r2 = c_rel2 - cr2 * 36; // = 134 - 108 = 26
-        let cg2 = c_after_r2 / 6; // = 4
-        let cb_buggy2 = c_after_r2 - cr2 * 6; // BUG: 26 - 18 = 8 (wrong, >5)
-        let cb_correct2 = c_after_r2 - cg2 * 6; // Correct: 26 - 24 = 2
-
-        assert_ne!(
-            cb_buggy2, cb_correct2,
-            "Bug should produce different cb when cr != cg: buggy={cb_buggy2} correct={cb_correct2}"
-        );
-
-        // Verify our code matches the buggy behavior
-        // The apply_water_ripple function uses the buggy decomposition
         assert_eq!(
-            cb_buggy, cb_correct,
-            "For c=100: cr==cg so bug is invisible"
+            changed(&cells, 0..grid_w / 2 - 2),
+            0,
+            "land must not ripple"
         );
-        assert_eq!(cb_buggy2, 8, "For c=150: buggy cb should be 8");
-        assert_eq!(cb_correct2, 2, "For c=150: correct cb should be 2");
+        assert!(changed(&cells, grid_w / 2..grid_w) > 0, "water must ripple");
+        let later = run(1.5);
+        assert!(
+            cells.iter().zip(&later).any(|(a, b)| a.fg != b.fg),
+            "water must move"
+        );
     }
 }

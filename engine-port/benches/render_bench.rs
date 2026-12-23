@@ -83,9 +83,12 @@ fn build_world() -> World {
 
     let mut world = World::new();
     world.insert_resource(terrain);
-    world.insert_resource(RuntimeWorld::build_from_parsed(&world_data, None));
+    let meshes = load_meshes(&manifest.join("assets/meshes"));
+    let mut runtime_world = RuntimeWorld::build_from_parsed(&world_data, None);
+    runtime_world.fit_mesh_bounds(&meshes.loaded);
+    world.insert_resource(runtime_world);
     world.insert_resource(RuntimeMaterials(convert_material_table(&materials)));
-    world.insert_resource(load_meshes(&manifest.join("assets/meshes")));
+    world.insert_resource(meshes);
     world.insert_resource(WaterConfig {
         water_z: WATER_Z,
         ripple_time: 0.0,

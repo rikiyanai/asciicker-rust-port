@@ -4,12 +4,15 @@
 //! and writes RGB555 colors with `spare = MESH_FLAG` so that the resolve
 //! stage takes the auto_mat path.
 
-use crate::asset_loader::akm_mesh::AkmMesh;
-use crate::asset_loader::constants::HEIGHT_SCALE;
+use std::ops::Range;
+
+use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex};
+use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::render::camera::GameCamera;
 use crate::render::math::transform_vertex_perspective;
+use crate::render::parallel::{par_fill_cells, par_rows};
 use crate::render::quantize::{pack_rgb555, rgb8_to_rgb5};
-use crate::render::rasterizer::{RasterShader, bresenham, rasterize};
+use crate::render::rasterizer::{RasterShader, bresenham_rows, rasterize_rows};
 use crate::render::sample_buffer::{Sample, spare_bits};
 
 /// Mesh shader implementing `RasterShader` for mesh face triangles.
@@ -149,131 +152,156 @@ fn is_wireframe_face(face: &crate::asset_loader::akm_mesh::AkmFace) -> bool {
     face.freestyle || (face.visual & (1 << 31)) != 0 || (face.visual & (1 << 30)) != 0
 }
 
-/// Rasterize a mesh instance into the sample buffer.
+/// A mesh and its model-to-world matrix.
+pub type MeshInstance<'a> = (&'a AkmMesh, &'a [f64; 16]);
+
+/// How one projected face is drawn.
+enum FaceStyle {
+    Solid(MeshShader),
+    Wireframe,
+}
+
+/// A mesh face in sample-buffer coordinates, ready to rasterize.
+struct ProjectedFace {
+    vertices: [[i32; 4]; 3],
+    /// Screen rows the face can touch.
+    rows: Range<i32>,
+    style: FaceStyle,
+}
+
+impl ProjectedFace {
+    fn draw_rows(&self, buf: &mut [Sample], buf_w: i32, rows: Range<i32>) {
+        if self.rows.start >= rows.end || rows.start >= self.rows.end {
+            return;
+        }
+        let [a, b, c] = &self.vertices;
+        match &self.style {
+            // Double-sided for meshes
+            FaceStyle::Solid(shader) => {
+                rasterize_rows(buf, buf_w, rows, shader, [a, b, c], true);
+            }
+            FaceStyle::Wireframe => {
+                for (from, to) in [(a, b), (b, c), (c, a)] {
+                    let xyz = |v: &[i32; 4]| [v[0], v[1], v[2]];
+                    bresenham_rows(
+                        buf,
+                        buf_w,
+                        rows.clone(),
+                        xyz(from),
+                        xyz(to),
+                        spare_bits::WIREFRAME,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Transform a mesh from model space to world space to screen space.
 ///
-/// For each face in the mesh, transforms vertices from model space to world
-/// space (via `instance_tm`), then to screen space (via camera projection),
-/// and calls `rasterize()`.
+/// Faces with a vertex behind the camera, or entirely off one side of the
+/// buffer, are dropped.
+fn project_mesh(
+    (mesh, instance_tm): MeshInstance,
+    camera: &GameCamera,
+    [buf_w, buf_h]: [i32; 2],
+    water_z: Option<f32>,
+    reflection_mode: bool,
+) -> Vec<ProjectedFace> {
+    let model = |v: &AkmVertex| [v.x as f64, v.y as f64, v.z as f64];
+    let vertices: Vec<Option<[i32; 4]>> = mesh
+        .vertices
+        .iter()
+        .map(|vertex| {
+            // Render space is HEIGHT_CELLS times world space horizontally, as in
+            // C++ `BuildMeshViewTransformEuclidean` and `terrain_shader`.
+            let [x, y, z] = apply_instance_tm(model(vertex), instance_tm);
+            let scale = HEIGHT_CELLS as f64;
+            transform_vertex_perspective([x * scale, y * scale, z], camera, buf_w, buf_h)
+        })
+        .collect();
+
+    let mut faces = Vec::new();
+    for face in &mesh.faces {
+        let indices = face.indices.map(|i| i as usize);
+        // Skips invalid indices too.
+        let [Some(Some(a)), Some(Some(b)), Some(Some(c))] = indices.map(|i| vertices.get(i)) else {
+            continue;
+        };
+        if a[3] & b[3] & c[3] != 0 {
+            continue;
+        }
+
+        let style = if is_wireframe_face(face) {
+            FaceStyle::Wireframe
+        } else {
+            // Average vertex colors for face color
+            let [va, vb, vc] = indices.map(|i| &mesh.vertices[i]);
+            let average = |a: u8, b: u8, c: u8| ((a as u16 + b as u16 + c as u16) / 3) as u8;
+            FaceStyle::Solid(MeshShader {
+                rgb555: pack_rgb555(
+                    rgb8_to_rgb5(average(va.r, vb.r, vc.r)),
+                    rgb8_to_rgb5(average(va.g, vb.g, vc.g)),
+                    rgb8_to_rgb5(average(va.b, vb.b, vc.b)),
+                ),
+                // Face normal lighting (C++ render.cpp:1115-1146).
+                diffuse: compute_face_diffuse(
+                    model(va),
+                    model(vb),
+                    model(vc),
+                    instance_tm,
+                    camera.light_dir,
+                    camera.light_ambient,
+                ),
+                water_z,
+                reflection_mode,
+            })
+        };
+        faces.push(ProjectedFace {
+            vertices: [*a, *b, *c],
+            rows: a[1].min(b[1]).min(c[1])..a[1].max(b[1]).max(c[1]) + 1,
+            style,
+        });
+    }
+    faces
+}
+
+/// Rasterize mesh instances, in order, into the sample buffer.
 ///
-/// Uses architectural perspective projection matching C++ render.cpp:1804-1846.
+/// Projection runs per mesh and rasterization per band of rows on the compute
+/// task pool. Every band draws all faces in order, so the output does not depend
+/// on scheduling.
 ///
 /// # Arguments
 /// * `buf` - Flat sample buffer slice
-/// * `buf_w` - SAMPLE buffer width
-/// * `buf_h` - SAMPLE buffer height
-/// * `mesh` - Parsed AKM mesh geometry
-/// * `instance_tm` - Instance transform matrix (model -> world)
+/// * `size` - SAMPLE buffer width and height
+/// * `instances` - Meshes with their instance transforms (model -> world)
 /// * `camera` - Camera with view matrix and perspective parameters
-pub fn render_mesh(
+pub fn render_meshes(
     buf: &mut [Sample],
-    buf_w: i32,
-    buf_h: i32,
-    mesh: &AkmMesh,
-    instance_tm: &[f64; 16],
+    size: [i32; 2],
+    instances: &[MeshInstance],
     camera: &GameCamera,
     water_z: Option<f32>,
     reflection_mode: bool,
 ) {
-    for face in &mesh.faces {
-        let i0 = face.indices[0] as usize;
-        let i1 = face.indices[1] as usize;
-        let i2 = face.indices[2] as usize;
+    const BAND_ROWS: usize = 16;
 
-        if i0 >= mesh.vertices.len() || i1 >= mesh.vertices.len() || i2 >= mesh.vertices.len() {
-            continue; // skip invalid face indices
-        }
-
-        let vert0 = &mesh.vertices[i0];
-        let vert1 = &mesh.vertices[i1];
-        let vert2 = &mesh.vertices[i2];
-
-        // Model -> World (instance_tm)
-        let w0 = apply_instance_tm(
-            [vert0.x as f64, vert0.y as f64, vert0.z as f64],
-            instance_tm,
-        );
-        let w1 = apply_instance_tm(
-            [vert1.x as f64, vert1.y as f64, vert1.z as f64],
-            instance_tm,
-        );
-        let w2 = apply_instance_tm(
-            [vert2.x as f64, vert2.y as f64, vert2.z as f64],
-            instance_tm,
-        );
-
-        // World -> Screen (architectural perspective)
-        let sv0 = match transform_vertex_perspective(w0, camera, buf_w, buf_h) {
-            Some(v) => v,
-            None => continue,
-        };
-        let sv1 = match transform_vertex_perspective(w1, camera, buf_w, buf_h) {
-            Some(v) => v,
-            None => continue,
-        };
-        let sv2 = match transform_vertex_perspective(w2, camera, buf_w, buf_h) {
-            Some(v) => v,
-            None => continue,
-        };
-
-        if is_wireframe_face(face) {
-            bresenham(
-                buf,
-                buf_w,
-                buf_h,
-                [sv0[0], sv0[1], sv0[2]],
-                [sv1[0], sv1[1], sv1[2]],
-                spare_bits::WIREFRAME,
-            );
-            bresenham(
-                buf,
-                buf_w,
-                buf_h,
-                [sv1[0], sv1[1], sv1[2]],
-                [sv2[0], sv2[1], sv2[2]],
-                spare_bits::WIREFRAME,
-            );
-            bresenham(
-                buf,
-                buf_w,
-                buf_h,
-                [sv2[0], sv2[1], sv2[2]],
-                [sv0[0], sv0[1], sv0[2]],
-                spare_bits::WIREFRAME,
-            );
-            continue;
-        }
-
-        // Average vertex colors for face color
-        let avg_r = ((vert0.r as u16 + vert1.r as u16 + vert2.r as u16) / 3) as u8;
-        let avg_g = ((vert0.g as u16 + vert1.g as u16 + vert2.g as u16) / 3) as u8;
-        let avg_b = ((vert0.b as u16 + vert1.b as u16 + vert2.b as u16) / 3) as u8;
-
-        let rgb555 = pack_rgb555(
-            rgb8_to_rgb5(avg_r),
-            rgb8_to_rgb5(avg_g),
-            rgb8_to_rgb5(avg_b),
-        );
-
-        // Face normal lighting (C++ render.cpp:1115-1146).
-        let diffuse = compute_face_diffuse(
-            [vert0.x as f64, vert0.y as f64, vert0.z as f64],
-            [vert1.x as f64, vert1.y as f64, vert1.z as f64],
-            [vert2.x as f64, vert2.y as f64, vert2.z as f64],
-            instance_tm,
-            camera.light_dir,
-            camera.light_ambient,
-        );
-
-        let shader = MeshShader {
-            rgb555,
-            diffuse,
-            water_z,
-            reflection_mode,
-        };
-
-        // Double-sided for meshes
-        rasterize(buf, buf_w, buf_h, &shader, [&sv0, &sv1, &sv2], true);
+    let mut projected: Vec<Vec<ProjectedFace>> = instances.iter().map(|_| Vec::new()).collect();
+    par_fill_cells(&mut projected, 1, |_, i| {
+        project_mesh(instances[i], camera, size, water_z, reflection_mode)
+    });
+    if projected.iter().all(Vec::is_empty) {
+        return;
     }
+    let buf_w = size[0];
+    par_rows(buf, buf_w as usize, BAND_ROWS, |first_row, band| {
+        let first_row = first_row as i32;
+        let rows = first_row..first_row + band.len() as i32 / buf_w;
+        for face in projected.iter().flatten() {
+            face.draw_rows(band, buf_w, rows.clone());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -463,16 +491,14 @@ mod tests {
         camera.update(buf_w as f64, buf_h as f64);
 
         let instance_tm: [f64; 16] = [
-            40.0, 0.0, 0.0, 0.0, 0.0, 40.0, 0.0, 0.0, 0.0, 0.0, 40.0, 0.0, 20.0, 20.0, 0.0, 1.0,
+            10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 5.0, 5.0, 0.0, 1.0,
         ];
         let mut buf = vec![Sample::clear_state(); (buf_w * buf_h) as usize];
 
-        render_mesh(
+        render_meshes(
             &mut buf,
-            buf_w,
-            buf_h,
-            &mesh,
-            &instance_tm,
+            [buf_w, buf_h],
+            &[(&mesh, &instance_tm)],
             &camera,
             None,
             false,

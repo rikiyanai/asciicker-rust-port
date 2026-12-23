@@ -17,7 +17,7 @@ use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
-use crate::render::mesh_shader::render_mesh;
+use crate::render::mesh_shader::render_meshes;
 use crate::render::parallel::{par_fill_cells, par_rows};
 use crate::render::quantize::rgb2pal;
 use crate::render::resolve::resolve_with_debug;
@@ -615,7 +615,7 @@ pub fn render_pipeline_system(
         let mut patches = Vec::new();
         terrain.query_visible(&camera.frustum_planes, |patch| patches.push(patch));
         crate::render::terrain_shader::render_patches(
-            buf, buf_w, buf_h, &patches, &camera, water_z, true,
+            buf, buf_w, buf_h, &patches, &camera, water_z, false,
         );
         timing.terrain_us = t1.elapsed().as_micros() as u64;
 
@@ -631,6 +631,7 @@ pub fn render_pipeline_system(
                 camera.pos[2] as f64,
             ],
         );
+        let mut meshes = Vec::new();
         for visible in visible_instances {
             match visible {
                 crate::world::bsp::VisibleInstance::Mesh(id) => {
@@ -640,20 +641,7 @@ pub fn render_pipeline_system(
                         continue;
                     };
                     if let Some(mesh) = mesh_registry.loaded.get(mesh_id) {
-                        render_mesh(
-                            buf,
-                            buf_w,
-                            buf_h,
-                            mesh,
-                            tm,
-                            &camera,
-                            if water_config.water_z > f32::NEG_INFINITY {
-                                Some(water_config.water_z)
-                            } else {
-                                None
-                            },
-                            false,
-                        );
+                        meshes.push((mesh, tm));
                     }
                 }
                 crate::world::bsp::VisibleInstance::Sprite(id) => {
@@ -709,6 +697,7 @@ pub fn render_pipeline_system(
                 }
             }
         }
+        render_meshes(buf, [buf_w, buf_h], &meshes, &camera, water_z, false);
         timing.world_us = t2.elapsed().as_micros() as u64;
 
         // Stage 4: SHADOW (player blob shadow, ported from C++ Stage 4)
@@ -795,6 +784,8 @@ pub fn render_pipeline_system(
                 &sample_buffer.samples,
                 &mut resolve_buf,
                 ascii_w as i32,
+                &camera,
+                water_config.water_z,
                 water_config.ripple_time,
                 &mut debug_grid.cells,
             );
@@ -1240,12 +1231,10 @@ mod tests {
 
         // Call render_mesh directly (same as pipeline Stage 3 would)
         let akm_mesh = registry.loaded.get("test_mesh").unwrap();
-        render_mesh(
+        render_meshes(
             &mut buf.samples,
-            buf_w,
-            buf_h,
-            akm_mesh,
-            &instance_tm,
+            [buf_w, buf_h],
+            &[(akm_mesh, &instance_tm)],
             &camera,
             None,
             false,

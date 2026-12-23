@@ -60,33 +60,27 @@ pub enum RuntimeInstance {
 /// Small half-extent for point-like instances (sprites, items).
 const POINT_HALF_EXTENT: f64 = 0.5;
 
-/// Compute the AABB of a unit cube `[-1,1]^3` transformed by a 4x4 column-major matrix.
-///
-/// The 8 corners of the unit cube are transformed, and the AABB is the min/max
-/// across all transformed corners. This matches the C++ `GetInstBBox` behavior
-/// for mesh instances.
-fn compute_transformed_unit_cube_bbox(tm: &[f64; 16]) -> Bbox {
+/// Compute the AABB of model-space points transformed by a 4x4 column-major matrix.
+fn transformed_bbox(tm: &[f64; 16], points: impl Iterator<Item = [f64; 3]>) -> Bbox {
     let mut bbox = [f64::MAX, f64::MIN, f64::MAX, f64::MIN, f64::MAX, f64::MIN];
-
-    for &sx in &[-1.0_f64, 1.0] {
-        for &sy in &[-1.0_f64, 1.0] {
-            for &sz in &[-1.0_f64, 1.0] {
-                // Column-major 4x4: col0=[0..3], col1=[4..7], col2=[8..11], col3=[12..15]
-                let x = tm[0] * sx + tm[4] * sy + tm[8] * sz + tm[12];
-                let y = tm[1] * sx + tm[5] * sy + tm[9] * sz + tm[13];
-                let z = tm[2] * sx + tm[6] * sy + tm[10] * sz + tm[14];
-
-                bbox[0] = bbox[0].min(x);
-                bbox[1] = bbox[1].max(x);
-                bbox[2] = bbox[2].min(y);
-                bbox[3] = bbox[3].max(y);
-                bbox[4] = bbox[4].min(z);
-                bbox[5] = bbox[5].max(z);
-            }
+    for [px, py, pz] in points {
+        for axis in 0..3 {
+            // Column-major 4x4: col0=[0..3], col1=[4..7], col2=[8..11], col3=[12..15]
+            let value = tm[axis] * px + tm[4 + axis] * py + tm[8 + axis] * pz + tm[12 + axis];
+            bbox[2 * axis] = bbox[2 * axis].min(value);
+            bbox[2 * axis + 1] = bbox[2 * axis + 1].max(value);
         }
     }
-
     bbox
+}
+
+/// Placeholder bounds until the mesh is loaded: the unit cube `[-1,1]^3`.
+fn compute_transformed_unit_cube_bbox(tm: &[f64; 16]) -> Bbox {
+    let corner = |i: usize, bit: usize| if i & bit != 0 { 1.0 } else { -1.0 };
+    transformed_bbox(
+        tm,
+        (0..8).map(|i| [corner(i, 1), corner(i, 2), corner(i, 4)]),
+    )
 }
 
 /// Compute a small AABB around a point position.
@@ -181,6 +175,16 @@ impl RuntimeInstance {
                     flags: *flags,
                 }
             }
+        }
+    }
+
+    /// Replace placeholder bounds by those of the actual mesh (C++ `MeshInst::UpdateBox`).
+    pub fn fit_bbox(&mut self, mesh: &AkmMesh) {
+        if let RuntimeInstance::Mesh { tm, bbox, .. } = self
+            && !mesh.vertices.is_empty()
+        {
+            let points = mesh.vertices.iter();
+            *bbox = transformed_bbox(tm, points.map(|v| [v.x as f64, v.y as f64, v.z as f64]));
         }
     }
 

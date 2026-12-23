@@ -105,7 +105,8 @@ pub fn transform_vertex_perspective(
 
     let ix = (sx + 0.5).floor() as i32;
     let iy = (sy + 0.5).floor() as i32;
-    let iz = wz.floor() as i32;
+    // Depth is world height, mirrored by `GameCamera::reflected`.
+    let iz = (camera.view_tm[10] * wz + camera.view_tm[14]).floor() as i32;
 
     let mut cull = 0i32;
     if ix < 0 {
