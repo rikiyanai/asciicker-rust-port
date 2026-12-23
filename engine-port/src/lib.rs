@@ -16,6 +16,7 @@ pub mod output;
 pub mod physics;
 pub mod render;
 pub mod screenshot;
+pub mod script;
 pub mod session;
 pub mod settings;
 pub mod system_sets;

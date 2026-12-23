@@ -16,7 +16,7 @@ name = "classic_view"
 required-features = ["classic-view"]
 
 [workspace]
-members = ["crates/editor", "crates/editor-window", "crates/sim", "crates/viewer", "crates/xpedit"]
+members = ["crates/editor", "crates/editor-window", "crates/script", "crates/sim", "crates/viewer", "crates/xpedit"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
@@ -33,6 +33,7 @@ classic-view = []
 schedule_dump = ["dep:bevy_mod_debugdump"]
 
 [dependencies]
+asciicker-script = { path = "crates/script" }
 asciicker-sim = { path = "crates/sim" }
 bevy = { version = "0.18.0", default-features = false, features = [
     "2d_api",
@@ -87,6 +88,10 @@ harness = false
 
 [profile.dev]
 opt-level = 0
+
+# Otherwise scripts are too slow to test.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
 
 # They draw whole sheets pixel by pixel.
 [profile.dev.package.asciicker-xpedit]

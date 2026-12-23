@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/rikiyanai/asciicker-rust-port/main/
 ```
 
 The installers download the latest release. Without one for your computer they compile the
-source, which needs git and [Rust](https://rustup.rs). From a checkout, run
+source, which needs git, [Rust](https://rustup.rs) and a C compiler. From a checkout, run
 `scripts/install.sh` or `scripts\install-windows.ps1`. Options:
 
 | Linux, macOS | Windows | |
@@ -67,6 +67,42 @@ chooses the size that gives about 120x75 of them.
 
 `asciiid` edits every map of the game and can run the game in a panel. Scripts control it with
 `--batch`, `--mcp` or `--cdp PORT`; `asciiid --help` lists the commands.
+
+## Scripts
+
+Text in the talk box (Tab) that starts with `\` is not said but runs as JavaScript:
+
+```js
+\akPrint(ak.getName(), ak.getWater())
+\ak.requestMove([0, 1, 1])                             // walk forward whatever the keys say
+\ak.requestMove([0, 0, 0])                             // back to the keys
+\this.p = []; ak.onFrame(() => { ak.getPos(this.p); if (this.p[0] > 50) ak.requestMove([0, 0, 0]) })
+\ak.onSay(text => { if (text == 'jump') { ak.requestJump(); return false } })
+\ak.onFrame(null)                                      // no longer called
+```
+
+| | |
+|---|---|
+| `ak.getPos(array)` | puts x, y, z into the array; 16 units of z are as high as one of x is wide |
+| `ak.getDir()`, `ak.getYaw()` | where the player and the view point, in degrees |
+| `ak.getName()` | name of the player |
+| `ak.getMount()` | 0 none, 1 wolf, 2 bee |
+| `ak.getAction()` | 1 during an attack, else 0 |
+| `ak.isGrounded()` | whether the player stands on something |
+| `ak.getWater()` | height of the water, as z |
+| `ak.getLight(array)` | direction of the light in three numbers, then its ambience |
+| `ak.getMoveIntent(array)` | the last `requestMove` |
+| `ak.requestMove([right, forward, share])` | is added to the keys until the next call; `share` 1 takes the keys away, 0 leaves them |
+| `ak.requestJump()` | jump |
+| `ak.requestSay(text)` | say something |
+| `ak.onSay(function)` | is called with each text you enter; `false` keeps it from being said |
+| `ak.onFrame(function)` | is called for every picture |
+| `akPrint(values...)` | shows a line at the lower left and in the log |
+
+The functions with an array take a second argument, the place in the array to start at.
+Variables are gone after the line; what you store in `this` stays until you quit. Errors are
+shown like printed lines. A script that takes too long is stopped, and scripts reach neither
+files nor the network. What other players say is never run.
 
 ## Running from source
 

@@ -15,6 +15,7 @@ use crate::output::AsciiOutputPlugin;
 use crate::render::CpuRasterizerPlugin;
 use crate::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use crate::screenshot::ScreenshotPlugin;
+use crate::script::ScriptPlugin;
 use crate::session::SessionPlugin;
 use crate::settings::{Settings, SettingsPlugin};
 use crate::terrain::TerrainPlugin;
@@ -59,6 +60,7 @@ pub fn add_game(app: &mut App, options: LaunchOptions) {
         AsciickerAudioPlugin,
         GamePlugin,
         SessionPlugin,
+        ScriptPlugin,
         DisplayCommandsPlugin,
         ScreenshotPlugin,
         (InputPlugin, UiPlugin, settings),

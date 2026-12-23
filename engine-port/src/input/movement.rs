@@ -95,6 +95,10 @@ impl Input<'_> {
             torque += pad_step(self.pad_axis(4) - self.pad_axis(5));
         }
 
+        let [scripted_x, scripted_y, share] = self.intent.scripted;
+        x = x * (1.0 - share) + scripted_x;
+        y = y * (1.0 - share) + scripted_y;
+
         if self.situation.grounded_bee {
             let length = (x * x + y * y).sqrt();
             if length > 0.5 {
