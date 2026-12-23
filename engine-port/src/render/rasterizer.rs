@@ -537,7 +537,7 @@ mod tests {
         rasterize(&mut buf, w, h, &shader, [&v0, &v1, &v2], false);
 
         // Pixel far outside triangle (0, 15) should remain at clear state
-        let outside = (w * 15 + 0) as usize;
+        let outside = (w * 15) as usize;
         assert_eq!(
             buf[outside].visual,
             Sample::clear_state().visual,
