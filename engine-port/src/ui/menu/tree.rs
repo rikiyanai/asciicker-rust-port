@@ -214,7 +214,7 @@ const KEYBOARD: &[(&str, &str)] = &[
     ("Shift", "walk slowly"),
     ("Q E, Del Ins", "turn"),
     ("Space", "jump"),
-    ("Enter", "attack"),
+    ("R", "attack"),
     ("1 to 9", "take item"),
     ("I, B", "inventory"),
     ("U", "use item"),

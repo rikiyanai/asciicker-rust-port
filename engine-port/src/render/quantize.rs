@@ -203,7 +203,7 @@ mod tests {
             let b8 = rgb5_to_rgb8(b5 as u16);
             let pal = rgb2pal([r8, g8, b8]);
             assert!(
-                pal >= 16 && pal <= 231,
+                (16..=231).contains(&pal),
                 "rgb555={rgb555} (r5={r5},g5={g5},b5={b5}) -> rgb888=({r8},{g8},{b8}) -> pal={pal} out of range"
             );
         }

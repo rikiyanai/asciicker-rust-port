@@ -64,7 +64,9 @@ function Install-Release {
         $unpacked = Join-Path $scratch 'game'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $scratch $archive), $unpacked)
-        foreach ($item in 'assets', 'asciicker.exe') {
+        # Older releases have only the first two.
+        $items = 'assets', 'asciicker.exe', 'data', 'asciiid.exe', 'xp_sprite_editor.exe', 'source_layer_contract_viewer.exe' | Where-Object { Test-Path -LiteralPath (Join-Path $unpacked $_) }
+        foreach ($item in $items) {
             $old = Join-Path $installRoot $item
             if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
             Move-Item -LiteralPath (Join-Path $unpacked $item) -Destination $old

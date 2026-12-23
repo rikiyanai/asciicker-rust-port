@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use asciicker_sim::appearance::{self, Appearance, Life, Locomotion, Presentation};
-use asciicker_sim::catalog::{self, profile_id, slot};
+use asciicker_sim::catalog::{self, slot};
 use asciicker_sim::client::{self, ClientSession, News, Phase};
 use asciicker_sim::movement::Mount;
 use asciicker_sim::protocol::{
@@ -354,7 +354,7 @@ pub(super) fn show_vitals(
         }
         let kind = if client.world().is_player(actor.id) {
             ActorKind::Player
-        } else if look.is_some_and(|look| look.profile == profile_id::GROMIT) {
+        } else if client.world().is_companion(actor.id) {
             ActorKind::Creature
         } else {
             ActorKind::Enemy

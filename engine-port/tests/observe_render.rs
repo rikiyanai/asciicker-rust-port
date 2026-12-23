@@ -10,6 +10,7 @@ use asciicker_engine::asset_loader::constants::HEIGHT_SCALE;
 use asciicker_engine::cli::{LaunchOptions, ObserveOptions};
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
+use asciicker_engine::input::Action;
 use asciicker_engine::maps::{MapPlugin, default_map_file};
 use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
@@ -17,6 +18,7 @@ use asciicker_engine::render::CpuRasterizerPlugin;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::terminal::HeadlessPlugins;
 use asciicker_engine::terrain::{RuntimeTerrain, TerrainPlugin};
+use asciicker_engine::ui::UiCells;
 use asciicker_engine::ui::data::LocalVitals;
 use asciicker_engine::world::WorldPlugin;
 use bevy::prelude::*;
@@ -123,6 +125,8 @@ fn the_world_looks_like_that_of_the_runtime() {
     })
     .insert_resource(options)
     .init_resource::<LocalVitals>()
+    .init_resource::<UiCells>()
+    .add_message::<Action>()
     .add_plugins((
         AssetLoaderPlugin,
         MapPlugin,

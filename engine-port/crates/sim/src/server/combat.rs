@@ -57,6 +57,12 @@ pub fn range(weapon: Weapon, to_npc: bool) -> f32 {
     }
 }
 
+/// Whether a swing from `from` hits the character `target` at `pos`.
+pub fn is_in_reach(weapon: Weapon, from: [f32; 3], target: u16, pos: [f32; 3]) -> bool {
+    let range = range(weapon, target >= NPC_ID_BASE);
+    is_level_with(pos, from, REACH_UP) && distance_squared(pos, from) <= range * range
+}
+
 impl Server {
     /// A player swings, at `target` only if there is one.
     pub(super) fn swing(&mut self, slot: u16, target: Option<u16>, stamp: Duration) {
@@ -141,13 +147,10 @@ impl Server {
     fn hits(&self, order: &SwingOrder, from: [f32; 3]) -> Vec<Hit> {
         let hit = |target: u16| {
             let pos = self.target(target)?.pos();
-            let distance_squared = distance_squared(pos, from);
-            let range = range(order.weapon, target >= NPC_ID_BASE);
-            let is_near = is_level_with(pos, from, REACH_UP) && distance_squared <= range * range;
-            is_near.then_some(Hit {
+            is_in_reach(order.weapon, from, target, pos).then(|| Hit {
                 target,
                 pos,
-                distance_squared,
+                distance_squared: distance_squared(pos, from),
             })
         };
         match order.target {

@@ -1,0 +1,12 @@
+# The view as the game shows it. The first map is that of a new session.
+RENDER
+SET_CAMERA 40 90 41000 30 45
+RENDER
+LOAD_MAP $ASSETS/a3d/game_map_y8.a3d
+RENDER
+SET_CAMERA 100 60 400 0 30
+RENDER
+SET_CAMERA 100 60 400 117.5 30
+RENDER
+SET_CAMERA -200 150 300 -45 70
+RENDER

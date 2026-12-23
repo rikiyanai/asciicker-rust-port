@@ -16,7 +16,7 @@ name = "classic_view"
 required-features = ["classic-view"]
 
 [workspace]
-members = ["crates/sim", "crates/viewer"]
+members = ["crates/editor", "crates/editor-window", "crates/sim", "crates/viewer", "crates/xpedit"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
@@ -87,6 +87,16 @@ harness = false
 
 [profile.dev]
 opt-level = 0
+
+# They draw whole sheets pixel by pixel.
+[profile.dev.package.asciicker-xpedit]
+opt-level = 2
+
+[profile.dev.package.asciicker-viewer]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
 
 [profile.release]
 opt-level = 3

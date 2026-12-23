@@ -18,7 +18,7 @@ const ATLAS_CELL_PX: usize = 16;
 /// The place of a glyph in the atlas, as in `material.additive.v1.lut_rgba8.json` of the
 /// C++ runtime. C++ marks other glyphs as an error; here their cells keep the similar glyph
 /// of the code page.
-fn place(id: u32) -> Option<u16> {
+pub fn place(id: u32) -> Option<u16> {
     let place = match id {
         512..=671 => id - 512,
         1876..=1879 => id - 1876 + 160,

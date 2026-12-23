@@ -32,9 +32,10 @@ pub fn material_below(
 }
 
 /// Raw height at which a body of `height` can stand at `[x, y]`: on the terrain, or on the
-/// first surface above it that leaves enough room. `None` beside the map.
+/// first surface above it that leaves enough room. `None` beside the map. C++ lets players start
+/// a little above raised cells, which do not carry them, and inside of meshes.
 pub fn standing_height(map: &dyn Surroundings, [x, y]: [f32; 2], height: f32) -> Option<f32> {
-    let terrain = map.terrain_height(x, y)?;
+    let terrain = map.ground_below(x.into(), y.into())?;
     let pos = [x, y, terrain];
     let mut soup = Soup::new(1.0, 2.0, terrain, pos, [0.0; 3]);
     map.collect(&Area::around_path(pos, [0.0; 2], 0.0), &mut soup);
@@ -68,12 +69,12 @@ mod tests {
             soup.add_faces(&[floor(100.0, [120, 80, 40, 0]), floor(0.0, [40, 120, 60, 0])]);
         }
 
-        fn terrain_height(&self, x: f32, _: f32) -> Option<f32> {
-            (x < 9.0).then_some(-20.0)
+        fn terrain_height(&self, _: f32, _: f32) -> Option<f32> {
+            None
         }
 
-        fn ground_below(&self, _: f64, _: f64) -> Option<f32> {
-            None
+        fn ground_below(&self, x: f64, _: f64) -> Option<f32> {
+            (x < 9.0).then_some(-20.0)
         }
     }
 
