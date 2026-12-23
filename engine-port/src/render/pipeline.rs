@@ -10,6 +10,7 @@
 use std::time::Instant;
 
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
 
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::WaterConfig;
@@ -20,12 +21,12 @@ use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
 use crate::render::mesh_shader::render_mesh;
 use crate::render::quantize::rgb2pal;
 use crate::render::resolve::resolve_with_debug;
-use crate::render::resolve_bridge::{AutoMatGlyphSelector, GlyphSelector, XTERM_256_PALETTE};
+use crate::render::resolve_bridge::XTERM_256_PALETTE;
 use crate::render::sample_buffer::SampleBuffer;
 use crate::render::shape_vector::{
-    ShapeVectorAlphabetRegistry, ShapeVectorConfig, ShapeVectorDecision, ShapeVectorFrameStats,
-    ShapeVectorGlyphSelector, ShapeVectorMatcher, ShapeVectorMode, ShapeVectorSkipReason,
-    optimize_glyph_colors,
+    CellShape, FrameSamples, ShapeVectorAlphabetRegistry, ShapeVectorAnalyzer, ShapeVectorConfig,
+    ShapeVectorDecision, ShapeVectorFrameStats, ShapeVectorMatcher, ShapeVectorMode,
+    ShapeVectorSkipReason, match_cell_shape, optimize_glyph_colors,
 };
 use crate::render::sprite_blit::{SpriteQueue, blit_sprite};
 use crate::render::types::AnsiCell;
@@ -257,8 +258,7 @@ fn choose_final_glyph(
 }
 
 fn choose_final_colors(
-    sample_buffer: &SampleBuffer,
-    materials: &[crate::render::material::Material],
+    frame: Option<&FrameSamples>,
     cell_x: usize,
     cell_y: usize,
     decision: &ShapeVectorDecision,
@@ -281,7 +281,7 @@ fn choose_final_colors(
     }
 
     let Some((opt_fg, opt_bg)) =
-        optimize_glyph_colors(sample_buffer, materials, cell_x, cell_y, final_glyph)
+        frame.and_then(|frame| optimize_glyph_colors(frame, cell_x, cell_y, final_glyph))
     else {
         return (resolve_fg_rgb, resolve_bg_rgb);
     };
@@ -296,6 +296,31 @@ fn choose_final_colors(
         XTERM_256_PALETTE[fg_pal as usize],
         XTERM_256_PALETTE[bg_pal as usize],
     )
+}
+
+/// Fill `out` (row-major, `width` wide) with `f(x, y)`, splitting rows across the
+/// compute task pool. `f` must be pure; the result does not depend on scheduling.
+fn par_fill_cells<T: Send>(mut out: &mut [T], width: usize, f: impl Fn(usize, usize) -> T + Sync) {
+    if out.is_empty() {
+        return;
+    }
+    const ROWS_PER_TASK: usize = 4;
+    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+    out.par_chunk_map_mut(pool, width * ROWS_PER_TASK, |chunk, cells| {
+        for (i, cell) in cells.iter_mut().enumerate() {
+            *cell = f(i % width, chunk * ROWS_PER_TASK + i / width);
+        }
+    });
+}
+
+/// Final look of one cell after glyph selection.
+#[derive(Clone, Copy, Default)]
+struct FinalCell {
+    glyph: u8,
+    fg: [u8; 3],
+    bg: [u8; 3],
+    preserved_resolve: bool,
+    semantic_gate: bool,
 }
 
 fn apply_player_shadow(
@@ -799,204 +824,127 @@ pub fn render_pipeline_system(
             );
         }
 
-        // Step 3: Glyph selection + RGBA conversion to cell_grid
-        // R7-CRIT-001 FIX: Use ShapeVectorGlyphSelector when matcher is available,
-        // otherwise fall back to AutoMatGlyphSelector.
-        // R8-XP-001 FIX: Water ripple (Step 2) is PRESERVED above — ordering correct.
-        // R7-XP-005 FIX: &mut sample_buffer.samples borrow DROPPED before this block.
-        // R20-F01: This is the inlined 3-step loop, NOT resolve_to_grid.
+        // Step 3: Glyph selection + RGBA conversion to cell_grid.
+        // Sampling (3a) and coloring (3c) are pure and run in parallel. Matching
+        // (3b) and stats (3d) depend on cell order and stay sequential.
+        let config = &*shape_vector_config;
+        let use_shapes =
+            shape_vec_matcher.is_some() && config.mode != ShapeVectorMode::OriginalOnly;
+        let is_gated = |cell: &AnsiCell| {
+            config.mode == ShapeVectorMode::Combined && is_shape_vector_semantic_gate_cell(cell)
+        };
+        let frame = use_shapes.then(|| FrameSamples::new(&sample_buffer, &mats.0));
+        let mut decisions = vec![ShapeVectorDecision::resolve_fallback(); ascii_w * ascii_h];
 
-        if let Some(mut matcher) = shape_vec_matcher {
-            if matcher.active_alphabet() != shape_vector_config.alphabet {
-                matcher.rebuild_from_alphabet(
-                    shape_vector_config.alphabet,
-                    shape_vector_alphabets.get(shape_vector_config.alphabet),
-                );
+        if let (Some(mut matcher), Some(frame)) = (shape_vec_matcher, frame.as_ref()) {
+            let alphabet = shape_vector_alphabets.get(config.alphabet);
+            if matcher.active_alphabet() != config.alphabet {
+                matcher.rebuild_from_alphabet(config.alphabet, alphabet);
             }
-            let mut shape_sel = ShapeVectorGlyphSelector {
-                alphabet: shape_vector_alphabets.get(shape_vector_config.alphabet),
-                matcher: &mut matcher,
-                materials: &mats.0,
-                water_z: water_config.water_z,
-                distance_threshold: shape_vector_config.distance_threshold,
-                global_crunch_exponent: shape_vector_config.global_crunch_exponent,
-                directional_crunch_exponent: shape_vector_config.directional_crunch_exponent,
-                sampling_quality: shape_vector_config.sampling_quality,
-                enable_global_crunch: shape_vector_config.enable_global_crunch,
-                enable_directional_crunch: shape_vector_config.enable_directional_crunch,
-                contrast_adaptive_threshold_boost: shape_vector_config
-                    .contrast_adaptive_threshold_boost,
-                enable_contrast_adaptive_threshold: shape_vector_config
-                    .enable_contrast_adaptive_threshold,
+
+            // 3a: sample every cell that is not gated.
+            let analyzer = ShapeVectorAnalyzer::new(
+                &sample_buffer,
+                frame,
+                alphabet,
+                config,
+                water_config.water_z,
+            );
+            let mut shapes: Vec<Option<CellShape>> = vec![None; ascii_w * ascii_h];
+            par_fill_cells(&mut shapes, ascii_w, |cx, cy| {
+                (!is_gated(&resolve_buf[cy * ascii_w + cx])).then(|| analyzer.analyze(cx, cy))
+            });
+
+            // 3b: match glyphs in cell order.
+            for (decision, shape) in decisions.iter_mut().zip(shapes) {
+                if let Some(shape) = shape {
+                    *decision = match_cell_shape(&mut matcher, config, shape);
+                }
+            }
+        }
+
+        // 3c: final glyph and colors.
+        let mut finals = vec![FinalCell::default(); ascii_w * ascii_h];
+        par_fill_cells(&mut finals, ascii_w, |cx, cy| {
+            let i = cy * ascii_w + cx;
+            let cell = &resolve_buf[i];
+            let decision = &decisions[i];
+            let resolve_fg_rgb = XTERM_256_PALETTE[cell.fg as usize];
+            let resolve_bk_rgb = XTERM_256_PALETTE[cell.bk as usize];
+            let (glyph, preserved_resolve, semantic_gate) = choose_final_glyph(
+                &sample_buffer,
+                &mats.0,
+                cx,
+                cy,
+                decision,
+                cell.gl,
+                resolve_fg_rgb,
+                resolve_bk_rgb,
+                config,
+                is_gated(cell),
+            );
+            let (fg, bg) = choose_final_colors(
+                frame.as_ref(),
+                cx,
+                cy,
+                decision,
+                cell.gl,
+                glyph,
+                resolve_fg_rgb,
+                resolve_bk_rgb,
+                preserved_resolve,
+                semantic_gate,
+            );
+            FinalCell {
+                glyph,
+                fg,
+                bg,
+                preserved_resolve,
+                semantic_gate,
+            }
+        });
+
+        // 3d: stats, debug flags and output, in cell order.
+        for (i, (final_cell, decision)) in finals.iter().zip(&decisions).enumerate() {
+            let FinalCell { glyph, fg, bg, .. } = *final_cell;
+            let resolve_glyph = resolve_buf[i].gl;
+            let mut flags = 0;
+            if glyph != resolve_glyph {
+                flags |= debug_flags::SHAPE_VECTOR_OVERRIDE;
+            }
+            if final_cell.preserved_resolve {
+                flags |= debug_flags::SHAPE_PRESERVED_RESOLVE;
+            }
+            if final_cell.semantic_gate {
+                flags |= debug_flags::SHAPE_GATED_SEMANTIC;
+                shape_vector_stats.semantic_gate_cells += 1;
+            }
+            shape_vector_stats.note_selection(*decision, resolve_glyph, glyph, fg, bg);
+            flags |= match decision.skip_reason {
+                Some(ShapeVectorSkipReason::Clear) => debug_flags::SHAPE_SKIP_CLEAR,
+                Some(ShapeVectorSkipReason::Underwater) => debug_flags::SHAPE_SKIP_UNDERWATER,
+                Some(ShapeVectorSkipReason::DistanceThreshold) => debug_flags::SHAPE_SKIP_THRESHOLD,
+                None => 0,
             };
-            for cy in 0..ascii_h {
-                for cx in 0..ascii_w {
-                    let i = cy * ascii_w + cx;
-                    let cell = &resolve_buf[i];
-                    let semantic_gate =
-                        matches!(shape_vector_config.mode, ShapeVectorMode::Combined)
-                            && is_shape_vector_semantic_gate_cell(cell);
-                    let decision = if shape_vector_config.mode == ShapeVectorMode::OriginalOnly
-                        || semantic_gate
-                    {
-                        ShapeVectorDecision::resolve_fallback()
-                    } else {
-                        shape_sel.select_glyph_with_debug(&sample_buffer, cx, cy)
-                    };
-                    let resolve_fg_rgb = XTERM_256_PALETTE[cell.fg as usize];
-                    let resolve_bk_rgb = XTERM_256_PALETTE[cell.bk as usize];
-                    let (gl, preserved_resolve, semantic_gate) = choose_final_glyph(
-                        &sample_buffer,
-                        &mats.0,
-                        cx,
-                        cy,
-                        &decision,
-                        cell.gl,
-                        resolve_fg_rgb,
-                        resolve_bk_rgb,
-                        &shape_vector_config,
-                        semantic_gate,
-                    );
-                    let (fg_rgb, bk_rgb) = choose_final_colors(
-                        &sample_buffer,
-                        &mats.0,
-                        cx,
-                        cy,
-                        &decision,
-                        cell.gl,
-                        gl,
-                        resolve_fg_rgb,
-                        resolve_bk_rgb,
-                        preserved_resolve,
-                        semantic_gate,
-                    );
-                    if gl != cell.gl {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_VECTOR_OVERRIDE;
-                    }
-                    if preserved_resolve {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_PRESERVED_RESOLVE;
-                    }
-                    if semantic_gate {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_GATED_SEMANTIC;
-                        shape_vector_stats.semantic_gate_cells += 1;
-                    }
-
-                    shape_vector_stats.note_selection(decision, cell.gl, gl, fg_rgb, bk_rgb);
-
-                    match decision.skip_reason {
-                        Some(crate::render::shape_vector::ShapeVectorSkipReason::Clear) => {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_SKIP_CLEAR;
-                        }
-                        Some(crate::render::shape_vector::ShapeVectorSkipReason::Underwater) => {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_SKIP_UNDERWATER;
-                        }
-                        Some(
-                            crate::render::shape_vector::ShapeVectorSkipReason::DistanceThreshold,
-                        ) => {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_SKIP_THRESHOLD;
-                        }
-                        None => {}
-                    }
-                    if decision.glyph.is_none() {
-                        if gl == b' ' {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_FALLBACK_SPACE;
-                        } else {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_FALLBACK_STRUCTURAL;
-                        }
-                    }
-                    if gl == b' ' && (bk_rgb != [0, 0, 0] || fg_rgb != bk_rgb) {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_COLORED_SPACE;
-                    }
-                    debug_grid.cells[i].shape_distance = decision.distance.unwrap_or(0.0);
-                    debug_grid.cells[i].resolve_glyph = cell.gl as u16;
-                    debug_grid.cells[i].final_glyph = gl as u16;
-
-                    cell_grid.char_indices[i] = gl as u16;
-                    cell_grid.fg_colors[i] = [fg_rgb[0], fg_rgb[1], fg_rgb[2], 255];
-                    cell_grid.bg_colors[i] = [bk_rgb[0], bk_rgb[1], bk_rgb[2], 255];
-                }
+            if decision.glyph.is_none() {
+                flags |= if glyph == b' ' {
+                    debug_flags::SHAPE_FALLBACK_SPACE
+                } else {
+                    debug_flags::SHAPE_FALLBACK_STRUCTURAL
+                };
             }
-        } else {
-            let mut auto_sel = AutoMatGlyphSelector;
-            for cy in 0..ascii_h {
-                for cx in 0..ascii_w {
-                    let i = cy * ascii_w + cx;
-                    let cell = &resolve_buf[i];
-                    let resolve_fg_rgb = XTERM_256_PALETTE[cell.fg as usize];
-                    let resolve_bk_rgb = XTERM_256_PALETTE[cell.bk as usize];
-                    let semantic_gate =
-                        matches!(shape_vector_config.mode, ShapeVectorMode::Combined)
-                            && is_shape_vector_semantic_gate_cell(cell);
-                    let decision = if shape_vector_config.mode == ShapeVectorMode::OriginalOnly
-                        || semantic_gate
-                    {
-                        ShapeVectorDecision::resolve_fallback()
-                    } else {
-                        match auto_sel.select_glyph(&sample_buffer, cx, cy) {
-                            Some(glyph) => ShapeVectorDecision {
-                                glyph: Some(glyph),
-                                ..ShapeVectorDecision::default()
-                            },
-                            None => ShapeVectorDecision::resolve_fallback(),
-                        }
-                    };
-                    let (gl, preserved_resolve, semantic_gate) = choose_final_glyph(
-                        &sample_buffer,
-                        &mats.0,
-                        cx,
-                        cy,
-                        &decision,
-                        cell.gl,
-                        resolve_fg_rgb,
-                        resolve_bk_rgb,
-                        &shape_vector_config,
-                        semantic_gate,
-                    );
-                    let (fg_rgb, bk_rgb) = choose_final_colors(
-                        &sample_buffer,
-                        &mats.0,
-                        cx,
-                        cy,
-                        &decision,
-                        cell.gl,
-                        gl,
-                        resolve_fg_rgb,
-                        resolve_bk_rgb,
-                        preserved_resolve,
-                        semantic_gate,
-                    );
-                    if gl != cell.gl {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_VECTOR_OVERRIDE;
-                    }
-                    if preserved_resolve {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_PRESERVED_RESOLVE;
-                    }
-                    if semantic_gate {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_GATED_SEMANTIC;
-                        shape_vector_stats.semantic_gate_cells += 1;
-                    }
-
-                    shape_vector_stats.note_selection(decision, cell.gl, gl, fg_rgb, bk_rgb);
-
-                    if decision.glyph.is_none() {
-                        if gl == b' ' {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_FALLBACK_SPACE;
-                        } else {
-                            debug_grid.cells[i].flags |= debug_flags::SHAPE_FALLBACK_STRUCTURAL;
-                        }
-                    }
-                    if gl == b' ' && (bk_rgb != [0, 0, 0] || fg_rgb != bk_rgb) {
-                        debug_grid.cells[i].flags |= debug_flags::SHAPE_COLORED_SPACE;
-                    }
-                    debug_grid.cells[i].shape_distance = decision.distance.unwrap_or(0.0);
-                    debug_grid.cells[i].resolve_glyph = cell.gl as u16;
-                    debug_grid.cells[i].final_glyph = gl as u16;
-
-                    cell_grid.char_indices[i] = gl as u16;
-                    cell_grid.fg_colors[i] = [fg_rgb[0], fg_rgb[1], fg_rgb[2], 255];
-                    cell_grid.bg_colors[i] = [bk_rgb[0], bk_rgb[1], bk_rgb[2], 255];
-                }
+            if glyph == b' ' && (bg != [0, 0, 0] || fg != bg) {
+                flags |= debug_flags::SHAPE_COLORED_SPACE;
             }
+            let debug_cell = &mut debug_grid.cells[i];
+            debug_cell.flags |= flags;
+            debug_cell.shape_distance = decision.distance.unwrap_or(0.0);
+            debug_cell.resolve_glyph = resolve_glyph as u16;
+            debug_cell.final_glyph = glyph as u16;
+
+            cell_grid.char_indices[i] = glyph as u16;
+            cell_grid.fg_colors[i] = [fg[0], fg[1], fg[2], 255];
+            cell_grid.bg_colors[i] = [bg[0], bg[1], bg[2], 255];
         }
     }
     timing.resolve_us = t5.elapsed().as_micros() as u64;

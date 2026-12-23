@@ -37,6 +37,7 @@ use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::terrain::shadow::{default_light_dir, update_terrain_dark};
 use asciicker_engine::world::RuntimeWorld;
+use bevy::app::TaskPoolOptions;
 use bevy::prelude::*;
 
 const ORBIT_FRAMES: usize = 30;
@@ -144,6 +145,8 @@ fn main() {
     // `cargo bench` passes `--bench`; anything else is a row filter.
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
 
+    // Same thread split as the game (DefaultPlugins), not every core.
+    TaskPoolOptions::default().create_default_pools();
     let mut world = build_world();
     let mut schedule = Schedule::default();
     schedule.add_systems(render_pipeline_system);
