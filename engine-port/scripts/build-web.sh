@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Builds the game for browsers into engine-port/.web, ready to be served as it is:
+#   scripts/build-web.sh [MAP.a3d...]      without maps: all that are installed
+# Try it: cargo run --release -- server --listen 127.0.0.1 --port 8765 --web .web
+# web-tools.sh says what is needed, web/README.md how to host it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/web-tools.sh
+
+rm -rf .web
+mkdir .web
+build_wasm asciicker .web asciicker web
+${ASCIICKER:-cargo run --release --} web-pack --web .web "$@"
+
+cp web/index.html web/page.css web/page.js web/address.js web/rain.js .web/
+cp assets/icons/app.png .web/icon.png
+version=$(cat .web/* | sha256sum | cut -c1-12)
+size=$(wc -c < .web/asciicker_bg.wasm | tr -d ' ')
+sed -i "s/__VERSION__/$version/g; s/__WASM_SIZE__/$size/" .web/index.html
+sed -i "s/\(from \"[^\"]*\.js\)\"/\1?v=$version\"/" .web/page.js
+gzip -9 -k .web/asciicker_bg.wasm .web/asciicker.js
+du -sh .web

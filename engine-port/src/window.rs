@@ -1,10 +1,9 @@
 //! The window: choice of the font, the grid that fits, zoom, full screen, title and icon.
 
-use bevy::image::{CompressedImageFormats, ImageLoaderSettings, ImageSampler, ImageType};
+use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode, WindowResolution};
-use bevy::winit::WINIT_WINDOWS;
 
 use crate::cli::{CellSize, LaunchOptions};
 use crate::game::state::GameState;
@@ -22,7 +21,11 @@ use crate::system_sets::CharacterSet;
 /// Pixels per side of the characters of `assets/fonts/cp437_<n>x<n>.png`.
 pub const FONT_SIZES: [u32; 14] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40];
 
-pub const MAX_GRID: [u32; 2] = [480, 270];
+/// A browser draws all cells on one processor.
+pub const MAX_GRID: [u32; 2] = match cfg!(target_arch = "wasm32") {
+    true => [160, 160],
+    false => [480, 270],
+};
 /// Larger fonts are avoided if they leave fewer cells than this.
 const MIN_GRID: [u32; 2] = [45, 36];
 
@@ -69,6 +72,16 @@ impl CellLayout {
     }
 }
 
+/// What the options ask for, or in a browser the size that the C++ game chooses there.
+fn cell_size(options: &LaunchOptions, window: &Window) -> CellSize {
+    if cfg!(target_arch = "wasm32") {
+        let size = window.physical_size().as_vec2() / 1000.0;
+        CellSize::Pixels(7.5 * size.length() * window.scale_factor())
+    } else {
+        options.cell_size
+    }
+}
+
 /// Index into [`FONT_SIZES`] for a window without zoom.
 fn base_font(cell_size: CellSize, window: [u32; 2]) -> usize {
     // The first of equally good fonts wins.
@@ -77,7 +90,7 @@ fn base_font(cell_size: CellSize, window: [u32; 2]) -> usize {
         (0..FONT_SIZES.len()).min_by(better).unwrap()
     };
     match cell_size {
-        CellSize::Pixels(pixels) => closest(&|size| size.abs_diff(pixels) as f32),
+        CellSize::Pixels(pixels) => closest(&|size| (size as f32 - pixels).abs()),
         CellSize::FitWindow => {
             let area = window[0] as f32 * window[1] as f32;
             closest(&|size| (120.0 * 75.0 - area / (size * size) as f32).abs())
@@ -130,6 +143,11 @@ pub fn primary_window(options: &LaunchOptions) -> Window {
         title: title(&options.map_path()),
         resolution: WindowResolution::new(width, height),
         position: WindowPosition::At(IVec2::splat(100)),
+        #[cfg(target_arch = "wasm32")]
+        canvas: Some("#game".to_string()),
+        fit_canvas_to_parent: true,
+        // The page itself keeps some keys for the browser.
+        prevent_default_event_handling: false,
         ..default()
     }
 }
@@ -171,8 +189,10 @@ impl Plugin for GridWindowPlugin {
         .insert_resource(ExtendedGlyphs(extended))
         .init_resource::<FontZoom>()
         .add_plugins(AsciiGpuPlugin)
-        .add_systems(Startup, (spawn_camera, set_icon))
-        .add_systems(
+        .add_systems(Startup, spawn_camera);
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_systems(Startup, set_icon);
+        app.add_systems(
             Update,
             (obey_display_commands, fit_grid_to_window)
                 .chain()
@@ -232,7 +252,10 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((Camera2d, Msaa::Off));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn set_icon(window: Single<Entity, With<PrimaryWindow>>) {
+    use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+
     let image = Image::from_buffer(
         include_bytes!("../assets/icons/app.png"),
         ImageType::Extension("png"),
@@ -244,7 +267,7 @@ fn set_icon(window: Single<Entity, With<PrimaryWindow>>) {
     .expect("the icon is a PNG");
     let size = image.size();
     let icon = winit::window::Icon::from_rgba(image.data.unwrap_or_default(), size.x, size.y);
-    WINIT_WINDOWS.with_borrow(|windows| {
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
         if let Some(window) = windows.get_window(*window) {
             window.set_window_icon(icon.ok());
         }
@@ -257,11 +280,12 @@ fn obey_display_commands(
     options: Res<LaunchOptions>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
+    let cell_size = cell_size(&options, &window);
     for command in commands.read() {
         let size = [window.physical_width(), window.physical_height()];
         match command {
-            DisplayCommand::ZoomIn => zoom.0 = step_zoom(options.cell_size, size, zoom.0, 1),
-            DisplayCommand::ZoomOut => zoom.0 = step_zoom(options.cell_size, size, zoom.0, -1),
+            DisplayCommand::ZoomIn => zoom.0 = step_zoom(cell_size, size, zoom.0, 1),
+            DisplayCommand::ZoomOut => zoom.0 = step_zoom(cell_size, size, zoom.0, -1),
             DisplayCommand::ToggleFullscreen => {
                 window.mode = match window.mode {
                     WindowMode::Windowed => {
@@ -293,7 +317,7 @@ fn fit_grid_to_window(
         // Minimized.
         return;
     }
-    let font = zoomed_font(options.cell_size, size, zoom.0);
+    let font = zoomed_font(cell_size(&options, &window), size, zoom.0);
     let fitting = CellLayout::new(FONT_SIZES[font], size);
     if output.font_atlas_handle != fonts.0[font] || *layout != fitting {
         *layout = fitting;
@@ -357,7 +381,7 @@ mod tests {
     use super::*;
     use crate::render::camera::GameCamera;
 
-    const DEFAULT: CellSize = CellSize::Pixels(12);
+    const DEFAULT: CellSize = CellSize::Pixels(12.0);
 
     fn grid_of(cell_size: CellSize, window: [u32; 2], zoom: i32) -> (u32, [u32; 2]) {
         let layout = CellLayout::new(FONT_SIZES[zoomed_font(cell_size, window, zoom)], window);

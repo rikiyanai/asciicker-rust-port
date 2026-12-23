@@ -112,7 +112,11 @@ impl Drop for WsClient {
 }
 
 fn open(address: &ServerAddress, events: &Sender<ClientEvent>) -> Result<Socket, String> {
-    let scheme = if is_encrypted(address) { "wss" } else { "ws" };
+    let scheme = if is_encrypted(&address.host) {
+        "wss"
+    } else {
+        "ws"
+    };
     let socket = WebSocket::new(&format!("{scheme}://{address}")).map_err(|error| {
         let error = error.dyn_ref::<js_sys::Error>();
         error.map_or_else(String::new, |error| error.message().into())
@@ -156,8 +160,12 @@ fn open(address: &ServerAddress, events: &Sender<ClientEvent>) -> Result<Socket,
 }
 
 /// Pages from an encrypted address may open only encrypted connections, except to this computer.
-fn is_encrypted(address: &ServerAddress) -> bool {
-    let is_here = matches!(address.host.as_str(), "localhost" | "127.0.0.1");
+fn is_encrypted(host: &str) -> bool {
+    let is_here = matches!(host, "localhost" | "127.0.0.1");
     let protocol = web_sys::window().and_then(|window| window.location().protocol().ok());
     !is_here && protocol.is_some_and(|protocol| protocol == "https:")
+}
+
+pub fn default_port(host: &str) -> u16 {
+    if is_encrypted(host) { 443 } else { 80 }
 }

@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use asciicker_sim::map_data::MapItem;
 
-use super::base_path;
+use crate::files;
 
-const LOCAL_MAP: &str = "assets/original_game_map_y8.a3d";
+/// Where an own copy of the original map can be, and where the one of the repository is.
+pub const LOCAL_MAP: &str = "assets/original_game_map_y8.a3d";
 const TRACKED_MAP: &str = "../ORIGINALGAMEgame_map_y8.a3d";
 
 /// What a map file does not say about itself.
@@ -98,10 +99,7 @@ pub struct MapEntry {
 /// The maps in `assets/a3d` and the folders in it. The original map is first, then those with a
 /// title, then the others by name.
 pub fn available_maps() -> Vec<MapEntry> {
-    let mut files = Vec::new();
-    let folder = base_path().join("assets/a3d");
-    files.extend(maps_in(&folder));
-    files.extend(entries(&folder).flat_map(|folder| maps_in(&folder)));
+    let mut files = other_maps();
     let rank = |file: &PathBuf| {
         let known = KNOWN_MAPS
             .iter()
@@ -127,13 +125,21 @@ pub fn available_maps() -> Vec<MapEntry> {
     maps
 }
 
-fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.map(|entry| entry.path())
+#[cfg(not(target_arch = "wasm32"))]
+fn other_maps() -> Vec<PathBuf> {
+    let folder = files::base_path().join("assets/a3d");
+    let folders = files::list(&folder).filter(|path| path.is_dir());
+    let mut maps: Vec<_> = files::list(&folder)
+        .chain(folders.flat_map(|folder| files::list(&folder)))
+        .collect();
+    maps.retain(|path| path.extension().is_some_and(|extension| extension == "a3d"));
+    maps
 }
 
-fn maps_in(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
-    entries(folder).filter(|path| path.extension().is_some_and(|extension| extension == "a3d"))
+#[cfg(target_arch = "wasm32")]
+fn other_maps() -> Vec<PathBuf> {
+    let maps = crate::web::maps().into_iter().skip(1);
+    maps.map(|map| map.map.into()).collect()
 }
 
 fn title_of(file: &Path) -> String {
@@ -147,7 +153,7 @@ fn title_of(file: &Path) -> String {
 pub(super) fn map_file(base: &Path, map: Option<&str>) -> PathBuf {
     let Some(map) = map else {
         let local = base.join(LOCAL_MAP);
-        return if local.exists() {
+        return if files::is_file(&local) {
             local
         } else {
             base.join(TRACKED_MAP)
@@ -156,7 +162,7 @@ pub(super) fn map_file(base: &Path, map: Option<&str>) -> PathBuf {
     let candidates = ["", "assets", "assets/a3d"].map(|folder| base.join(folder).join(map));
     std::iter::once(PathBuf::from(map))
         .chain(candidates)
-        .find(|path| path.is_file())
+        .find(|path| files::is_file(path))
         .unwrap_or_else(|| PathBuf::from(map))
 }
 
@@ -168,7 +174,7 @@ mod tests {
     fn the_original_map_is_always_there() {
         let maps = available_maps();
         assert_eq!(maps[0].title, "ORIGINAL MAP");
-        assert!(map_file(&base_path(), None).is_file());
+        assert!(map_file(&files::base_path(), None).is_file());
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crossterm::event::{
 };
 use crossterm::{event, execute, queue};
 
-use crate::commands::install_dir;
+use crate::files::base_path;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
@@ -243,9 +243,7 @@ impl ConsoleFont {
     fn set(&self) {
         let size = CONSOLE_FONTS[self.index];
         let font = format!("assets/fonts/cp437_{size}x{size}.png.psf");
-        let _ = Command::new("setfont")
-            .arg(install_dir().join(font))
-            .status();
+        let _ = Command::new("setfont").arg(base_path().join(font)).status();
     }
 }
 

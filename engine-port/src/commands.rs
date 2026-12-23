@@ -6,22 +6,16 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bevy::asset::io::file::FileAssetReader;
-
 use crate::cli::LaunchOptions;
+use crate::files::base_path;
 use crate::maps::default_map_file;
 use crate::window::FONT_SIZES;
 
 const TOWN: &str = "numabe/.run/fl4876_builds/live_numabe";
 
-/// The folder with `assets/`.
-pub fn install_dir() -> PathBuf {
-    FileAssetReader::get_base_path()
-}
-
 /// A checkout of the CP437 runtime, which holds the Numabe town and its editor.
 fn runtime_dir() -> Result<PathBuf, String> {
-    let installed = install_dir().join("runtime");
+    let installed = base_path().join("runtime");
     let dir = std::env::var_os("ASCIICKER_RUNTIME_DIR").map_or(installed, PathBuf::from);
     if dir.join(TOWN).join("output.a3d").is_file() {
         return Ok(dir);
@@ -72,7 +66,7 @@ pub fn run_editor() -> Result<(), String> {
 
 /// Look for the files that the game cannot do without. Returns what to print.
 pub fn check() -> Result<String, String> {
-    let dir = install_dir();
+    let dir = base_path();
     let fonts = FONT_SIZES.map(|size| format!("assets/fonts/cp437_{size}x{size}.png"));
     let mut missing: Vec<String> = fonts.into_iter().collect();
     missing.extend(["assets/meshes", "assets/sprites"].map(String::from));
@@ -188,10 +182,7 @@ fn ask_for_map() -> io::Result<Option<String>> {
 
 /// The installed maps and those of the runtime, by name.
 fn maps() -> Vec<PathBuf> {
-    let mut folders = vec![
-        install_dir().join("assets"),
-        install_dir().join("assets/a3d"),
-    ];
+    let mut folders = vec![base_path().join("assets"), base_path().join("assets/a3d")];
     if let Ok(runtime) = runtime_dir() {
         folders.push(runtime.join("numabe/assets/a3d"));
     }

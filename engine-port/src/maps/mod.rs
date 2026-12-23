@@ -9,18 +9,20 @@ pub mod trains;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread::JoinHandle;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use asciicker_sim::a3d::{Geometry, MinimapMarker};
 use asciicker_sim::map_data::{MapData, PlayerStart};
+use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
 
 use crate::cli::LaunchOptions;
+use crate::files::base_path;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::sprite_atlas::SpriteRegistry;
 
-pub use known::{MapEntry, available_maps};
-use load::{LoadError, LoadedMap, Progress, load_map};
+pub use known::{LOCAL_MAP, MapEntry, available_maps};
+use load::{LoadError, LoadedMap, Progress};
 use trains::{TrainOptions, Trains, move_trains};
 
 /// Which map to play. Writing to it loads that map, even if it is the same one again.
@@ -85,7 +87,7 @@ pub enum MapStatus {
 }
 
 pub struct Loading {
-    thread: JoinHandle<Result<LoadedMap, LoadError>>,
+    result: SyncCell<Receiver<Result<LoadedMap, LoadError>>>,
     progress: Arc<Progress>,
 }
 
@@ -122,11 +124,25 @@ impl Plugin for MapPlugin {
 
 fn start_loading(choice: Res<MapChoice>, mut status: ResMut<MapStatus>) {
     let progress = Arc::new(Progress::default());
-    let thread = std::thread::spawn({
-        let (choice, progress) = (choice.clone(), progress.clone());
-        move || load_map(&choice, &progress)
+    let (sender, result) = channel();
+    load_aside(choice.clone(), progress.clone(), sender);
+    let result = SyncCell::new(result);
+    *status = MapStatus::Loading(Loading { result, progress });
+}
+
+#[cfg(target_arch = "wasm32")]
+use crate::web::load_aside;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_aside(
+    choice: MapChoice,
+    progress: Arc<Progress>,
+    result: std::sync::mpsc::Sender<Result<LoadedMap, LoadError>>,
+) {
+    std::thread::spawn(move || {
+        // Nobody listens any more if another map was chosen.
+        let _ = result.send(load::load_map(&choice, &progress));
     });
-    *status = MapStatus::Loading(Loading { thread, progress });
 }
 
 fn finish_loading(
@@ -134,15 +150,17 @@ fn finish_loading(
     mut status: ResMut<MapStatus>,
     mut sprites: ResMut<SpriteRegistry>,
 ) {
-    if !matches!(&*status, MapStatus::Loading(loading) if loading.thread.is_finished()) {
-        return;
-    }
-    let MapStatus::Loading(loading) = std::mem::replace(&mut *status, MapStatus::Ready) else {
+    let MapStatus::Loading(loading) = status.bypass_change_detection() else {
         return;
     };
-    let result = loading.thread.join();
-    match result.unwrap_or(Err(LoadError::Panicked)) {
+    let result = match loading.result.get().try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return,
+        Err(TryRecvError::Disconnected) => Err(LoadError::Panicked),
+    };
+    match result {
         Ok(loaded) => {
+            *status = MapStatus::Ready;
             info!(
                 "{}: {} patches, {} instances, {} meshes",
                 loaded.map.path.display(),
@@ -168,11 +186,6 @@ fn finish_loading(
 /// The file of the original map, which is played without another choice.
 pub fn default_map_file() -> PathBuf {
     known::map_file(&base_path(), None)
-}
-
-/// Folder that contains `assets`, as Bevy has it.
-pub(crate) fn base_path() -> PathBuf {
-    bevy::asset::io::file::FileAssetReader::get_base_path()
 }
 
 /// Whether `RuntimeTerrain` and the rest belong to the map that was chosen last.

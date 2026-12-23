@@ -2,8 +2,9 @@
 //! the user. The settings of the C++ game are taken over the first time.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::io;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -11,9 +12,13 @@ use serde::{Deserialize, Serialize};
 use crate::audio::Mute;
 use crate::input::{Gamepad, InputSettings};
 use crate::render::camera::{GameCamera, camera_update_system};
+#[cfg(target_arch = "wasm32")]
+use crate::web::Storage;
 
 pub const MAX_NAME: usize = 30;
 const FILE: &str = "asciicker.json";
+/// What was in it when it could not be read.
+const OLD_FILE: &str = "asciicker.old";
 /// Of the C++ game: four phrases of 256 bytes and a length, then four switches.
 const CPP_FILE: &str = "asciicker.cfg";
 const CPP_PHRASE: usize = 256;
@@ -71,21 +76,17 @@ impl Settings {
         }
     }
 
-    fn load(dir: &Path) -> Self {
-        let path = dir.join(FILE);
-        match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-                warn!(
-                    "{} cannot be read, it is kept as .old: {error}",
-                    path.display()
-                );
-                if let Err(error) = fs::rename(&path, path.with_extension("old")) {
-                    warn!("{}: {error}", path.display());
+    fn load(storage: &Storage) -> Self {
+        match storage.read(FILE) {
+            Some(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
+                warn!("{FILE} cannot be read, it is kept as .old: {error}");
+                if let Err(error) = storage.write(OLD_FILE, &text) {
+                    warn!("{OLD_FILE}: {error}");
                 }
                 Self::default()
             }),
-            Err(_) => fs::read(dir.join(CPP_FILE))
-                .ok()
+            None => storage
+                .read(CPP_FILE)
                 .and_then(|bytes| Self::from_cpp(&bytes))
                 .unwrap_or_default(),
         }
@@ -114,11 +115,8 @@ impl Settings {
         })
     }
 
-    fn save(&self, dir: &Path) -> io::Result<()> {
-        // A crash must not leave half a file.
-        let new = dir.join(FILE).with_extension("new");
-        fs::write(&new, serde_json::to_string_pretty(self)?)?;
-        fs::rename(new, dir.join(FILE))
+    fn save(&self, storage: &Storage) -> io::Result<()> {
+        storage.write(FILE, &serde_json::to_vec_pretty(self)?)
     }
 }
 
@@ -143,8 +141,30 @@ fn cpp_gamepad_file(pad: &Gamepad) -> String {
     allowed.collect()
 }
 
-/// Where the files of the user are: as in C++, beside the program if there is no other
-/// place.
+/// The folder with the files of the user.
+#[cfg(not(target_arch = "wasm32"))]
+struct Storage(PathBuf);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Storage {
+    fn of_user() -> Self {
+        Self(user_dir())
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(name)).ok()
+    }
+
+    fn write(&self, name: &str, content: &[u8]) -> io::Result<()> {
+        // A crash must not leave half a file.
+        let new = self.0.join(name).with_extension("new");
+        std::fs::write(&new, content)?;
+        std::fs::rename(new, self.0.join(name))
+    }
+}
+
+/// As in C++, beside the program if there is no other place.
+#[cfg(not(target_arch = "wasm32"))]
 fn user_dir() -> PathBuf {
     let variables: &[&str] = match cfg!(windows) {
         true => &["APPDATA"],
@@ -160,7 +180,7 @@ fn user_dir() -> PathBuf {
 }
 
 #[derive(Resource)]
-struct SettingsDir(PathBuf);
+struct SettingsStorage(Storage);
 
 /// Makes the settings work.
 pub struct SettingsPlugin {
@@ -173,9 +193,9 @@ impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         let is_new = resource_added::<Settings>;
         if self.is_saved {
-            let dir = user_dir();
-            app.insert_resource(Settings::load(&dir))
-                .insert_resource(SettingsDir(dir))
+            let storage = Storage::of_user();
+            app.insert_resource(Settings::load(&storage))
+                .insert_resource(SettingsStorage(storage))
                 .add_systems(
                     Last,
                     save.run_if(resource_changed::<Settings>.and(not(is_new))),
@@ -194,8 +214,8 @@ impl Plugin for SettingsPlugin {
     }
 }
 
-fn save(settings: Res<Settings>, dir: Res<SettingsDir>) {
-    if let Err(error) = settings.save(&dir.0) {
+fn save(settings: Res<Settings>, storage: Res<SettingsStorage>) {
+    if let Err(error) = settings.save(&storage.0) {
         warn!("the settings are not saved: {error}");
     }
 }
@@ -222,7 +242,7 @@ fn apply(
 fn load_gamepad(
     mut pad: ResMut<Gamepad>,
     settings: Res<Settings>,
-    dir: Res<SettingsDir>,
+    storage: Res<SettingsStorage>,
     mut known: Local<Option<String>>,
 ) {
     let key = pad.connected().then(|| gamepad_key(&pad));
@@ -231,7 +251,7 @@ fn load_gamepad(
     }
     if let Some(key) = &key {
         let saved = settings.gamepads.get(key).cloned();
-        let mapping = saved.or_else(|| fs::read(dir.0.join(cpp_gamepad_file(&pad))).ok());
+        let mapping = saved.or_else(|| storage.0.read(&cpp_gamepad_file(&pad)));
         if let Some(mapping) = mapping {
             pad.set_mapping(&mapping);
         }
@@ -241,6 +261,8 @@ fn load_gamepad(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -266,7 +288,7 @@ mod tests {
         let dir = temp_dir("cpp-settings");
         assert_eq!(cpp_file().len(), 1044);
         fs::write(dir.join(CPP_FILE), cpp_file()).unwrap();
-        let mut settings = Settings::load(&dir);
+        let mut settings = Settings::load(&Storage(dir.clone()));
         let phrases = ["hello", "", "two\nlines", "x"].map(String::from);
         let expected = Settings {
             phrases,
@@ -279,8 +301,8 @@ mod tests {
 
         settings.blood = true;
         settings.gamepads.insert("pad A6 B21".into(), vec![1, 2]);
-        settings.save(&dir).unwrap();
-        assert_eq!(Settings::load(&dir), settings);
+        settings.save(&Storage(dir.clone())).unwrap();
+        assert_eq!(Settings::load(&Storage(dir.clone())), settings);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -288,11 +310,11 @@ mod tests {
     fn a_broken_file_is_kept_aside() {
         let dir = temp_dir("broken-settings");
         fs::write(dir.join(FILE), "{ \"name\": ").unwrap();
-        assert_eq!(Settings::load(&dir), Settings::default());
+        assert_eq!(Settings::load(&Storage(dir.clone())), Settings::default());
         assert!(dir.join("asciicker.old").exists());
         // What a file does not mention keeps its default.
         fs::write(dir.join(FILE), "{ \"port\": 9000 }").unwrap();
-        let settings = Settings::load(&dir);
+        let settings = Settings::load(&Storage(dir.clone()));
         assert_eq!((settings.port, settings.blood), (9000, true));
         fs::remove_dir_all(dir).unwrap();
     }

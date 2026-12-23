@@ -1,70 +1,27 @@
-//! Servers in this process: for the player alone, for others too, or without a player.
+//! Servers in this process that others can join, with or without a player here.
 
-use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use asciicker_sim::a3d::Geometry;
-use asciicker_sim::map_data::MapData;
-use asciicker_sim::movement::Surroundings;
-use asciicker_sim::movement::spherical::Sphere;
-use asciicker_sim::protocol::{Contract, TICK_US};
-use asciicker_sim::server::{Rng, Server, ServerConfig, WATER};
-use asciicker_sim::transport::{Limits, ServerAddress, ServerTransport, WsServer, WsServerConfig};
+use asciicker_sim::protocol::TICK_US;
+use asciicker_sim::transport::{Limits, ServerAddress, WsServer, WsServerConfig};
 
-use crate::asset_loader::constants::VISUAL_CELLS;
+use super::rules::Rules;
 use crate::cli::LaunchOptions;
 use crate::maps::MapChoice;
 use crate::maps::load::{Progress, load_map};
 use crate::physics::environment::MapSurroundings;
-use crate::terrain::RuntimeTerrain;
 
-/// What a server does differently from others.
-pub struct Rules(ServerConfig);
-
-impl Rules {
-    pub fn new(max_players: u8, fly: bool, geometry: Geometry, terrain: &RuntimeTerrain) -> Self {
-        let sphere = match geometry {
-            Geometry::Flat => None,
-            Geometry::Spherical => {
-                let mut patches = Vec::with_capacity(terrain.patch_count);
-                terrain.for_each_patch(|patch| {
-                    let corner = [patch.x, patch.y].map(|p| p * VISUAL_CELLS as i32);
-                    let highest = patch.height.iter().flatten().copied().max();
-                    patches.push((corner, highest.unwrap_or(0)));
-                });
-                Sphere::around_land(patches.into_iter(), WATER)
-            }
-        };
-        Self(ServerConfig {
-            max_players,
-            contract: Contract::numabe(),
-            sphere,
-            fly,
-        })
-    }
-
-    pub fn serve(
-        self,
-        map: &MapData,
-        surroundings: Arc<dyn Surroundings>,
-        transport: Box<dyn ServerTransport>,
-    ) -> Server {
-        let seed = RandomState::new().hash_one(()) as u32;
-        Server::new(self.0, map.clone(), surroundings, transport, Rng::new(seed))
-    }
-}
-
-/// Accepts players from everywhere.
-pub fn listen(port: u16, max_players: u8) -> Result<WsServer, String> {
+/// Accepts players at the address that the options name.
+pub fn listen(options: &LaunchOptions, port: u16, max_players: u8) -> Result<WsServer, String> {
     WsServer::bind(WsServerConfig {
-        addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        addr: SocketAddr::from((options.listen, port)),
         max_players: max_players.into(),
         keepalive: true,
         limits: Limits::default(),
+        page: options.web.clone(),
     })
     .map_err(|error| format!("Port {port} cannot be used: {error}"))
 }
@@ -85,7 +42,7 @@ pub fn run(options: &LaunchOptions) -> Result<(), String> {
     let choice = MapChoice::from(options);
     let loaded = load_map(&choice, &Progress::default()).map_err(|error| error.to_string())?;
     let surroundings = MapSurroundings::new(&loaded.terrain, &loaded.world, &loaded.meshes);
-    let transport = listen(options.port, options.max_players)?;
+    let transport = listen(options, options.port, options.max_players)?;
     let address = transport.local_addr();
     let rules = Rules::new(
         options.max_players,

@@ -7,9 +7,8 @@
 //!
 //! Per-stage timing is recorded in `PipelineTiming` for profiling.
 
-use std::time::Instant;
-
 use bevy::ecs::system::SystemParam;
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 
 use crate::asset_loader::akm_mesh::AkmMesh;

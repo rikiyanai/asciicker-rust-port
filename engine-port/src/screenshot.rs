@@ -3,14 +3,13 @@
 use std::fs;
 use std::io::{self, BufWriter};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use serde_json::{Value, json};
 
 use crate::cli::LaunchOptions;
-use crate::commands::install_dir;
+use crate::files;
 use crate::game::state::GameState;
 use crate::maps::MapStatus;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
@@ -21,7 +20,8 @@ use crate::render::sprite_atlas::SpriteRegistry;
 use crate::ui::data::LocalVitals;
 use crate::window::DisplayCommand;
 
-/// Writes `shot.xp` and `shot.json` beside `assets/` on [`DisplayCommand::Screenshot`].
+/// Writes `shot.xp` and `shot.json` beside `assets/` on [`DisplayCommand::Screenshot`]. In a
+/// browser they are downloads.
 pub struct ScreenshotPlugin;
 
 impl Plugin for ScreenshotPlugin {
@@ -113,21 +113,21 @@ fn take_screenshot(
     if !is_wanted {
         return;
     }
-    let dir = install_dir();
-    let written = write_xp(&dir.join("shot.xp"), &scene.grid)
-        .and_then(|()| write_json(&dir.join("shot.json"), &shot_json(&scene)));
+    let mut picture = Vec::new();
+    let written = write_shot_xp(&mut picture, &scene.grid)
+        .and_then(|()| files::save("shot.xp", &picture))
+        .and_then(|()| files::save("shot.json", format!("{:#}\n", shot_json(&scene)).as_bytes()));
     match written {
-        Ok(()) => info!("Wrote shot.xp and shot.json to {}", dir.display()),
-        Err(error) => error!("No screenshot in {}: {error}", dir.display()),
+        Ok(()) => info!("Wrote shot.xp and shot.json"),
+        Err(error) => error!("No screenshot: {error}"),
     }
 }
 
 fn shot_json(scene: &Scene) -> Value {
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH);
     let light = Vec3::from(scene.light()).normalize_or_zero();
     json!({
         "version": 1,
-        "stamp": stamp.unwrap_or_default().as_micros() as u64,
+        "stamp": files::unix_time().as_micros() as u64,
         "size": {"width": scene.grid.width, "height": scene.grid.height},
         "map_path": scene.options.map_path(),
         "camera": scene.camera_json(),

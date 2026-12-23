@@ -1,0 +1,74 @@
+# The game in a browser
+
+`scripts/build-web.sh` writes everything into `engine-port/.web`: the page, the game compiled to
+WebAssembly, `game.pack` with the files that every game needs, and one pack for each map. The
+packs are only downloaded when they are needed. Browsers need WebGL 2.
+
+## Try it
+
+    cargo run --release -- server --listen 127.0.0.1 --port 8765 --web .web
+
+and open <http://127.0.0.1:8765/>. The server hands out the page and the game connects to it.
+Without a server, *Play alone* runs the whole game in the page.
+
+The address of the page can say what to play: `?player=NAME&server=HOST:PORT&map=NAME.a3d&skin=witch`.
+
+## Host it
+
+The server of the game can do it alone (`--web`), but only without encryption. For `https` put it
+behind a web server, which can also hand out the files itself. A page from `https` can only use
+servers with encryption (`wss`), and expects them on port 443 unless the address names another.
+For nginx:
+
+    server {
+        listen 443 ssl;
+        server_name game.example.org;
+        # ssl_certificate ...
+
+        root /opt/asciicker/web;           # content of .web
+        types {
+            text/html html;  text/css css;  text/javascript js;  application/json json;
+            application/wasm wasm;  image/png png;  application/octet-stream pack;
+        }
+        gzip_static on;                    # the .gz files beside the large ones
+
+        location = / {
+            try_files /index.html =404;
+            add_header Cache-Control "no-cache";
+        }
+        location = /index.html {
+            add_header Cache-Control "no-cache";
+        }
+        location / {
+            # The page asks for its files with ?v=VERSION.
+            add_header Cache-Control "public, max-age=31536000, immutable";
+        }
+
+        location /ws/ {
+            proxy_pass http://127.0.0.1:8080;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            proxy_buffering off;
+        }
+        location = /health {
+            proxy_pass http://127.0.0.1:8080;
+            add_header Cache-Control "no-store";
+        }
+    }
+
+The page asks `/health` to learn whether there is a server at its own address. Start that one with
+`--listen 127.0.0.1`, so that nobody goes around nginx. The headers `Cross-Origin-Opener-Policy`
+and `Cross-Origin-Embedder-Policy`, which the C++ page needs for its sound, are not needed: the
+game uses neither threads nor shared memory.
+
+## The map editor of Numabe
+
+`scripts/build-web-classic.sh` builds only the renderer, as `index.js`, `index.wasm` and
+`index.data` in `engine-port/.web-classic`. They have the functions of the C++ files of these
+names (`ClassicLoadMap`, `ClassicRender` and so on), so the folder can take the place of
+`numabe/.web-classic`. `web/classic/compare.mjs` compares the pictures of both.

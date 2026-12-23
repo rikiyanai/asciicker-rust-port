@@ -4,7 +4,9 @@
 //! servers tell, and hands that to actors, interface, sound and input.
 
 mod control;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod hosting;
+mod rules;
 mod view;
 
 use std::sync::Arc;
@@ -28,7 +30,8 @@ use crate::terrain::RuntimeTerrain;
 use crate::ui::UiSet;
 use crate::ui::menu::{HasGame, MenuNotice, Session};
 use crate::world::RuntimeWorld;
-use hosting::Rules;
+use rules::Rules;
+pub(crate) use view::map_markers;
 
 /// `Update`: everything that happens between input and the picture.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -137,7 +140,7 @@ fn stop(mut game: ResMut<Game>, mut choice: ResMut<MapChoice>) {
 
 fn stop_without_map(status: Res<MapStatus>, mut exit: Exit) {
     if let MapStatus::Failed(error) = &*status {
-        exit.to_menu(error.clone());
+        exit.show_menu(error.clone());
     }
 }
 
@@ -149,7 +152,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
     if wishes.options.world_geometry == WorldGeometry::Spherical
         && map.current.geometry == Geometry::Flat
     {
-        return exit.to_menu("This map is not spherical.".to_string());
+        return exit.show_menu("This map is not spherical.".to_string());
     }
     let surroundings = Arc::new(MapSurroundings::new(&map.terrain, &map.world, &map.meshes));
     match wishes.open(&map, &surroundings) {
@@ -163,7 +166,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
                 is_stained: false,
             });
         }
-        Err(reason) => exit.to_menu(reason),
+        Err(reason) => exit.show_menu(reason),
     }
 }
 
@@ -191,12 +194,15 @@ impl Wishes<'_> {
                 let client = self.client(connect, Contract::numabe());
                 Ok((serve(1, Box::new(transport)), client))
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Session::Host { port, max_players } => {
-                let transport = hosting::listen(*port, *max_players)?;
+                let transport = hosting::listen(&self.options, *port, *max_players)?;
                 let address = hosting::own_address(&transport);
                 let client = self.client(connect_to(address), Contract::numabe());
                 Ok((serve(*max_players, Box::new(transport)), client))
             }
+            #[cfg(target_arch = "wasm32")]
+            Session::Host { .. } => Err("Nobody can join a game in a browser.".to_string()),
             Session::Join { address } => Ok((None, self.join(address, Contract::numabe())?)),
         }
     }
@@ -244,7 +250,7 @@ struct Exit<'w> {
 }
 
 impl Exit<'_> {
-    fn to_menu(&mut self, reason: String) {
+    fn show_menu(&mut self, reason: String) {
         info!("{reason}");
         self.has_game.0 = false;
         self.notice.0 = reason;
@@ -298,7 +304,7 @@ fn follow_phase(
     };
     *is_older_contract_tried = false;
     game.0 = None;
-    exit.to_menu(ending);
+    exit.show_menu(ending);
 }
 
 fn is_wrong_contract(phase: &Phase) -> bool {

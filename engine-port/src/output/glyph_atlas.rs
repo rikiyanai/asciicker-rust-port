@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn the_atlas_follows_the_font() {
-        let atlas = std::fs::read(crate::maps::base_path().join("assets").join(ATLAS));
+        let atlas = std::fs::read(crate::files::base_path().join("assets").join(ATLAS));
         let atlas = Image::from_buffer(
             &atlas.expect("atlas"),
             bevy::image::ImageType::Extension("png"),
