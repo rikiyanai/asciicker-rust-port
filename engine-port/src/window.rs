@@ -142,6 +142,7 @@ pub fn primary_window(options: &LaunchOptions) -> Window {
     Window {
         title: title(&options.map_path()),
         resolution: WindowResolution::new(width, height),
+        #[cfg(not(target_arch = "wasm32"))]
         position: WindowPosition::At(IVec2::splat(100)),
         #[cfg(target_arch = "wasm32")]
         canvas: Some("#game".to_string()),

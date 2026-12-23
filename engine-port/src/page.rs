@@ -29,7 +29,6 @@ pub fn play(
     let options = LaunchOptions {
         command: Command::Play,
         auto_start: true,
-        server,
         map,
         skin: Some(skin.to_string()),
         ..default()
@@ -49,6 +48,8 @@ pub fn play(
     };
     app.add_plugins(DefaultPlugins.set(window).set(assets));
     add_game(&mut app, options);
+    // Not as an option: who wants to play with others must not end up alone if that fails.
+    app.insert_resource(session_on(server));
     app.add_plugins(GridWindowPlugin);
     web::add_page(&mut app, page);
     app.world_mut().resource_mut::<Settings>().name = short(player);
@@ -62,11 +63,15 @@ pub fn play_again(player: &str, server: Option<String>, skin: &str) {
     web::request(Request {
         name: short(player),
         skin: skin.to_string(),
-        session: match server {
-            Some(address) => Session::Join { address },
-            None => Session::Single,
-        },
+        session: session_on(server),
     });
+}
+
+fn session_on(server: Option<String>) -> Session {
+    match server {
+        Some(address) => Session::Join { address },
+        None => Session::Single,
+    }
 }
 
 fn short(name: &str) -> String {

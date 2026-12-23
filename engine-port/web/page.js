@@ -3,7 +3,7 @@
 import { addressWith, isBrowserKey, playerName, serverHost, skinName } from "./address.js";
 import { startRain, stopRain } from "./rain.js";
 
-const SETTINGS = "asciicker.json"; // Written by the game.
+const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
 
 const element = (id) => document.getElementById(id);
 const parameters = new URLSearchParams(location.search);
@@ -47,6 +47,14 @@ function settings() {
     return JSON.parse(localStorage.getItem(SETTINGS)) ?? {};
   } catch {
     return {};
+  }
+}
+
+function remember(changes) {
+  try {
+    localStorage.setItem(SETTINGS, JSON.stringify({ ...settings(), ...changes }));
+  } catch {
+    // Not allowed; then they are typed again.
   }
 }
 
@@ -137,6 +145,7 @@ function play(server) {
   const player = playerName(element("player").value);
   const skin = element("skin").value;
   history.replaceState(null, "", addressWith(location.href, { player, server, skin }));
+  remember({ name: player, skin });
   lastServer = server;
   showError("");
   showLogin(false);
