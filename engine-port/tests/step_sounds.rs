@@ -1,5 +1,8 @@
 //! Walks over the map and compares every step, landing and jump that is heard with the
 //! C++ CP437 runtime, which `scripts/cp437_reference/record_sounds.sh` has recorded.
+//!
+//! No movement pushes against a wall for long: there `Animate` strays from C++ within a
+//! few steps, and with it the moments of the hops and landings.
 
 #[path = "common/scene.rs"]
 #[allow(dead_code)]

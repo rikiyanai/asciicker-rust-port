@@ -106,7 +106,7 @@ static void record_forces(const std::string& path)
                 keys |= 1u << k;
                 input->key[KEYS[k] >> 3] |= 1 << (KEYS[k] & 7);
             }
-        // While a contact turns the player the runtime forgets about flying.
+        // While a contact or the mouse turns the player the runtime forgets about flying.
         session->fly_mode = contact <= FINGER_WALK && chance(30);
         const bool bee = chance(15);
         player->prev_grounded = bee;
@@ -141,7 +141,7 @@ static void record_forces(const std::string& path)
         for (int axis : PAD_AXES)
             input->pad_axis[axis] = has_pad ? between(axis < 4 ? -32767 : 0, 32767) : 0;
         camera->s3_first_person = chance(15);
-        const float look = camera->s3_first_person ? between(-300, 300) * 0.15f : 0.0f;
+        const float look = camera->s3_first_person && !session->fly_mode ? between(-300, 300) * 0.15f : 0.0f;
         camera->s3_look_yaw_delta = look;
         player->prev_yaw = yaw;
 
@@ -265,7 +265,7 @@ static void record_snapshots(const std::string& path)
             for (float& v : actor.pos)
                 if (chance(70)) v += between(-10, 10) / 10.0f;
             if (chance(3)) actor.pos[2] = between(-700000, 700000);
-            fprintf(sounds, "%d %d %d %d %d %d %.4f %.4f %.4f %u :", actor.entity_id, is_removed,
+            fprintf(sounds, "%d %d %d %d %d %d %.9g %.9g %.9g %u :", actor.entity_id, is_removed,
                     actor.life_state == LIFE_STATE::ALIVE, actor.hp, actor.combat_state == COMBAT_STATE::ATTACKING,
                     actor.locomotion_state == LOCOMOTION_STATE::MOVING, actor.pos[0], actor.pos[1], actor.pos[2], tick);
             ObserveSnapshotAudioTransition(game, &actor, false);

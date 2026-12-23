@@ -6,7 +6,6 @@ use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::input::Action;
 use crate::physics::PhysicsIO;
 use crate::render::camera::GameCamera;
-use crate::render::perlin::noise;
 use crate::render::pipeline::project_world_to_screen;
 use crate::ui::{UiCells, color};
 
@@ -16,6 +15,14 @@ const CAPACITY: usize = 512;
 const TRANSITION: f32 = 0.1;
 
 const LIGHT_BLUE: u8 = 16 + 36 * 3 + 6 * 4 + 5;
+
+/// Strength of the wind, -0.15 to 0.15. This is the Perlin noise of C++, whose table is
+/// never filled there.
+fn gust(time: f64) -> f64 {
+    let t = time.fract();
+    let fade = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    t - fade
+}
 
 /// How much it snows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,7 +97,8 @@ pub struct Weather {
     /// Set this to change the weather, which then follows slowly.
     pub snowfall: Snowfall,
     intensity: f32,
-    wind: [f32; 2],
+    /// Along both axes.
+    wind: f32,
     wind_time: f64,
     time: u64,
     flakes: Vec<Flake>,
@@ -104,7 +112,7 @@ impl Default for Weather {
         Self {
             snowfall: Snowfall::Clear,
             intensity: 0.0,
-            wind: [0.0; 2],
+            wind: 0.0,
             wind_time: 0.0,
             time: 0,
             flakes: Vec::new(),
@@ -136,9 +144,7 @@ impl Weather {
         }
 
         self.wind_time += dt as f64 * 0.3;
-        let gust = self.wind_time * 0.7;
-        self.wind = [[gust, 0.0, 0.0], [0.0, gust, 0.0]]
-            .map(|point| noise(point) as f32 * 2.0 * self.intensity);
+        self.wind = gust(self.wind_time * 0.7) as f32 * 2.0 * self.intensity;
 
         let wanted = self.snowfall.rate() * dt * self.intensity;
         let extra = self.random.fraction() < wanted.fract();
@@ -149,8 +155,8 @@ impl Weather {
         for flake in &mut self.flakes {
             if time - flake.birth <= flake.lifetime {
                 // The wind counts twice for flakes, once as of their birth.
-                flake.pos[0] += (flake.vel[0] + self.wind[0]) * dt;
-                flake.pos[1] += (flake.vel[1] + self.wind[1]) * dt;
+                flake.pos[0] += (flake.vel[0] + self.wind) * dt;
+                flake.pos[1] += (flake.vel[1] + self.wind) * dt;
                 flake.pos[2] += flake.vel[2] * dt;
             }
         }
@@ -173,7 +179,7 @@ impl Weather {
         };
         let flake = Flake {
             pos: [0, 1, 2].map(|i| player[i] + offset[i]),
-            vel: [self.wind[0], self.wind[1], -fall],
+            vel: [self.wind, self.wind, -fall],
             birth: self.time,
             lifetime,
             glyph,
@@ -273,8 +279,10 @@ mod tests {
                     weather.update(expected[0] as u64, player);
                 }
                 "state" => {
-                    let [wind_x, wind_y] = weather.wind;
-                    close(&[weather.intensity, wind_x, wind_y], &expected[..3]);
+                    close(
+                        &[weather.intensity, weather.wind, weather.wind],
+                        &expected[..3],
+                    );
                     assert_eq!(weather.flakes.len(), expected[3] as usize);
                     most = most.max(weather.flakes.len());
                 }

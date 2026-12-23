@@ -77,7 +77,7 @@ pub(super) struct Contact {
     pub from: [i32; 2],
     pub position: [i32; 2],
     /// The mouse button it started with.
-    button: Option<MouseButton>,
+    pub button: Option<MouseButton>,
 }
 
 #[derive(Clone, Copy, Debug)]
