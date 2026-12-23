@@ -267,6 +267,7 @@ fn listen(
     commands.insert_resource(Listener(Translator::new(*window, screen.has_releases)));
 }
 
+/// Like winit, every message also becomes a [`WindowEvent`], which keeps their order.
 #[allow(clippy::too_many_arguments)]
 fn read_terminal(
     mut listener: ResMut<Listener>,
@@ -330,16 +331,19 @@ fn fit_grid_to_terminal(
     mut render_config: ResMut<RenderConfig>,
     mut grid: ResMut<AsciiCellGrid>,
     mut resized: MessageWriter<WindowResized>,
+    mut events: MessageWriter<WindowEvent>,
 ) {
     let (entity, window) = *window;
     let fitting = CellLayout::new(1, [window.physical_width(), window.physical_height()]);
     if *layout != fitting {
         *layout = fitting;
-        resized.write(WindowResized {
+        let message = WindowResized {
             window: entity,
             width: window.width(),
             height: window.height(),
-        });
+        };
+        events.write(message.clone().into());
+        resized.write(message);
     }
     resize_grid(fitting.grid, &mut render_config, &mut grid);
 }
