@@ -48,7 +48,7 @@ impl Plugin for SessionPlugin {
                     follow_phase,
                     (
                         view::show_actors,
-                        view::report_news,
+                        (view::report_news, view::turn_camera).chain(),
                         view::show_items,
                         view::show_vitals,
                         control::describe_situation,

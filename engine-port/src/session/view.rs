@@ -7,7 +7,7 @@ use asciicker_sim::catalog::{self, profile_id, slot};
 use asciicker_sim::client::{self, ClientSession, News, Phase};
 use asciicker_sim::movement::Mount;
 use asciicker_sim::protocol::{
-    self, ItemChange, NOBODY, combat, item_state, life, locomotion,
+    self, ItemChange, NOBODY, combat, item_state, life, locomotion, mount, snapshot_state,
 };
 use asciicker_sim::server::blocks;
 use bevy::prelude::*;
@@ -22,6 +22,7 @@ use crate::input::Intent;
 use crate::maps::CurrentMap;
 use crate::render::camera::GameCamera;
 use crate::settings::Settings;
+use crate::ui::UiState;
 use crate::ui::data::{
     ActorKind, ConnectionState, DamageNumber, DamageNumbers, LocalVitals, MapMarker, MapMarkers,
     OwnedItem, OwnedItems, RemoteActor, RemoteActors, Speech, SpeechFeed,
@@ -29,6 +30,8 @@ use crate::ui::data::{
 
 /// Bubbles that hang over one speaker at a time.
 const MOST_BUBBLES: usize = 3;
+/// Nobody rises as fast on a slope, in raw heights per sixtieth of a second.
+const JUMPING: f32 = 5.0;
 
 /// Keeps one entity for everybody the server shows, and tells what can be heard of them.
 pub(super) fn show_actors(
@@ -87,6 +90,9 @@ fn sound(seen: &client::Actor, own: bool, tick: u32) -> ActorSound {
         hp: state.hp,
         attacking: state.combat == combat::ATTACKING,
         moving: state.locomotion == locomotion::MOVING,
+        jumping: state.vel[2] > JUMPING
+            && state.mount != mount::BEE
+            && state.state_flags & snapshot_state::GROUNDED == 0,
         pos: state.pos,
         tick,
     }
@@ -157,7 +163,6 @@ pub(super) fn report_news(
     time: Res<Time>,
     settings: Res<Settings>,
     mut intent: ResMut<Intent>,
-    mut camera: ResMut<GameCamera>,
     mut shots: ResMut<Shots>,
     mut decals: ResMut<Decals>,
     mut numbers: ResMut<DamageNumbers>,
@@ -219,7 +224,16 @@ pub(super) fn report_news(
             | News::CollisionDebug(_) => {}
         }
     }
+}
+
+/// The camera looks where the player looks. An open inventory pushes the scene to the right.
+pub(super) fn turn_camera(
+    intent: Res<Intent>,
+    ui: Res<UiState>,
+    mut camera: ResMut<GameCamera>,
+) {
     camera.yaw = intent.yaw;
+    camera.scene_shift = [ui.scene_shift / 2, 0];
 }
 
 pub(super) fn show_items(
