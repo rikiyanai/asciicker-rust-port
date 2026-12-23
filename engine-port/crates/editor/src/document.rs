@@ -173,7 +173,12 @@ impl Document {
 
     /// Write the map beside `path` and then put it there.
     pub fn save(&self, path: &Path) -> Result<(), FileError> {
-        replace_file(path, &self.to_map().write()?)?;
+        self.save_as(path, &self.to_map())
+    }
+
+    /// Write this map with some changes, for others than the editor.
+    pub fn save_as(&self, path: &Path, map: &Map) -> Result<(), FileError> {
+        replace_file(path, &map.write()?)?;
         sidecar::save(path, &self.materials)?;
         Ok(())
     }

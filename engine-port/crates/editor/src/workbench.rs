@@ -101,7 +101,6 @@ pub struct Stats {
     pub render_time: std::time::Duration,
     /// Snow of the weather.
     pub intensity: f32,
-    pub snow_line: f32,
     pub particles: usize,
 }
 
@@ -430,6 +429,23 @@ impl Workbench {
         if !self.place.placing_meshes {
             self.tools.mode = mode;
         }
+    }
+
+    /// Start with the list of sprites.
+    pub fn show_sprites(&mut self) {
+        self.tab = 2;
+        self.tools.mode = Mode::Sprite;
+    }
+
+    /// Place this sprite, given by its name or a file. Tells whether it could be read.
+    pub fn activate_sprite(&mut self, sprite: &str) -> bool {
+        let sprite = self.editor.read_sprite(sprite);
+        let is_known = sprite.is_ok();
+        if let Ok(name) = sprite {
+            self.editor.set_sprite(Some(name));
+            self.tools.mode = Mode::Sprite;
+        }
+        is_known
     }
 
     /// The canvas with the panels.

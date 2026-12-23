@@ -44,8 +44,9 @@ impl Workbench {
                 self.editor.weather = state as i32;
             }
             ui.label(&format!("Intensity: {:.2}", self.stats.intensity));
-            ui.label(&format!("Snow Line: {:.1}", self.stats.snow_line));
             ui.label(&format!("Particles: {}", self.stats.particles));
+            let snow_line = 10_000.0 - 9_000.0 * self.stats.intensity;
+            ui.label(&format!("Snow Line: {snow_line:.1}"));
         }
     }
 
