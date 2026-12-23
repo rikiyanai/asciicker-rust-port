@@ -11,9 +11,13 @@ use super::geometry::{Area, collect_terrain_triangles, collect_world_triangles};
 use super::soup::Soup;
 use super::{PhysicsIO, PhysicsState};
 use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::audio::{StepOutcome, Surface};
 use crate::render::assembly::MeshRegistry;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
+
+/// Deeper than this in body heights, steps sound of water.
+const WET_FEET: f32 = 0.1;
 
 /// What a character can bump into.
 pub struct Surroundings<'a> {
@@ -29,21 +33,32 @@ struct Sweep {
     ground: f32,
     /// Top of everything around the character.
     max_height: f32,
+    /// The surface of which most triangles were touched.
+    surface: Option<Surface>,
 }
 
-/// Move the character by one step. `time_us` is the time at the end of the step.
+/// Move the character by one step. `time_us` is the time at the end of the step. Returns
+/// what is needed to make a sound of it.
 pub fn step(
     state: &mut PhysicsState,
     io: &mut PhysicsIO,
     surroundings: &Surroundings,
     time_us: u64,
-) {
+) -> StepOutcome {
     let scale = HEIGHT_SCALE as f32;
     let pos = [io.pos[0], io.pos[1], io.pos[2] * scale];
     let water = io.water * scale;
 
     turn(state, io);
-    let is_moving = walk(state, io, (water - pos[2]) / io.world_height);
+    let depth = (water - pos[2]) / io.world_height;
+    let walked = io.player_stp;
+    let (is_moving, speed) = walk(state, io, depth);
+    let mut outcome = StepOutcome {
+        walked: [walked, io.player_stp],
+        speed,
+        depth: depth.clamp(0.0, 1.0),
+        ..Default::default()
+    };
     rise_or_sink(state, io, pos[2], water, time_us, is_moving);
     take_impulse(state, io);
 
@@ -69,11 +84,23 @@ pub fn step(
         io.pos = [sweep.pos[0], sweep.pos[1], sweep.pos[2] / scale];
     }
 
-    state.accum_contact = (state.accum_contact + sweep.ground.max(0.0)).min(GROUNDED_MAX_ACCUM);
+    let contact = (state.accum_contact + sweep.ground.max(0.0)).min(GROUNDED_MAX_ACCUM);
+    outcome.grounded = contact >= GROUNDED_THRESHOLD;
+    outcome.landed = outcome.grounded && state.accum_contact < GROUNDED_THRESHOLD;
+    state.accum_contact = contact;
+
+    if outcome.depth > WET_FEET {
+        state.surface = Surface::Water;
+    } else if let Some(surface) = sweep.surface {
+        state.surface = surface;
+    }
+    outcome.surface = state.surface;
+
     if io.jump && (state.accum_contact >= GROUNDED_THRESHOLD || io.is_bee) {
         state.accum_contact = 0.0;
         if !io.is_bee || io.pos[2] * scale < sweep.max_height + BEE_CEILING {
             state.vel[2] = state.vel[2].max(0.0) + JUMP_VELOCITY;
+            outcome.jumped = true;
         }
         io.jump = false;
     }
@@ -89,6 +116,7 @@ pub fn step(
             io.player_stp = -1;
         }
     }
+    outcome
 }
 
 fn turn(state: &mut PhysicsState, io: &mut PhysicsIO) {
@@ -102,8 +130,8 @@ fn turn(state: &mut PhysicsState, io: &mut PhysicsIO) {
 }
 
 /// Accelerate along the force. `depth` is how far the character is under water, in body
-/// heights. Returns whether there is a force.
-fn walk(state: &mut PhysicsState, io: &mut PhysicsIO, depth: f32) -> bool {
+/// heights. Returns whether there is a force, and the speed.
+fn walk(state: &mut PhysicsState, io: &mut PhysicsIO, depth: f32) -> (bool, f32) {
     let force = (io.x_force * io.x_force + io.y_force * io.y_force).sqrt();
     let is_moving = force >= 0.01;
     if is_moving {
@@ -122,7 +150,7 @@ fn walk(state: &mut PhysicsState, io: &mut PhysicsIO, depth: f32) -> bool {
         if !io.is_bee {
             io.player_stp = -1;
         }
-        return false;
+        return (false, 0.0);
     }
 
     // Without a force this stops the character at once.
@@ -137,12 +165,13 @@ fn walk(state: &mut PhysicsState, io: &mut PhysicsIO, depth: f32) -> bool {
         state.vel[1] *= slowdown;
     }
     let stride = if io.is_bee { 24.0 } else { 64.0 };
-    advance_walk(io, stride * speed_squared.sqrt());
+    let speed = speed_squared.sqrt();
+    advance_walk(io, stride * speed);
 
     let damping = VEL_DAMPING.powf(STEP_FRAMES);
     state.vel[0] *= damping;
     state.vel[1] *= damping;
-    is_moving
+    (is_moving, speed)
 }
 
 /// Advance the counter that drives the walk animation.
@@ -228,6 +257,7 @@ fn sweep(
         state.vel[2] * STEP_FRAMES * mul_z,
     ];
     let mut ground = 0.0f32;
+    let mut touched = [0; Surface::ALL.len()];
 
     for _ in 0..MAX_SUBSTEPS {
         let is_still = motion[0].abs() <= XY_THRESH && motion[1].abs() <= XY_THRESH;
@@ -243,16 +273,17 @@ fn sweep(
                 && toi < first_time
             {
                 first_time = toi;
-                first = Some(contact);
+                first = Some((contact, item.surface));
             }
         }
-        let Some(contact) = first else {
+        let Some((contact, surface)) = first else {
             center = std::array::from_fn(|i| center[i] + motion[i]);
             break;
         };
 
         let path = motion.map(|m| m * first_time);
         let normal: [f32; 3] = std::array::from_fn(|i| center[i] + path[i] - contact[i]);
+        touched[surface as usize] += 1;
         // Stop just short of the surface.
         let length = (path[0] * path[0] + path[1] * path[1] + path[2] * path[2]).sqrt();
         let ratio = if length > SAFE_DISTANCE {
@@ -281,7 +312,15 @@ fn sweep(
         ],
         ground,
         max_height: soup.max_height,
+        surface: most_common(touched),
     }
+}
+
+/// The surface touched most, of several the first one.
+fn most_common(touched: [u32; Surface::ALL.len()]) -> Option<Surface> {
+    let most = touched.into_iter().max().filter(|&most| most > 0)?;
+    let index = touched.iter().position(|&count| count == most)?;
+    Some(Surface::ALL[index])
 }
 
 /// Facing after one step of moving along `direction`: smooth for small turns, at once
