@@ -31,6 +31,8 @@ Options:
   --port N                  port of host and server [8080]
   --max-players N           players that host and server admit, 1-50 [5]
   --world-geometry KIND     euclidean or spherical [euclidean]
+  --renderer classic_cp437  choose characters as the C++ runtime does, not by the shape of
+                            what they show
   --term                    play in this terminal instead of a window
   --observe-render DIR      write one picture as .xp, .json and .jsonl to DIR, then exit
   --view-tuple FILE         camera, light and water of that picture
@@ -41,7 +43,8 @@ Options:
 Variables: ASCIICKER_CELL_PX (size of a character, 4-40, or legacy), ASCIICKER_WINDOW_SIZE (WxH),
 ASCIICKER_SKIN, ASCIICKER_SPAWN_X, _Y, _Z, _YAW, _DIR, ASCIICKER_WATER_LEVEL,
 ASCIICKER_ACTIVE_MESH_ROOT, ASCIICKER_TRAIN_ROUTES, ASCIICKER_TRAIN_TIME_OFFSET_S,
-ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME, ASCIICKER_OBSERVE_RENDER_FRAMES, _INTERVAL_S, _DELAY_S,
+ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME, ASCIICKER_CAPTURE_FRAME (writes the window to this .png once),
+ASCIICKER_OBSERVE_RENDER_FRAMES, _INTERVAL_S, _DELAY_S,
 ASCIICKER_RUNTIME_DIR (checkout with the Numabe town and its editor)
 ";
 
@@ -114,9 +117,13 @@ pub struct LaunchOptions {
     pub mesh_root: Option<PathBuf>,
     pub train_routes: Option<PathBuf>,
     pub train_time_offset_s: f32,
+    /// Choose characters as the C++ runtime does.
+    pub classic_renderer: bool,
     pub terminal: bool,
     pub observe: Option<ObserveOptions>,
     pub shot_on_first_frame: bool,
+    /// Write the pixels of the window to this image file once.
+    pub capture_frame: Option<PathBuf>,
     pub cell_size: CellSize,
     /// In logical pixels.
     pub window_size: [u32; 2],
@@ -137,9 +144,11 @@ impl Default for LaunchOptions {
             mesh_root: None,
             train_routes: None,
             train_time_offset_s: 0.0,
+            classic_renderer: false,
             terminal: false,
             observe: None,
             shot_on_first_frame: false,
+            capture_frame: None,
             cell_size: CellSize::Pixels(12),
             window_size: [1280, 720],
         }
@@ -207,8 +216,9 @@ pub fn parse(
             "--schema-version" => schema_version = value()?,
             "--renderer" => {
                 if value()? != "classic_cp437" {
-                    return Err("the only renderer is classic_cp437".into());
+                    return Err(format!("{arg} must be classic_cp437"));
                 }
+                options.classic_renderer = true;
             }
             "--profile-workspace" => {
                 value()?;
@@ -281,6 +291,9 @@ fn from_variables(variable: &impl Fn(&str) -> Option<String>) -> LaunchOptions {
         train_time_offset_s: number("ASCIICKER_TRAIN_TIME_OFFSET_S").unwrap_or(0.0),
         shot_on_first_frame: variable("ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME")
             .is_some_and(|value| !value.is_empty() && value != "0"),
+        capture_frame: variable("ASCIICKER_CAPTURE_FRAME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from),
         cell_size: match variable("ASCIICKER_CELL_PX").as_deref() {
             Some("legacy" | "auto") => CellSize::FitWindow,
             Some(value) => match value.trim().parse() {

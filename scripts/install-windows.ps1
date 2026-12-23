@@ -55,11 +55,15 @@ function Install-Release {
             }
         } catch { return $false }
         $expected = ((Get-Content (Join-Path $scratch "$archive.sha256") -Raw) -split '\s+')[0]
-        if ((Get-FileHash (Join-Path $scratch $archive) -Algorithm SHA256).Hash -ne $expected) {
+        # Get-FileHash and Expand-Archive are missing when PowerShell 5 is started from PowerShell 7.
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $scratch $archive))
+        $actual = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '')
+        if ($actual -ne $expected) {
             throw "The download $archive is damaged."
         }
         $unpacked = Join-Path $scratch 'game'
-        Expand-Archive -LiteralPath (Join-Path $scratch $archive) -DestinationPath $unpacked
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $scratch $archive), $unpacked)
         foreach ($item in 'assets', 'asciicker.exe') {
             $old = Join-Path $installRoot $item
             if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }

@@ -6,6 +6,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 use bevy::app::AppExit;
+use bevy::asset::LoadState;
 use bevy::prelude::*;
 use bevy::time::Real;
 use serde::Deserialize;
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 use crate::cli::{LaunchOptions, ObserveOptions, WorldGeometry};
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::WaterConfig;
+use crate::render::assembly::AssemblyState;
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::screenshot::{Scene, decimals, inverse_length, world_is_loaded, write_json, write_xp};
@@ -62,6 +64,7 @@ impl Plugin for ObservePlugin {
             .insert_resource(AsciiCellGrid::new(layout.grid[0], layout.grid[1]))
             .insert_resource(ObservedTrains(json!([])))
             .add_systems(Startup, read_view)
+            .add_systems(Update, stop_without_map)
             .add_systems(
                 PostUpdate,
                 (hold_time, look_at_view.run_if(resource_exists::<ViewTuple>))
@@ -92,6 +95,18 @@ fn read_view(
             eprintln!("OBSERVE_RENDER_VIEW_TUPLE_PARSE_FAIL path={path} error={error}");
             exit.write(AppExit::error());
         }
+    }
+}
+
+fn stop_without_map(
+    assembly: Res<AssemblyState>,
+    assets: Res<AssetServer>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let map = assembly.a3d_handle.as_ref();
+    if let Some(LoadState::Failed(error)) = map.map(|map| assets.load_state(map)) {
+        eprintln!("The map can not be loaded: {error}");
+        exit.write(AppExit::error());
     }
 }
 

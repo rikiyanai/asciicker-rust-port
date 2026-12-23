@@ -84,7 +84,7 @@ pub fn default_map_file() -> PathBuf {
     if local.exists() {
         local
     } else {
-        base.join("..").join(TRACKED_MAP)
+        base.parent().unwrap_or(&base).join(TRACKED_MAP)
     }
 }
 
