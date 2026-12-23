@@ -19,6 +19,8 @@ use replay::{
 };
 
 use crate::game::weather::weather_composite_system;
+use crate::render::camera::camera_update_system;
+use crate::render::config::RenderConfig;
 use crate::render::pipeline::render_pipeline_system;
 
 /// Plugin that sets up the ASCII output pipeline.
@@ -87,10 +89,14 @@ impl Plugin for AsciiOutputPlugin {
         #[cfg(feature = "test_pattern")]
         app.add_systems(
             Update,
-            (handle_window_resize, test_pattern::test_pattern_system).chain(),
+            (
+                handle_window_resize.before(camera_update_system),
+                test_pattern::test_pattern_system,
+            )
+                .chain(),
         );
         #[cfg(not(feature = "test_pattern"))]
-        app.add_systems(Update, handle_window_resize);
+        app.add_systems(Update, handle_window_resize.before(camera_update_system));
     }
 }
 
@@ -111,10 +117,14 @@ fn spawn_camera(mut commands: Commands) {
 /// displays the physical size is `logical * scale_factor`. Zero-dimension resizes
 /// (window minimized or tiny) are ignored. When dimensions change, all three cell
 /// arrays (char_indices, fg_colors, bg_colors) are reallocated at the new cell count.
+///
+/// Updates `RenderConfig` too, and runs before the camera does: a camera set up for
+/// the old size would misplace the whole view for one frame.
 fn handle_window_resize(
     resize_events: Option<MessageReader<WindowResized>>,
     mut grid: ResMut<AsciiCellGrid>,
     config: Res<AsciiRenderConfig>,
+    mut render_config: ResMut<RenderConfig>,
     windows: Query<&Window>,
 ) {
     let Some(mut resize_events) = resize_events else {
@@ -139,6 +149,10 @@ fn handle_window_resize(
         return;
     };
 
+    if render_config.ascii_width != new_w || render_config.ascii_height != new_h {
+        render_config.ascii_width = new_w;
+        render_config.ascii_height = new_h;
+    }
     if new_w != grid.width || new_h != grid.height {
         let cell_count = (new_w * new_h) as usize;
         grid.width = new_w;
@@ -166,6 +180,48 @@ fn compute_grid_dimensions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::camera::GameCamera;
+
+    #[test]
+    fn camera_uses_the_new_grid_size_in_the_frame_of_the_resize() {
+        let mut app = App::new();
+        app.add_message::<WindowResized>()
+            .init_resource::<RenderConfig>()
+            .init_resource::<GameCamera>()
+            .insert_resource(AsciiRenderConfig {
+                font_width: 10,
+                font_height: 16,
+                font_atlas_handle: Handle::default(),
+            })
+            .insert_resource(AsciiCellGrid::new(240, 135))
+            .add_systems(
+                Update,
+                (
+                    camera_update_system,
+                    handle_window_resize.before(camera_update_system),
+                ),
+            );
+        let window = app
+            .world_mut()
+            .spawn(Window {
+                resolution: (1600, 896).into(),
+                ..default()
+            })
+            .id();
+        app.world_mut().write_message(WindowResized {
+            window,
+            width: 1600.0,
+            height: 896.0,
+        });
+        app.update();
+
+        let resized = app.world().resource::<GameCamera>().view_ofs;
+        app.update();
+        let settled = app.world().resource::<GameCamera>().view_ofs;
+        assert_eq!(app.world().resource::<RenderConfig>().ascii_width, 160);
+        assert_eq!(resized, settled, "the first frame used the old grid size");
+        assert_eq!(resized[0], 162.0, "view is centered on 2 * 160 + 4 samples");
+    }
 
     #[test]
     fn resize_1280x720_with_10x16_font() {
