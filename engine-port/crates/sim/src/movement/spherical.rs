@@ -264,10 +264,7 @@ pub(super) fn advance(
         state.vel[1] = 0.0;
         speed = 0.0;
     }
-    // C++ also advances the -1 of those who stand, to a number that means walking.
-    if state.walk >= 0 {
-        state.advance_walk(64.0 * speed);
-    }
+    state.advance_walk(64.0 * speed);
     StepResult {
         grounded,
         landed,
