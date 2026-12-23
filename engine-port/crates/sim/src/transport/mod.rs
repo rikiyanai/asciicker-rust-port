@@ -12,6 +12,7 @@ mod ws_server;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use address::{InvalidAddress, ServerAddress};
+pub use link::Limits;
 pub use memory::{MemoryClient, MemoryConnector, MemoryServer};
 pub use ws_client::WsClient;
 pub use ws_server::{WsServer, WsServerConfig};

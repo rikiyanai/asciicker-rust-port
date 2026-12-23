@@ -16,9 +16,11 @@ out=$(cd "$2/$product" && pwd)
 [ "$product" = root ] || runtime=$runtime/$product
 cd "$runtime"
 
+# The root runtime has lost its makefile; numabe's list fits, less the files that only it has.
 makefile=makefile_server
+[ -f "$makefile" ] || makefile=numabe/$makefile
 mapfile -t sources < <(sed -n '/^SRCS :=/,/^\t*$/p' "$makefile" | grep -oE '[A-Za-z0-9_/.-]+\.(cpp|c)\b' |
-  grep -vE 'engine/(audio|stb_vorbis)\.cpp')
+  grep -vE 'engine/(audio|stb_vorbis)\.cpp' | while read -r file; do [ ! -f "$file" ] || echo "$file"; done)
 flags=(-O2 -w -DSERVER -DASCIICKER_RENDERER_CLASSIC_CP437=1 -D_USE_MATH_DEFINES -DWIN32_LEAN_AND_MEAN -DNOMINMAX
   "-I$here/windows_server/include" -include shim.h
   -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver)
