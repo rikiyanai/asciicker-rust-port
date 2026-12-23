@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 /// The player and the HUD cover some cells of the world. `runtime_parity` compares the
 /// world alone and exactly.
-const MIN_EQUAL: f64 = 0.9;
+const MIN_EQUAL: f64 = 0.99;
 
 fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(path).expect("written file")).expect("JSON")
