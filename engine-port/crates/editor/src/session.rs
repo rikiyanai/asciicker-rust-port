@@ -71,6 +71,11 @@ pub struct Pin {
     pub pos: [f32; 3],
 }
 
+/// For scripts that take pictures of maps.
+pub(crate) fn looks_down_at_start() -> bool {
+    std::env::var_os("ASCIICKER_CAMERA_TOPDOWN").is_some_and(|value| !value.is_empty())
+}
+
 #[derive(Debug)]
 pub struct Editor {
     pub document: Document,
@@ -196,6 +201,11 @@ impl Editor {
         let height = if let Some(start) = self.document.start {
             self.view.pos = start.pos;
             self.view.yaw = start.yaw;
+            if looks_down_at_start() {
+                self.view.pos[2] = 1300.0;
+                self.view.pitch = 90.0;
+                self.view.yaw = 0.0;
+            }
             start.pos[2] as i32
         } else if let Some(height) = view::middle_height(&self.document, 0, 0) {
             self.view.pos[2] = height.into();

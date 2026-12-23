@@ -139,10 +139,8 @@ impl Scene {
         self.prepare(bench);
         let mut pictures = Vec::new();
         for (subject, size) in std::mem::take(&mut bench.wanted) {
-            let known = pictures.iter();
-            let is_new = !known
-                .into_iter()
-                .any(|known: &Picture| known.subject == subject && known.size == size);
+            let is_known = |known: &Picture| known.subject == subject && known.size == size;
+            let is_new = !pictures.iter().any(is_known);
             if is_new && size[0] > 0 && size[1] > 0 {
                 let cells = self.picture(bench, &subject, size);
                 pictures.push(Picture {
@@ -400,7 +398,9 @@ impl Scene {
         if meshes.contains_key(name) || self.missing.contains(name) {
             return;
         }
-        let bytes = library.mesh_path(name).and_then(|path| std::fs::read(path).ok());
+        let bytes = library
+            .mesh_path(name)
+            .and_then(|path| std::fs::read(path).ok());
         match bytes.map(|bytes| parse_akm(&String::from_utf8_lossy(&bytes))) {
             Some(Ok(mesh)) => {
                 meshes.insert(name.to_string(), mesh);
@@ -459,7 +459,8 @@ impl Scene {
         map.terrain
             .query_visible(&camera.frustum_planes, |_| bench.stats.patches += 1);
         let visible = map.world.query_visible(&camera.frustum_planes);
-        let is_mesh = |instance: &&&RuntimeInstance| matches!(instance, RuntimeInstance::Mesh { .. });
+        let is_mesh =
+            |instance: &&&RuntimeInstance| matches!(instance, RuntimeInstance::Mesh { .. });
         bench.stats.meshes = visible.iter().filter(is_mesh).count();
         self.draw(&mut map, camera, size, sprites);
         self.map = map;
@@ -481,7 +482,7 @@ impl Scene {
                 yaw,
                 anim: anim.max(0) as usize,
                 frame: frame.max(0) as usize,
-                is_character: false,
+                ..default()
             });
         };
         let mut push_item = |instance: &RuntimeInstance| {
@@ -582,7 +583,7 @@ impl Scene {
                     yaw: *yaw + view.yaw,
                     anim: (*anim).max(0) as usize,
                     frame: (*frame).max(0) as usize,
-                    is_character: false,
+                    ..default()
                 });
             }
             Subject::Skin(profile) => {
@@ -598,7 +599,7 @@ impl Scene {
                     yaw: view.yaw,
                     anim: 0,
                     frame: 0,
-                    is_character: false,
+                    ..default()
                 });
             }
         }
@@ -706,12 +707,13 @@ fn place(
     }
     let heights = corners.map(|sample| f64::from(sample.height));
     let height = heights.iter().sum::<f64>() / 4.0;
-    let rise = heights.iter().fold(0.0, |rise: f64, h| rise.max((h - height).abs()));
+    let rise = heights
+        .iter()
+        .fold(0.0, |rise: f64, h| rise.max((h - height).abs()));
     let m = &camera.inv_tm;
     let [sx, sy] = [x, y].map(|v| f64::from(v) + 0.5);
-    let at = [0, 1].map(|i| {
-        (m[i] * sx + m[4 + i] * sy + m[8 + i] * height + m[12 + i]) / HEIGHT_CELLS as f64
-    });
+    let at = [0, 1]
+        .map(|i| (m[i] * sx + m[4 + i] * sy + m[8 + i] * height + m[12 + i]) / HEIGHT_CELLS as f64);
     // Sprites are not marked in the samples, but they are above the ground.
     let ground = terrain.interpolate_height(at[0], at[1])? * f64::from(HEIGHT_SCALE);
     if height - ground > 4.0 * rise + 24.0 {
@@ -843,7 +845,11 @@ fn sample_terrain(material: u8) -> Vec<TerrainPatch> {
             _ if x == PATCHES - 1 => 2,
             _ => 0,
         };
-        let raised = if x == PATCHES / 2 && y == 0 { ELEVATED } else { 0 };
+        let raised = if x == PATCHES / 2 && y == 0 {
+            ELEVATED
+        } else {
+            0
+        };
         let visual = u16::from(material.saturating_add(step)) | raised;
         TerrainPatch {
             x: x - PATCHES / 2,

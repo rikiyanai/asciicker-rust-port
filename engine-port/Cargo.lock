@@ -262,6 +262,7 @@ dependencies = [
  "asciicker-engine",
  "asciicker-sim",
  "bevy",
+ "flate2",
  "image",
  "serde_json",
 ]

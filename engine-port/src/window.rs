@@ -232,7 +232,8 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((Camera2d, Msaa::Off));
 }
 
-fn set_icon(window: Single<Entity, With<PrimaryWindow>>) {
+/// For `Startup`.
+pub fn set_icon(window: Single<Entity, With<PrimaryWindow>>) {
     let image = Image::from_buffer(
         include_bytes!("../assets/icons/app.png"),
         ImageType::Extension("png"),
