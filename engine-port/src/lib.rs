@@ -6,7 +6,6 @@ pub mod commands;
 pub mod core;
 pub mod game;
 pub mod input;
-pub mod network;
 pub mod observe;
 pub mod output;
 pub mod physics;

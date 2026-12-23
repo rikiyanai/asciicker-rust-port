@@ -62,6 +62,10 @@ name = "physics_bench"
 harness = false
 
 [[bench]]
+name = "movement_bench"
+harness = false
+
+[[bench]]
 name = "render_bench"
 harness = false
 

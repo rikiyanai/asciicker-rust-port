@@ -13,7 +13,6 @@ use asciicker_engine::commands;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
 use asciicker_engine::input::{InputPlugin, LocalPlayerPlugin};
-use asciicker_engine::network::NetworkPlugin;
 use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::physics::PhysicsPlugin;
@@ -131,7 +130,6 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         PhysicsPlugin,
         CharacterPlugin,
         AsciickerAudioPlugin,
-        NetworkPlugin,
         GamePlugin,
         DisplayCommandsPlugin,
         ScreenshotPlugin,

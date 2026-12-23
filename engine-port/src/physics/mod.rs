@@ -8,6 +8,7 @@ use bevy::prelude::*;
 
 pub mod collision;
 pub mod constants;
+pub mod environment;
 pub mod geometry;
 pub mod soup;
 pub mod step;
