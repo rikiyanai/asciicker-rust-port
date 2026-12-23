@@ -442,7 +442,7 @@ fn blocks_are_picked_up_held_and_placed() {
         item(players[0]).state_flags & item_state::EQUIPPED != 0
     });
     assert_eq!(item(&ann).equip_slot, 308);
-    ann.session.place_item(id);
+    ann.session.place_item(id, 0.0);
     play_until(&mut [&mut ann], 2, "place", |players| {
         item(players[0]).kind == item_change::PLACE
     });

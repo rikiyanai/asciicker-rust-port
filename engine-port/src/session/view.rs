@@ -1,0 +1,361 @@
+//! From the server to the player: actors, items, interface and sounds.
+
+use std::collections::HashMap;
+
+use asciicker_sim::appearance::{self, Appearance, Life, Locomotion, Presentation};
+use asciicker_sim::catalog::{self, profile_id, slot};
+use asciicker_sim::client::{self, ClientSession, News, Phase};
+use asciicker_sim::movement::Mount;
+use asciicker_sim::protocol::{
+    self, ItemChange, NOBODY, combat, item_state, life, locomotion,
+};
+use asciicker_sim::server::blocks;
+use bevy::prelude::*;
+
+use super::Game;
+use super::control::held_block;
+use crate::actors::items::{HeldPreview, WorldItem, WorldItems};
+use crate::actors::shots::{Decal, Decals, Shots};
+use crate::actors::{Actor, GameTick, LocalPlayer, Sample, sheets};
+use crate::audio::ActorSound;
+use crate::input::Intent;
+use crate::maps::CurrentMap;
+use crate::render::camera::GameCamera;
+use crate::settings::Settings;
+use crate::ui::data::{
+    ActorKind, ConnectionState, DamageNumber, DamageNumbers, LocalVitals, MapMarker, MapMarkers,
+    OwnedItem, OwnedItems, RemoteActor, RemoteActors, Speech, SpeechFeed,
+};
+
+/// Bubbles that hang over one speaker at a time.
+const MOST_BUBBLES: usize = 3;
+
+/// Keeps one entity for everybody the server shows, and tells what can be heard of them.
+pub(super) fn show_actors(
+    mut commands: Commands,
+    game: Res<Game>,
+    mut tick: ResMut<GameTick>,
+    mut entities: Local<HashMap<u16, Entity>>,
+    mut actors: Query<&mut Actor>,
+    mut sounds: MessageWriter<ActorSound>,
+) {
+    let client = game.client();
+    let now = client.map_or(0, |client| client.world().tick());
+    let is_news = now != tick.0;
+    tick.0 = now;
+
+    entities.retain(|&id, &mut entity| {
+        let is_there = client.is_some_and(|client| client.world().actor(id).is_some());
+        if !is_there {
+            commands.entity(entity).despawn();
+            sounds.write(ActorSound::Gone { id });
+        }
+        is_there
+    });
+    let Some(client) = client else {
+        return;
+    };
+    for seen in client.world().actors() {
+        let is_own = Some(seen.id) == client.id();
+        if is_news {
+            sounds.write(sound(seen, is_own, now));
+        }
+        // The server tells how somebody looks before it tells where they are.
+        let Some(look) = client.world().appearance(seen.id) else {
+            continue;
+        };
+        let shown = actor(seen, look, client.world().is_player(seen.id), now);
+        let known = entities.get(&seen.id);
+        if let Some(mut actor) = known.and_then(|&entity| actors.get_mut(entity).ok()) {
+            *actor = shown;
+            continue;
+        }
+        let mut entity = commands.spawn(shown);
+        if is_own {
+            entity.insert(LocalPlayer);
+        }
+        entities.insert(seen.id, entity.id());
+    }
+}
+
+fn sound(seen: &client::Actor, own: bool, tick: u32) -> ActorSound {
+    let state = &seen.state;
+    ActorSound::Seen {
+        id: seen.id,
+        own,
+        alive: state.life == life::ALIVE,
+        hp: state.hp,
+        attacking: state.combat == combat::ATTACKING,
+        moving: state.locomotion == locomotion::MOVING,
+        pos: state.pos,
+        tick,
+    }
+}
+
+fn actor(seen: &client::Actor, look: &protocol::Appearance, is_player: bool, tick: u32) -> Actor {
+    let state = &seen.state;
+    Actor {
+        appearance: appearance(look),
+        presentation: Presentation {
+            kind: state.presentation_kind,
+            started_tick: state.started_tick,
+            locomotion: match state.locomotion {
+                locomotion::IDLE => Locomotion::Idle,
+                locomotion::MOVING => Locomotion::Moving,
+                locomotion::AIRBORNE => Locomotion::Airborne,
+                _ => Locomotion::None,
+            },
+        },
+        life: match state.life {
+            life::ALIVE => Life::Alive,
+            life::DEAD => Life::Dead,
+            _ => Life::None,
+        },
+        is_player,
+        pos: seen.shown.pos,
+        yaw: seen.shown.dir,
+        hp: state.hp.into(),
+        // Players see their own health at the edge of the screen and not that of others.
+        max_hp: if is_player { 0 } else { state.max_hp.into() },
+        sample: Sample {
+            pos: state.pos,
+            tick,
+        },
+    }
+}
+
+fn appearance(look: &protocol::Appearance) -> Appearance {
+    Appearance {
+        contract_version: look.version,
+        profile: look.profile,
+        skin: look.skin,
+        mount: look.mount,
+        variation: look.variation,
+        rig: look.rig,
+        revision: look.revision,
+        source_kind: look.source,
+        projection_kind: look.projection,
+        subject_kind: look.subject,
+        subject_key: Default::default(),
+        entries: look
+            .entries
+            .iter()
+            .map(|entry| appearance::Entry {
+                slot: entry.slot,
+                item: entry.item,
+                style: entry.style,
+                flags: entry.flags,
+                instance: 0,
+            })
+            .collect(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn report_news(
+    mut game: ResMut<Game>,
+    time: Res<Time>,
+    settings: Res<Settings>,
+    mut intent: ResMut<Intent>,
+    mut camera: ResMut<GameCamera>,
+    mut shots: ResMut<Shots>,
+    mut decals: ResMut<Decals>,
+    mut numbers: ResMut<DamageNumbers>,
+    mut feed: ResMut<SpeechFeed>,
+) {
+    let Some(running) = &mut game.0 else {
+        return;
+    };
+    let now = time.elapsed();
+    for news in running.news.drain(..) {
+        match news {
+            News::Turned(yaw) => intent.yaw = yaw,
+            News::PlayerJoined { name, .. } => info!("{name} joined"),
+            News::PlayerLeft { name, .. } => info!("{name} left"),
+            News::Said {
+                name, text, pos, ..
+            } => {
+                info!("{name} : {}", String::from_utf8_lossy(&text));
+                let speaker = name.into_bytes();
+                let is_same = |speech: &Speech| speech.speaker == speaker;
+                if feed.0.iter().filter(|speech| is_same(speech)).count() >= MOST_BUBBLES
+                    && let Some(oldest) = feed.0.iter().position(is_same)
+                {
+                    feed.0.remove(oldest);
+                }
+                if let Some(pos) = pos {
+                    feed.0.push(Speech {
+                        speaker,
+                        text,
+                        pos,
+                        said_at: now,
+                    });
+                }
+            }
+            News::Decal(decal) if settings.blood => {
+                running.is_stained = true;
+                decals.0.push(Decal {
+                    pos: [decal.x, decal.y],
+                    radius: decal.radius,
+                    material: decal.material,
+                });
+            }
+            News::Swing(swing) => shots.swing(
+                swing.weapon,
+                swing.pos,
+                swing.target_pos,
+                now.as_micros() as u64,
+            ),
+            News::Damage(damage, pos) => numbers.0.push(DamageNumber {
+                amount: damage.amount.into(),
+                pos,
+                dealt_at: now,
+            }),
+            News::Snapshot { .. }
+            | News::ItemChanged(_)
+            | News::Decal(_)
+            | News::Died { .. }
+            | News::Respawned { .. }
+            | News::CollisionDebug(_) => {}
+        }
+    }
+    camera.yaw = intent.yaw;
+}
+
+pub(super) fn show_items(
+    game: Res<Game>,
+    mut world_items: ResMut<WorldItems>,
+    mut preview: ResMut<HeldPreview>,
+    mut owned: ResMut<OwnedItems>,
+) {
+    world_items.0.clear();
+    preview.0 = None;
+    let Some(client) = game.client() else {
+        owned.set_if_neq(OwnedItems::default());
+        return;
+    };
+    let lying = client.world().items().filter(|item| item.owner == NOBODY);
+    world_items.0.extend(lying.map(|item| WorldItem {
+        id: item.item_id,
+        definition: item.definition,
+        pos: item.pos,
+        is_placed: is_placed(item),
+    }));
+    preview.0 = game
+        .surroundings()
+        .and_then(|surroundings| place_for_held_block(client, surroundings));
+    owned.set_if_neq(OwnedItems(client.owned_items().map(owned_item).collect()));
+}
+
+fn is_placed(item: &ItemChange) -> bool {
+    let placed = item_state::PLACED | item_state::COLLIDABLE;
+    item.state_flags & placed == placed
+}
+
+fn owned_item(item: &ItemChange) -> OwnedItem {
+    let definition = catalog::item(item.definition);
+    OwnedItem {
+        id: item.item_id,
+        label: definition.map_or("UNMAPPED", |item| item.slug).to_string(),
+        is_equipped: item.equip_slot != 0,
+        is_mount: definition.is_some_and(|item| item.slot == slot::MOUNT),
+        sprite: definition.map_or("", |item| item.sprite).to_string(),
+    }
+}
+
+/// Where the block in the hand of the player would stand, if it can.
+fn place_for_held_block(
+    client: &ClientSession,
+    surroundings: &dyn asciicker_sim::movement::Surroundings,
+) -> Option<WorldItem> {
+    let me = client.me()?;
+    let (item, block) = held_block(client)?;
+    let world = client.world();
+    let blocks: Vec<_> = world
+        .items()
+        .filter(|item| item.owner == NOBODY && is_placed(item))
+        .filter_map(|item| {
+            let kind = catalog::item(item.definition)?.block.as_ref()?;
+            Some(blocks::placed(kind, item.item_id, item.pos))
+        })
+        .collect();
+    let mount = |actor: &client::Actor| Mount::from_wire(actor.state.mount);
+    let (feet, facing) = (me.state.pos, me.state.dir);
+    let pos = blocks::target_position(surroundings, &blocks, block, feet, facing, mount(me));
+    let bodies = world.actors().map(|actor| (actor.state.pos, mount(actor)));
+    blocks::is_free(pos, block, &blocks, bodies).then_some(WorldItem {
+        id: item.item_id,
+        definition: item.definition,
+        pos,
+        is_placed: false,
+    })
+}
+
+pub(super) fn show_vitals(
+    game: Res<Game>,
+    intent: Res<Intent>,
+    mut vitals: ResMut<LocalVitals>,
+    mut remotes: ResMut<RemoteActors>,
+    mut connection: ResMut<ConnectionState>,
+) {
+    remotes.0.clear();
+    *connection = ConnectionState::default();
+    let Some(client) = game.client() else {
+        return;
+    };
+    *connection = ConnectionState {
+        is_online: *client.phase() == Phase::Playing,
+        lag_ms: client.lag_ms(),
+        max_players: client.joined().map_or(0, |joined| joined.max_players.into()),
+        is_reconnecting: matches!(client.phase(), Phase::Reconnecting(_)),
+    };
+    for actor in client.world().actors() {
+        let state = &actor.state;
+        let look = client.world().appearance(actor.id);
+        let sprite = look
+            .and_then(|look| appearance(look).look(state.presentation_kind))
+            .map_or_else(String::new, |look| sheets::name(&look.sheet));
+        if Some(actor.id) == client.id() {
+            *vitals = LocalVitals {
+                name: client.name().into(),
+                hp: state.hp.into(),
+                max_hp: state.max_hp.into(),
+                pos: actor.shown.pos,
+                dir: actor.shown.dir,
+                yaw: intent.yaw,
+                sprite,
+            };
+            continue;
+        }
+        let kind = if client.world().is_player(actor.id) {
+            ActorKind::Player
+        } else if look.is_some_and(|look| look.profile == profile_id::GROMIT) {
+            ActorKind::Creature
+        } else {
+            ActorKind::Enemy
+        };
+        remotes.0.push(RemoteActor {
+            kind,
+            name: client.world().name(actor.id).unwrap_or_default().into(),
+            pos: actor.shown.pos,
+            is_alive: state.life == life::ALIVE,
+            lag_ms: None,
+            sprite,
+        });
+    }
+}
+
+pub(super) fn show_markers(map: Res<CurrentMap>, mut markers: ResMut<MapMarkers>) {
+    markers.0 = map
+        .markers
+        .iter()
+        .map(|marker| MapMarker {
+            name: marker.name.clone(),
+            label: marker.label.clone(),
+            pos: marker.pos,
+            fg: marker.fg,
+            glyph: marker.glyph,
+            kind: marker.kind,
+        })
+        .collect();
+}

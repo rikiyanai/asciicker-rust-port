@@ -1,0 +1,153 @@
+//! From the player to the server, and what input has to know for that.
+
+use asciicker_sim::catalog::{self, slot};
+use asciicker_sim::client::{ClientSession, Control};
+use asciicker_sim::protocol::{ItemChange, NOBODY, item_state, mount, snapshot_state};
+use bevy::prelude::*;
+
+use super::Game;
+use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::input::{Action, Intent, Pickup, Situation};
+use crate::render::camera::GameCamera;
+use crate::render::config::RenderConfig;
+use crate::render::effects::project_to_cell;
+use crate::ui::data::{PickupItem, PickupItems};
+use crate::ui::pickup::PickupStrip;
+use crate::ui::talk::SayText;
+use crate::ui;
+
+/// As on the server, without the height.
+const PICKUP_RADIUS: f32 = 6.0;
+/// Raw height by which blocks can be placed too high or too low.
+const MOST_LIFT: f32 = 16.0 * HEIGHT_SCALE as f32;
+
+pub(super) fn send(
+    mut game: ResMut<Game>,
+    mut intent: ResMut<Intent>,
+    mut actions: MessageReader<Action>,
+    mut texts: MessageReader<SayText>,
+    mut ui: ResMut<ui::UiState>,
+) {
+    let Some(running) = &mut game.0 else {
+        actions.clear();
+        texts.clear();
+        return;
+    };
+    let client = &mut running.client;
+    for action in actions.read() {
+        let focused = |client: &ClientSession| {
+            let rows = client.owned_items().count();
+            let row = ui.inventory_focus.min(rows.saturating_sub(1));
+            client.owned_items().nth(row).map(|item| item.item_id)
+        };
+        match *action {
+            Action::Attack => client.attack(),
+            Action::PickUp(item) => client.pick_up(item),
+            Action::SelectRow(row) => ui.inventory_focus = row,
+            Action::MoveFocus(rows) => {
+                let last = client.owned_items().count().saturating_sub(1);
+                let focus = ui.inventory_focus.saturating_add_signed(rows as isize);
+                ui.inventory_focus = focus.min(last);
+            }
+            Action::UseFocused => {
+                if let Some(item) = focused(client) {
+                    client.use_item(item);
+                }
+            }
+            Action::DropFocused => {
+                if let Some(item) = focused(client) {
+                    client.drop_item(item);
+                }
+            }
+            Action::PlaceFocused => {
+                if let Some(item) = focused(client) {
+                    client.place_item(item, running.lift);
+                }
+            }
+            Action::PlaceHeld => {
+                if let Some(item) = held_block(client).map(|(item, _)| item.item_id) {
+                    client.place_item(item, running.lift);
+                }
+            }
+            Action::PlacementHeight(steps) => {
+                let lift = running.lift + (steps * HEIGHT_SCALE) as f32;
+                running.lift = lift.clamp(-MOST_LIFT, MOST_LIFT);
+            }
+            Action::NextSkin => client.next_skin(),
+            _ => {}
+        }
+    }
+    for SayText(text) in texts.read() {
+        client.say(text);
+    }
+    client.control(Control {
+        force: intent.force,
+        yaw: intent.yaw,
+        jump: intent.take_jump(),
+        fly: intent.fly,
+    });
+}
+
+/// The block in the hand of the player.
+pub(super) fn held_block(client: &ClientSession) -> Option<(&ItemChange, &'static catalog::Block)> {
+    client
+        .owned_items()
+        .filter(|item| item.equip_slot == slot::HELD)
+        .find_map(|item| Some((item, catalog::item(item.definition)?.block.as_ref()?)))
+}
+
+pub(super) fn describe_situation(
+    game: Res<Game>,
+    camera: Res<GameCamera>,
+    config: Res<RenderConfig>,
+    strip: Res<PickupStrip>,
+    mut pickups: ResMut<PickupItems>,
+    mut situation: ResMut<Situation>,
+) {
+    let mut near = Vec::new();
+    *situation = Situation::default();
+    if let Some(client) = game.client()
+        && let Some(me) = client.me()
+    {
+        let size = [config.ascii_width, config.ascii_height].map(|v| v as i32);
+        let is_on_screen = |pos| {
+            project_to_cell(&camera, pos).is_some_and(|[column, row, _]| {
+                (0..size[0]).contains(&column) && (0..size[1]).contains(&row)
+            })
+        };
+        let distance_squared = |item: &ItemChange| {
+            let [dx, dy] = [0, 1].map(|i| item.pos[i] - me.state.pos[i]);
+            dx * dx + dy * dy
+        };
+        near = client
+            .world()
+            .items()
+            .filter(|item| item.owner == NOBODY && is_on_screen(item.pos))
+            .filter_map(|item| Some((distance_squared(item), item, catalog::item(item.definition)?)))
+            .filter(|(distance, ..)| *distance <= PICKUP_RADIUS * PICKUP_RADIUS)
+            .collect();
+        near.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+
+        let mut worn = client.owned_items();
+        let weapon = worn.find(|item| item.equip_slot == slot::WEAPON);
+        *situation = Situation {
+            weapon: weapon.map(|item| item.item_id),
+            placeable: held_block(client).is_some(),
+            pickups: near
+                .iter()
+                .map(|(_, item, _)| Pickup {
+                    item: item.item_id,
+                    explicit_only: item.state_flags & item_state::EXPLICIT_PICKUP_ONLY != 0,
+                })
+                .collect(),
+            strip_len: strip.len(),
+            grounded_bee: me.state.mount == mount::BEE
+                && me.state.state_flags & snapshot_state::GROUNDED != 0,
+        };
+    }
+    let near = near.iter().map(|(_, item, kind)| PickupItem {
+        id: item.item_id,
+        sprite: kind.sprite.to_string(),
+    });
+    pickups.set_if_neq(PickupItems(near.collect()));
+}
