@@ -1399,7 +1399,6 @@ mod tests {
     #[test]
     fn test_glyph_selector_returns_none_for_clear_cells() {
         let buf = SampleBuffer::new(4, 4);
-        let materials = test_materials();
         let decision = select_first_cell(&buf, f32::NEG_INFINITY, 0.05);
         assert_eq!(decision.glyph, None);
         assert_eq!(decision.skip_reason, Some(ShapeVectorSkipReason::Clear));
@@ -1408,7 +1407,6 @@ mod tests {
     #[test]
     fn test_glyph_selector_returns_some_for_mesh_cells() {
         let mut buf = SampleBuffer::new(4, 4);
-        let materials = test_materials();
         for dy in 0..3u32 {
             for dx in 0..3u32 {
                 *buf.sample_at_mut(2 + dx, 2 + dy) = Sample {
@@ -1427,7 +1425,6 @@ mod tests {
     #[test]
     fn test_glyph_selector_skips_underwater() {
         let mut buf = SampleBuffer::new(4, 4);
-        let materials = test_materials();
         for dy in 0..3u32 {
             for dx in 0..3u32 {
                 *buf.sample_at_mut(2 + dx, 2 + dy) = Sample {
@@ -1450,7 +1447,6 @@ mod tests {
     #[test]
     fn test_glyph_selector_classifies_threshold_skip() {
         let mut buf = SampleBuffer::new(4, 4);
-        let materials = test_materials();
         for dy in 0..3u32 {
             for dx in 0..3u32 {
                 *buf.sample_at_mut(2 + dx, 2 + dy) = Sample {
