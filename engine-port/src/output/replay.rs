@@ -8,14 +8,17 @@ use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, Frame, Rgba, RgbaImage, load_from_memory};
 use serde::{Deserialize, Serialize};
 
+use crate::actors::{Actor, LocalPlayer};
 use crate::game::WaterLevel;
 use crate::game::state::GameState;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
-use crate::physics::{PhysicsIO, PhysicsState};
 use crate::render::camera::GameCamera;
+use crate::render::config::RenderConfig;
 use crate::render::debug_cells::RenderDebugGrid;
 use crate::render::pipeline::render_pipeline_system;
 use crate::render::shape_vector::{ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMode};
+use crate::system_sets::debug_keys_enabled;
+use crate::ui::data::LocalVitals;
 
 use super::capture::{PreviousFrameGrid, build_frame_capture_metadata, write_visual_capture_named};
 
@@ -162,7 +165,6 @@ pub struct ReplayFrame {
     pub camera_yaw: f32,
     pub camera_zoom: f32,
     pub player_pos: [f32; 3],
-    pub physics_yaw: f32,
     pub water_level: f32,
 }
 
@@ -207,12 +209,15 @@ pub fn baseline_orbit_trigger_system(
         return;
     }
 
-    if !harness_state.orbit_started && keyboard.just_pressed(KeyCode::F9) {
+    if !harness_state.orbit_started
+        && keyboard.just_pressed(KeyCode::F9)
+        && debug_keys_enabled(Some(keyboard))
+    {
         harness_state.orbit_started = true;
         harness_state.playing_frame = 0;
         harness_state.previous_grid = None;
         harness_state.orbit_anchor = None;
-        info!("baseline orbit capture armed from current pose (F9)");
+        info!("baseline orbit capture armed from current pose (Ctrl+Alt+F9)");
     }
 }
 
@@ -268,8 +273,8 @@ pub fn baseline_apply_replay_system(
     config: Res<ReplayHarnessConfig>,
     mut harness_state: ResMut<ReplayHarnessState>,
     mut camera: ResMut<GameCamera>,
-    mut physics_io: Option<ResMut<PhysicsIO>>,
-    mut physics_state: Option<ResMut<PhysicsState>>,
+    render_config: Res<RenderConfig>,
+    player: Option<Single<&mut Actor, With<LocalPlayer>>>,
     mut water_level: Option<ResMut<WaterLevel>>,
     mut shape_vector_config: ResMut<ShapeVectorConfig>,
 ) {
@@ -316,8 +321,7 @@ pub fn baseline_apply_replay_system(
         let anchor = harness_state
             .orbit_anchor
             .get_or_insert_with(|| {
-                let player_pos = physics_io.as_ref().map(|io| io.pos).unwrap_or(camera.pos);
-                let player_yaw = physics_io.as_ref().map(|io| io.yaw).unwrap_or(camera.yaw);
+                let player_pos = player.as_ref().map_or(camera.pos, |player| player.pos);
                 let water = water_level
                     .as_ref()
                     .map(|level| level.0)
@@ -328,7 +332,6 @@ pub fn baseline_apply_replay_system(
                     camera_yaw: orbit.yaw_start.unwrap_or(camera.yaw),
                     camera_zoom: orbit.zoom.unwrap_or(camera.zoom),
                     player_pos: orbit.lock_player_pos.unwrap_or(player_pos),
-                    physics_yaw: orbit.yaw_start.unwrap_or(player_yaw),
                     water_level: orbit.lock_water_level.unwrap_or(water),
                 }
             })
@@ -340,8 +343,6 @@ pub fn baseline_apply_replay_system(
                 + playing_frame as f32 * orbit.yaw_step,
             camera_zoom: orbit.zoom.unwrap_or(anchor.camera_zoom),
             player_pos: orbit.lock_player_pos.unwrap_or(anchor.player_pos),
-            physics_yaw: orbit.yaw_start.unwrap_or(anchor.physics_yaw)
-                + playing_frame as f32 * orbit.yaw_step,
             water_level: orbit.lock_water_level.unwrap_or(anchor.water_level),
         }
     };
@@ -350,20 +351,11 @@ pub fn baseline_apply_replay_system(
     camera.yaw = frame.camera_yaw;
     camera.zoom = frame.camera_zoom;
 
-    if let Some(ref mut io) = physics_io {
-        io.pos = frame.player_pos;
-        io.yaw = frame.physics_yaw;
-        io.x_force = 0.0;
-        io.y_force = 0.0;
-        io.z_force = 0.0;
-        io.torque = 0.0;
-        io.x_impulse = 0.0;
-        io.y_impulse = 0.0;
-        io.jump = false;
-        io.grounded = false;
-    }
-    if let Some(ref mut state) = physics_state {
-        state.reset_motion();
+    let size = [render_config.sample_width(), render_config.sample_height()].map(f64::from);
+    camera.update(size[0], size[1]);
+    camera.extract_frustum_planes(size[0], size[1]);
+    if let Some(mut player) = player {
+        player.pos = frame.player_pos;
     }
 
     if let Some(ref mut level) = water_level {
@@ -378,7 +370,7 @@ pub fn baseline_capture_system(
     mut harness_state: ResMut<ReplayHarnessState>,
     grid: Res<AsciiCellGrid>,
     camera: Res<GameCamera>,
-    physics_io: Option<Res<PhysicsIO>>,
+    player: Option<Res<LocalVitals>>,
     water_level: Option<Res<WaterLevel>>,
     debug_grid: Option<Res<RenderDebugGrid>>,
     shape_vector_stats: Option<Res<ShapeVectorFrameStats>>,
@@ -437,7 +429,7 @@ pub fn baseline_capture_system(
         harness_state.playing_frame,
         &grid,
         &camera,
-        physics_io.as_deref(),
+        player.as_deref(),
         water_level.as_deref(),
         harness_state.previous_grid.as_ref(),
         debug_grid.as_deref(),
@@ -451,7 +443,6 @@ pub fn baseline_capture_system(
     }
 
     if config.record_trace {
-        let player_pos = physics_io.as_ref().map(|io| io.pos).unwrap_or(camera.pos);
         let water_world = water_level
             .as_ref()
             .map(|level| level.0)
@@ -461,8 +452,7 @@ pub fn baseline_capture_system(
             camera_pos: camera.pos,
             camera_yaw: camera.yaw,
             camera_zoom: camera.zoom,
-            player_pos,
-            physics_yaw: physics_io.as_ref().map(|io| io.yaw).unwrap_or(camera.yaw),
+            player_pos: player.as_ref().map_or(camera.pos, |player| player.pos),
             water_level: water_world,
         };
         if let Err(err) = append_trace_frame(out_dir, &trace_frame) {

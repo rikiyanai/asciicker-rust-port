@@ -5,67 +5,59 @@ This is the master control list for the current Rust port.
 It mixes normal gameplay controls, debug/tuning controls, and capture controls.
 Some controls only work in specific modes.
 
+All debug, tuning and capture keys (shape-vector tuning, orbit capture)
+work only while `Ctrl` and the left `Alt` are held. The sections below name just the key.
+
 ## Normal Gameplay
 
-These work while a player character exists and the game is in `Playing`.
+The bindings are those of the Classic CP437 runtime. Input turns all of them into actions
+(`engine-port/src/input/`).
 
-### Movement
+### Keyboard
 
-- `W` / `A` / `S` / `D`
-- `Arrow Up` / `Arrow Left` / `Arrow Down` / `Arrow Right`
+| Key | Action |
+|---|---|
+| `W` `A` `S` `D`, arrows | walk; with the inventory open the arrows select an item |
+| `Shift` | walk at half speed |
+| `Q` `F1` `Page Up` `Delete` | turn left |
+| `E` `F2` `Page Down` `Insert` | turn right |
+| `Space` | jump |
+| `Enter` | attack |
+| `F` | fly, on servers that allow it (`ASCIICKER_DEBUG_FLY_MODE=1`); `2` and `X` then go up and down |
+| `V` `F4` | first person; `T` `G` `H` `L` or the mouse look around |
+| `1` to `9` | take an item from the pickup strip |
+| `B` `I` | inventory |
+| `U` | use the selected item |
+| `0` `Y` | drop the selected item |
+| `P` | place the held or selected item |
+| `[` `]` | place it lower or higher, on servers that allow to fly |
+| `K` | next skin |
+| `M` | minimap |
+| `Tab` | talk; sends the text, or closes the empty talk box; the list of players while held |
+| `F5` to `F8` | say a stored phrase; in the talk box store it, with `Shift` recall it |
+| `F3` `~` | weather: clear, light snow, heavy snow, blizzard |
+| `F9` | clean view |
+| `F10` | screenshot |
+| `F11` | full screen |
+| `Ctrl` with `+` `-`, or numpad `+` `-` | glyph size |
+| `\` | menu |
+| `Esc` | close the talk box or the inventory |
 
-What it does:
-- Moves the character relative to the current camera yaw.
+### Mouse and Touch
 
-What it changes visually:
-- Moves the world view as the player moves.
-- Changes what terrain, meshes, reflections, and water are visible.
+- Press on the world and hold: walk towards the pointer. A finger walks as far as it is dragged.
+- Drag with the right button: turn.
+- Press at the left or right edge of the view: turn to that side.
+- A second finger on the world: jump.
+- Press on the player: talk. Double click on the player: place the held item.
+- Upper corners: inventory and menu.
+- While a weapon is equipped, attacks repeat by themselves, and items in reach are
+  picked up by themselves. Both can be turned off (`InputSettings`).
 
-### Slow Move
+### Gamepad
 
-- `Left Shift`
-- `Right Shift`
-
-What it does:
-- Halves movement force.
-
-What it changes visually:
-- Makes movement slower and easier to position precisely for visual checks and captures.
-
-### Turn
-
-- `Q`
-- `E`
-
-What it does:
-- Applies yaw torque to the player/camera-facing direction.
-
-What it changes visually:
-- Rotates the world around your viewpoint.
-- Very useful for checking edge contrast, mesh readability, and water/reflection behavior from different angles.
-
-### Jump
-
-- `Space`
-
-What it does:
-- Triggers a one-shot jump impulse.
-
-What it changes visually:
-- Raises the camera/player vertically.
-- This changes perspective strongly, especially on terrain edges and water boundaries.
-
-### Block
-
-- `F`
-
-What it does:
-- Starts blocking if the equipped shield allows it.
-- Releasing `F` stops blocking.
-
-What it changes visually:
-- Mostly changes character state/animation logic.
-- Not a primary rendering-debug control.
+Any gamepad works through a mapping, which can be changed per device. With the default
+mapping the left stick walks and the triggers turn.
 
 ## Menu / Game State
 
@@ -89,19 +81,6 @@ What it does:
 
 What it changes visually:
 - Starts the game or enters the selected menu action.
-
-### Pause / Return
-
-- `Escape`
-
-What it does:
-- `Playing` -> `Paused`
-- `Paused` -> `Playing`
-- Other states -> returns to `MainMenu`
-
-What it changes visually:
-- Pauses or resumes gameplay rendering.
-- Can return you out of stuck states.
 
 ## Spectator Mode
 
@@ -127,23 +106,6 @@ What it does:
 
 What it changes visually:
 - Snaps the camera to fixed viewing angles.
-
-## Weather Debug
-
-### Cycle Weather
-
-- `F5`
-
-What it does:
-- Cycles weather through:
-  - `Clear`
-  - `LightSnow`
-  - `HeavySnow`
-  - `Blizzard`
-
-What it changes visually:
-- Changes snow particle density and wind-driven weather intensity.
-- Useful for checking whether weather overlays hurt readability.
 
 ## Shape-Vector / Glyph Tuning
 
@@ -344,6 +306,14 @@ What it does:
 
 What it changes visually:
 - Returns the frame to the current default tuning baseline.
+
+### Camera Text
+
+- `C`
+
+What it does:
+- Shows or hides the position, yaw and zoom of the camera, the light and the water level
+  in the lower left corner.
 
 ## Capture / Regression Harness
 

@@ -1,0 +1,140 @@
+//! Compares frames of the maps in `assets/a3d` and the order of their items with the C++
+//! CP437 runtime.
+//!
+//! `golden/cp437_maps/views.txt` lists the views; `scripts/cp437_reference/record_map_frames.sh`
+//! records them.
+
+#[path = "common/golden.rs"]
+mod golden;
+#[path = "common/scene.rs"]
+mod scene;
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use asciicker_engine::maps::MapChoice;
+use asciicker_engine::maps::load::{Progress, load_map};
+use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
+use asciicker_engine::render::camera::GameCamera;
+use asciicker_engine::render::extended_cells::ExtendedCells;
+use asciicker_engine::render::pipeline::render_pipeline_system;
+use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
+use asciicker_sim::a3d::ItemId;
+use bevy::prelude::*;
+
+use golden::{TOLERATED_CELLS, check_frame, golden, read_gz};
+
+/// The copy that `fetch_assets.sh` or `fetch_numabe.sh` makes of a map of the runtime.
+fn port_map(map: &str) -> Option<String> {
+    let copy = match map.strip_prefix("numabe/assets/a3d/") {
+        Some(name) => format!("a3d/numabe/{name}"),
+        None if map.contains("/live_numabe/") => "a3d/numabe_town/output.a3d".into(),
+        None => map.strip_prefix("assets/").expect("map").to_string(),
+    };
+    let exists = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join(&copy)
+        .is_file();
+    if !exists {
+        eprintln!(
+            "NOT COMPARED with the runtime: {copy}, see scripts/fetch_assets.sh and fetch_numabe.sh"
+        );
+    }
+    exists.then_some(copy)
+}
+
+#[test]
+fn frames_of_maps_match_the_cp437_runtime() {
+    let views = std::fs::read_to_string(golden("cp437_maps/views.txt")).expect("views");
+    let mut schedule = Schedule::default();
+    schedule.add_systems(render_pipeline_system);
+    let mut loaded: Option<(&str, World)> = None;
+    let mut failures = Vec::new();
+    for line in views.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let &[name, map, x, y, yaw, perspective, frame] = fields.as_slice() else {
+            panic!("bad view: {line}");
+        };
+        if loaded.as_ref().is_none_or(|(loaded, _)| *loaded != map) {
+            let Some(copy) = port_map(map) else { continue };
+            let mut world = scene::load_map(Some(&copy));
+            world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
+            world.init_resource::<ExtendedCells>();
+            loaded = Some((map, world));
+        }
+        let (_, world) = loaded.as_mut().expect("map");
+        if scene::lacks_meshes(world) {
+            continue;
+        }
+        // Every view was rendered from scratch, without a previous camera to align to.
+        world.insert_resource(GameCamera::default());
+        let number = |field: &str| field.parse::<f32>().expect("number");
+        let (pos, frame) = ([number(x), number(y)], frame.parse().expect("frame"));
+        scene::set_view(world, pos, number(yaw), perspective == "1", frame);
+        schedule.run(world);
+
+        let grid = world.resource::<AsciiCellGrid>();
+        failures.extend(check_frame("cp437_maps", name, grid));
+        let glyphs = format!("cp437_maps/{name}.glyphs.gz");
+        let glyphs = golden(&glyphs).is_file().then(|| read_gz(&glyphs));
+        let expected = String::from_utf8(glyphs.unwrap_or_default()).expect("text");
+        let expected: HashSet<_> = expected.lines().map(str::to_string).collect();
+        let extended = world.resource::<ExtendedCells>().visible(grid);
+        let actual: HashSet<_> = extended.map(|(i, id)| format!("{i} {id}")).collect();
+        let different = actual.symmetric_difference(&expected).count();
+        println!(
+            "{name}: {different} of {} extended glyphs differ",
+            expected.len()
+        );
+        if different > TOLERATED_CELLS {
+            failures.push(format!("{name}: {different} extended glyphs differ"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The server gives items their numbers in this order.
+#[test]
+fn items_are_found_in_the_order_of_the_cp437_runtime() {
+    let recorded = std::fs::read_to_string(golden("cp437_maps/items.txt")).expect("items");
+    let mut maps_with_items = 0;
+    for block in recorded.split("map ").skip(1) {
+        let mut lines = block.lines();
+        let map = lines.next().and_then(|line| line.split(' ').next());
+        let expected: Vec<_> = lines
+            .filter_map(|line| {
+                let fields: Vec<f32> = line
+                    .split(' ')
+                    .skip(1)
+                    .map(|field| field.parse().expect("number"))
+                    .collect();
+                let &[id, style, x, y, z, story_id] = fields.as_slice() else {
+                    panic!("bad item: {line}");
+                };
+                let (id, style) = (id as i32, style as i32);
+                let item = ItemId::Definition { id, style, kind: 0 };
+                Some((item.definition()?, [x, y, z], story_id as i32))
+            })
+            .collect();
+        let Some(copy) = port_map(map.expect("map")) else {
+            continue;
+        };
+        let choice = MapChoice {
+            map: Some(copy),
+            ..Default::default()
+        };
+        let items = load_map(&choice, &Progress::default()).expect("map");
+        let items = items.map.data.items;
+        assert_eq!(items.len(), expected.len(), "{map:?}");
+        for (item, (definition, pos, story_id)) in items.iter().zip(&expected) {
+            assert_eq!((item.definition, item.story_id), (*definition, *story_id));
+            // The recording has six digits.
+            assert!(
+                (0..3).all(|i| (item.pos[i] - pos[i]).abs() < 1e-5 * pos[i].abs().max(1.0)),
+                "{map:?}: {item:?} instead of {pos:?}"
+            );
+        }
+        maps_with_items += u32::from(!items.is_empty());
+    }
+    println!("{maps_with_items} maps with items");
+}

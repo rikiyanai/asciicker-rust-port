@@ -3,8 +3,8 @@
 // Uses the Mage Core 4-texture approach:
 //   t_fore  - foreground color per cell (Rgba8Unorm)
 //   t_back  - background color per cell (Rgba8Unorm)
-//   t_text  - character index per cell (R channel = glyph 0-255)
-//   t_font  - CP437 font atlas (16x16 glyph grid)
+//   t_text  - number of the glyph per cell (R channel = low byte, G = high byte)
+//   t_font  - rows of 16 glyphs: code page 437, then the extended glyphs
 //
 // The vertex stage is provided by Bevy's built-in fullscreen vertex shader.
 
@@ -51,10 +51,9 @@ fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let back = textureLoad(t_back, cp, 0);
     let text = textureLoad(t_text, cp, 0);
 
-    // Decode glyph index from the R channel (stored as normalized float)
-    let c = i32(text.r * 255.0);
+    let c = i32(text.r * 255.0 + 0.5) + 256 * i32(text.g * 255.0 + 0.5);
 
-    // Font atlas lookup: 16x16 grid of glyphs
+    // Font atlas lookup: 16 glyphs in a row
     let fx = c % 16;
     let fy = c / 16;
     let lx = fx * fw + lp.x;
@@ -63,10 +62,6 @@ fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // Sample the font atlas at the computed coordinates
     let font_pixel = textureLoad(t_font, vec2<i32>(lx, ly), 0);
 
-    // Foreground where the glyph pixel is lit, background elsewhere
-    if font_pixel.r < 0.5 {
-        return back;
-    } else {
-        return fore;
-    }
+    // How much of the pixel the glyph covers. The font itself only has zero and one.
+    return mix(back, fore, font_pixel.r);
 }

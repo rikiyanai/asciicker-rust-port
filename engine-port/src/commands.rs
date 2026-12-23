@@ -9,7 +9,7 @@ use std::process::Command;
 use bevy::asset::io::file::FileAssetReader;
 
 use crate::cli::LaunchOptions;
-use crate::render::assembly::default_map_file;
+use crate::maps::default_map_file;
 use crate::window::FONT_SIZES;
 
 const TOWN: &str = "numabe/.run/fl4876_builds/live_numabe";

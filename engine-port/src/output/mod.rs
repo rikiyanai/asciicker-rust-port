@@ -1,5 +1,6 @@
 pub mod ascii_cell_grid;
 pub mod capture;
+pub mod glyph_atlas;
 pub mod gpu_plugin;
 pub mod gpu_types;
 pub mod replay;
@@ -15,8 +16,9 @@ use replay::{
     baseline_orbit_trigger_system, baseline_variant_overlay_system,
 };
 
-use crate::game::weather::weather_composite_system;
-use crate::render::pipeline::render_pipeline_system;
+use crate::actors::follow_local_player;
+use crate::system_sets::CharacterSet;
+use crate::ui::UiSet;
 
 /// The grid of cells that the game draws, and its capture and replay.
 /// [`crate::window`] and [`crate::terminal`] show it.
@@ -36,20 +38,18 @@ impl Plugin for AsciiOutputPlugin {
                 baseline_load_trace_system,
                 baseline_auto_start_system,
                 baseline_orbit_trigger_system,
-                baseline_apply_replay_system,
                 visual_capture_system,
             ),
         );
         app.add_systems(
             PostUpdate,
             (
-                baseline_variant_overlay_system
-                    .after(render_pipeline_system)
-                    .after(weather_composite_system),
-                baseline_capture_system
-                    .after(baseline_variant_overlay_system)
-                    .after(render_pipeline_system)
-                    .after(weather_composite_system),
+                baseline_apply_replay_system
+                    .after(follow_local_player)
+                    .before(CharacterSet::SpritePush),
+                (baseline_variant_overlay_system, baseline_capture_system)
+                    .chain()
+                    .after(UiSet::Present),
             ),
         );
         #[cfg(feature = "test_pattern")]

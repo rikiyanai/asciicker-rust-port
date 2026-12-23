@@ -47,13 +47,10 @@ The CPU rasterizer must produce visually identical output to the C++ engine — 
 - [ ] Grid-based inventory and world item interaction (ITEM-01 to ITEM-04)
 - [ ] HUD status bars, minimap, and chat UI (HUD-01 to HUD-04)
 - [ ] Hierarchical menu system and settings persistence (FMENU-01 to FMENU-04)
-- [ ] Full multiplayer networking with prediction and reconciliation (FNET-01 to FNET-05)
-- [ ] Embedded NPC scripting with Lua hot-reloading (SCRIPT-01 to SCRIPT-03)
+- [ ] Full parity with the Classic CP437 runtime, see [docs/PARITY.md](../docs/PARITY.md)
 
 ### Out of Scope
 
-- Editor/URDO system — complex, separate tool; defer to post-v1
-- Mobile/web platform targets — desktop-first (Windows/Linux/macOS)
 - Custom engine from scratch — Bevy provides ECS, input, audio, windowing (Decision D001)
 - GPU rasterization — CPU rasterizer matches C++ fidelity (Decision D003); GPU only for final ASCII output
 - Full Alex Harri 6D vectors from day one — start with auto_mat, upgrade to 6D after performance validation (Decision D010)

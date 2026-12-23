@@ -1,0 +1,320 @@
+//! What the client knows of the world besides the map: players, NPCs, items, shots and
+//! blood. The client session fills the components and resources; the systems here turn them
+//! into sprites, meshes and effects for the renderer and point the camera.
+//!
+//! Positions are world units with raw heights.
+
+pub mod items;
+pub mod sheets;
+pub mod shots;
+
+use asciicker_sim::appearance::{Appearance, Life, Presentation};
+use asciicker_sim::rapture::timeline;
+use bevy::prelude::*;
+
+use crate::game::state::GameState;
+use crate::render::camera::GameCamera;
+use crate::render::config::RenderConfig;
+use crate::render::effects::{Effects, Rapture};
+use crate::render::pipeline::PlacedMeshes;
+use crate::render::sprite_atlas::SpriteRegistry;
+use crate::render::sprite_blit::{SpriteQueue, SpriteRenderEntry};
+use crate::system_sets::{CharacterSet, RenderSet};
+
+/// The newest tick the server has told us about, 30 per second. All animations of actors
+/// follow from it.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameTick(pub u32);
+
+/// The actor this client plays. The camera follows it.
+#[derive(Component)]
+pub struct LocalPlayer;
+
+/// A player or an NPC. Despawn the entity when it leaves.
+#[derive(Component, Clone, Debug, Default)]
+pub struct Actor {
+    pub appearance: Appearance,
+    pub presentation: Presentation,
+    pub life: Life,
+    /// The saucer comes for players only.
+    pub is_player: bool,
+    /// Where it is drawn.
+    pub pos: [f32; 3],
+    /// Facing in degrees: 0 = south, 90 = east.
+    pub yaw: f32,
+    pub hp: i32,
+    /// 0 for actors without a health bar.
+    pub max_hp: i32,
+    /// The newest position from the server, which may be ahead of `pos`.
+    pub sample: Sample,
+}
+
+/// A position and the tick at which it was true.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sample {
+    pub pos: [f32; 3],
+    pub tick: u32,
+}
+
+impl Actor {
+    /// Ticks since death if a saucer comes for this actor.
+    fn ticks_since_death(&self, now: GameTick) -> Option<u32> {
+        let is_taken = self.is_player && self.life == Life::Dead;
+        (is_taken && self.presentation.started_tick != 0).then(|| self.presentation.elapsed(now.0))
+    }
+
+    /// Where the actor died. The server lifts the body, so the ground is computed from the
+    /// sample and its own tick.
+    fn place_of_death(&self) -> [f32; 3] {
+        let [x, y, z] = self.sample.pos;
+        let ticks = self.presentation.elapsed(self.sample.tick);
+        [x, y, timeline::ground_z(z, ticks)]
+    }
+}
+
+/// Queue sprites, health bars and saucers for all actors.
+pub fn show_actors(
+    actors: Query<&Actor>,
+    tick: Res<GameTick>,
+    sprites: Res<SpriteRegistry>,
+    mut queue: ResMut<SpriteQueue>,
+    mut effects: ResMut<Effects>,
+) {
+    effects.raptures.clear();
+    for actor in &actors {
+        let mut dissolve = 0;
+        let ticks_since_death = actor.ticks_since_death(*tick);
+        if let Some(ticks_since_death) = ticks_since_death {
+            let state = timeline::eval(ticks_since_death);
+            if state.ufo_visible {
+                effects.raptures.push(Rapture {
+                    ground: actor.place_of_death(),
+                    ticks_since_death,
+                    seed: actor.presentation.started_tick,
+                });
+            }
+            if !state.body_visible {
+                continue;
+            }
+            dissolve = (state.dissolve * 255.0 + 0.5) as u8;
+        }
+        if actor.presentation.kind == 0 {
+            continue;
+        }
+        let look = actor.appearance.look(actor.presentation.kind);
+        let sprite_name = look.map_or(sheets::MARKER.to_string(), |l| sheets::name(&l.sheet));
+        let Some(atlas) = sprites.loaded.get(&sprite_name) else {
+            continue;
+        };
+        let anim = look.map_or(0, |l| l.animation(actor.presentation.locomotion));
+        let anim = anim.min(atlas.anims.len() - 1);
+        let elapsed = actor.presentation.elapsed(tick.0);
+        let frame = look.map_or(0, |l| l.playback.frame(elapsed, atlas.anims[anim] as u32));
+        let has_bar = actor.max_hp > 0 && ticks_since_death.is_none();
+        queue.push(SpriteRenderEntry {
+            sprite_name,
+            pos: actor.pos,
+            yaw: actor.yaw,
+            anim,
+            frame: frame as usize,
+            is_character: true,
+            dissolve,
+            health: has_bar.then_some([actor.hp, actor.max_hp]),
+        });
+    }
+}
+
+/// Beyond this height the camera jumps instead of gliding.
+const CAMERA_JUMP: f32 = 5.0;
+
+/// Put the camera on the local player. Its height follows smoothly, and stays on the ground
+/// while the saucer lifts the body.
+pub fn follow_local_player(
+    player: Option<Single<&Actor, With<LocalPlayer>>>,
+    tick: Res<GameTick>,
+    time: Res<Time>,
+    config: Res<RenderConfig>,
+    mut camera: ResMut<GameCamera>,
+    mut height: Local<Option<f32>>,
+) {
+    let Some(player) = player else {
+        *height = None;
+        return;
+    };
+    let [x, y, mut z] = player.pos;
+    if player.ticks_since_death(*tick).is_some() {
+        z = player.place_of_death()[2];
+    }
+    let from = height.unwrap_or(z);
+    let z = if (z - from).abs() > CAMERA_JUMP {
+        z
+    } else {
+        // Half of the way in each sixtieth of a second.
+        z + (from - z) * 0.5_f32.powf(time.delta_secs() * 60.0)
+    };
+    *height = Some(z);
+    camera.pos = [x, y, z];
+    let (width, height) = (config.sample_width() as f64, config.sample_height() as f64);
+    camera.update(width, height);
+    camera.extract_frustum_planes(width, height);
+}
+
+pub struct ActorsPlugin;
+
+impl Plugin for ActorsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<GameTick>()
+            .init_resource::<Effects>()
+            .init_resource::<PlacedMeshes>()
+            .init_resource::<items::WorldItems>()
+            .init_resource::<items::HeldPreview>()
+            .init_resource::<shots::Shots>()
+            .init_resource::<shots::Decals>()
+            .init_resource::<sheets::Swooshes>()
+            .add_systems(Startup, sheets::load)
+            .add_systems(Update, (sheets::compose, shots::paint_decals))
+            .add_systems(
+                PostUpdate,
+                (
+                    follow_local_player,
+                    (show_actors, items::show_items, shots::show_shots)
+                        .in_set(CharacterSet::SpritePush),
+                )
+                    .chain()
+                    .before(RenderSet::Pipeline)
+                    .run_if(in_state(GameState::Playing)),
+            );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use asciicker_sim::appearance::Locomotion;
+    use asciicker_sim::catalog::{self, kind};
+
+    use super::*;
+    use crate::render::sprite_atlas::SpriteAtlas;
+
+    const DEATH: u32 = 1000;
+
+    fn world() -> World {
+        let mut world = World::new();
+        let mut sprites = SpriteRegistry::default();
+        for name in ["plydie-0000", "player-0000", sheets::MARKER] {
+            let atlas = SpriteAtlas {
+                anims: vec![5],
+                ..SpriteAtlas::marker()
+            };
+            sprites.loaded.insert(name.to_string(), atlas);
+        }
+        world.insert_resource(sprites);
+        world.init_resource::<GameTick>();
+        world.init_resource::<SpriteQueue>();
+        world.init_resource::<Effects>();
+        world.init_resource::<GameCamera>();
+        world.init_resource::<RenderConfig>();
+        world.init_resource::<Time>();
+        world
+    }
+
+    fn actor(presentation_kind: u16) -> Actor {
+        let mut appearance = Appearance::default();
+        appearance.apply_profile(&catalog::PROFILES[0]);
+        Actor {
+            appearance,
+            presentation: Presentation {
+                kind: presentation_kind,
+                started_tick: DEATH,
+                locomotion: Locomotion::Idle,
+            },
+            life: Life::Alive,
+            is_player: true,
+            hp: 40,
+            max_hp: 100,
+            ..default()
+        }
+    }
+
+    fn show(world: &mut World, tick: u32) -> Vec<SpriteRenderEntry> {
+        world.resource_mut::<GameTick>().0 = tick;
+        world.run_system_cached(show_actors).unwrap();
+        world.resource_mut::<SpriteQueue>().drain().collect()
+    }
+
+    #[test]
+    fn actors_are_independent() {
+        let mut world = world();
+        world.spawn(actor(kind::IDLE_WALK));
+        let mut strange = actor(kind::IDLE_WALK);
+        strange.appearance.skin = 7;
+        strange.max_hp = 0;
+        world.spawn(strange);
+        // Nothing to be seen yet.
+        world.spawn(actor(0));
+        let entries = show(&mut world, DEATH + 7);
+        let shown: Vec<_> = entries
+            .iter()
+            .map(|e| (e.sprite_name.as_str(), e.frame, e.health))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("player-0000", 2, Some([40, 100])),
+                (sheets::MARKER, 0, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_saucer_takes_players_only() {
+        let mut world = world();
+        let dead = Actor {
+            life: Life::Dead,
+            ..actor(kind::DEATH)
+        };
+        world.spawn(Actor {
+            is_player: false,
+            ..dead.clone()
+        });
+        assert_eq!(show(&mut world, DEATH + 150).len(), 1);
+        assert!(world.resource::<Effects>().raptures.is_empty());
+
+        world.spawn(dead);
+        let entries = show(&mut world, DEATH + 113);
+        assert_eq!(world.resource::<Effects>().raptures.len(), 1);
+        assert_eq!(entries[1].health, None);
+        assert!(entries[1].dissolve > 200, "{}", entries[1].dissolve);
+        assert_eq!(show(&mut world, DEATH + 114).len(), 1, "the body is gone");
+    }
+
+    #[test]
+    fn the_camera_stays_on_the_ground_during_the_rapture() {
+        let mut world = world();
+        let follow = world.register_system(follow_local_player);
+        let player = world.spawn((actor(kind::IDLE_WALK), LocalPlayer)).id();
+        let mut camera_height = |z: f32, tick: u32, life: Life| {
+            let mut actor = world.get_mut::<Actor>(player).unwrap();
+            actor.pos[2] = z;
+            // The sample can be older than the newest tick.
+            actor.sample = Sample {
+                pos: [0.0, 0.0, timeline::body_z(100.0, tick - DEATH - 2)],
+                tick: tick - 2,
+            };
+            actor.life = life;
+            world.resource_mut::<GameTick>().0 = tick;
+            let mut time = world.resource_mut::<Time>();
+            time.advance_by(Duration::from_micros(16_667));
+            world.run_system(follow).unwrap();
+            world.resource::<GameCamera>().pos[2]
+        };
+        assert_eq!(camera_height(100.0, DEATH + 2, Life::Alive), 100.0);
+        assert!((camera_height(104.0, DEATH + 3, Life::Alive) - 102.0).abs() < 0.01);
+        assert_eq!(camera_height(200.0, DEATH + 4, Life::Alive), 200.0);
+        for tick in 60..180 {
+            let height = camera_height(170.0, DEATH + tick, Life::Dead);
+            assert!((height - 100.0).abs() < 0.01, "{height} at {tick}");
+        }
+    }
+}

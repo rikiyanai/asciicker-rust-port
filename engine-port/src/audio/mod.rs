@@ -1,35 +1,82 @@
-//! Audio subsystem for the Asciicker engine.
+//! Sound: footsteps by surface, jumps, fights and the forest in the background.
 //!
-//! Provides a 16-track dynamic audio channel mixer matching the C++ engine's
-//! `PlyTrack[16]` architecture, built on top of `bevy_kira_audio`.
+//! Whoever receives snapshots writes `ActorSound`, which ends up as `SoundCue`s on 16
+//! tracks of `bevy_kira_audio`.
 
-pub mod mixer;
+mod actors;
+mod tracks;
 
 use bevy::prelude::*;
 
-pub use mixer::{AudioMixer, PlaySoundEvent};
+pub use actors::ActorSound;
+pub use tracks::Mute;
 
-/// Asciicker audio plugin. Wraps `bevy_kira_audio::AudioPlugin` and provides
-/// a 16-track round-robin mixer via [`AudioMixer`].
-///
-/// Named `AsciickerAudioPlugin` to avoid conflict with `bevy_kira_audio::AudioPlugin`.
+/// The loudest a sound can be.
+pub const FULL_VOLUME: u16 = u16::MAX;
+
+/// A sound to be played at once.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundCue {
+    pub sound: Sound,
+    /// Linear.
+    pub volume: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    Step(Surface),
+    Jump,
+    Attack,
+    Hurt,
+    Die,
+}
+
+/// What somebody steps on, in the order of the slices of `footsteps.ogg`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Surface {
+    Rock,
+    Wood,
+    Dirt,
+    #[default]
+    Grass,
+    Bush,
+    Blood,
+    Water,
+}
+
+impl Surface {
+    const ALL: [Surface; 7] = [
+        Surface::Rock,
+        Surface::Wood,
+        Surface::Dirt,
+        Surface::Grass,
+        Surface::Bush,
+        Surface::Blood,
+        Surface::Water,
+    ];
+}
+
+/// Named so because `bevy_kira_audio` has an `AudioPlugin`, which this one adds.
 pub struct AsciickerAudioPlugin;
 
 impl Plugin for AsciickerAudioPlugin {
     fn build(&self, app: &mut App) {
-        // Add bevy_kira_audio as a sub-plugin (provides AudioSource, DynamicAudioChannels, etc.)
-        app.add_plugins(bevy_kira_audio::AudioPlugin);
-
-        // Initialize the 16-track mixer resource
-        app.init_resource::<AudioMixer>();
-
-        // Register PlaySoundEvent as a Bevy 0.18 Message (NOT add_event)
-        app.add_message::<PlaySoundEvent>();
-
-        // Create all 16 dynamic audio channels at startup
-        app.add_systems(Startup, mixer::initialize_audio_channels);
-
-        // System that processes PlaySoundEvents and plays audio on dynamic channels
-        app.add_systems(Update, mixer::play_sound_system);
+        app.add_plugins(bevy_kira_audio::AudioPlugin)
+            .add_message::<SoundCue>()
+            .add_message::<ActorSound>()
+            .init_resource::<Mute>()
+            .init_resource::<tracks::Tracks>()
+            .add_systems(Startup, tracks::load_samples)
+            .add_systems(
+                Update,
+                (
+                    actors::hear_actors,
+                    tracks::cut_footsteps,
+                    tracks::play_cues,
+                    tracks::change_volume.run_if(resource_changed::<Mute>),
+                )
+                    .chain(),
+            );
     }
 }

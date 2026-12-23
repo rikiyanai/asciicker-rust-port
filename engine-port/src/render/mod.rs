@@ -2,7 +2,8 @@ pub mod assembly;
 pub mod camera;
 pub mod config;
 pub mod debug_cells;
-pub mod font;
+pub mod effects;
+pub mod extended_cells;
 pub mod glyph_coverage;
 pub mod material;
 pub mod math;
@@ -24,14 +25,10 @@ pub mod water;
 
 use bevy::prelude::*;
 
-use assembly::{
-    AssemblyState, MeshRegistry, a3d_assembly_system, load_a3d_scene, poll_akm_meshes,
-    poll_sprites, update_shadows_when_loaded,
-};
-use camera::{GameCamera, camera_input_system, camera_update_system, has_characters};
+use assembly::{MeshRegistry, poll_sprites};
+use camera::{GameCamera, camera_update_system};
 use config::RenderConfig;
 use debug_cells::RenderDebugGrid;
-use font::Font1;
 use pipeline::{PipelineTiming, camera_terrain_init_system, render_pipeline_system};
 use sample_buffer::SampleBuffer;
 use shape_vector::{
@@ -41,7 +38,7 @@ use shape_vector::{
 use sprite_atlas::SpriteRegistry;
 use sprite_blit::SpriteQueue;
 
-use crate::system_sets::RenderSet;
+use crate::system_sets::{RenderSet, debug_keys_enabled};
 
 /// The 6-stage CPU rasterization pipeline, matching the C++ render loop.
 ///
@@ -91,13 +88,12 @@ impl Plugin for CpuRasterizerPlugin {
         app.init_resource::<RenderConfig>()
             .init_resource::<SampleBuffer>()
             .init_resource::<GameCamera>()
-            .init_resource::<AssemblyState>()
             .init_resource::<PipelineTiming>()
             .init_resource::<MeshRegistry>()
             .init_resource::<SpriteQueue>()
+            .init_resource::<extended_cells::ExtendedCells>()
             .init_resource::<SpriteRegistry>()
             .init_resource::<RenderDebugGrid>()
-            .init_resource::<Font1>()
             .init_resource::<ShapeVectorConfig>()
             .init_resource::<ShapeVectorAlphabetRegistry>()
             .init_resource::<ShapeVectorFrameStats>()
@@ -107,20 +103,16 @@ impl Plugin for CpuRasterizerPlugin {
             })
             .insert_resource(ShapeVectorMatcher::new_default());
 
-        app.add_systems(Startup, (load_a3d_scene, verify_plugin_prerequisites));
+        app.add_systems(Startup, verify_plugin_prerequisites);
 
         // R19-F01 FIX: Chain split -- camera+assembly+mesh loading+terrain init stay in Update.
         // render_pipeline_system moves to PostUpdate for character sprite visibility.
         app.add_systems(
             Update,
             (
-                camera_input_system.run_if(not(has_characters)),
                 camera_update_system,
-                shape_vector_tuning_input_system,
-                a3d_assembly_system.run_if(|assembly: Res<AssemblyState>| !assembly.assembled),
-                poll_akm_meshes,
+                shape_vector_tuning_input_system.run_if(debug_keys_enabled),
                 poll_sprites,
-                update_shadows_when_loaded,
                 camera_terrain_init_system,
             )
                 .chain(),
@@ -151,7 +143,7 @@ impl Plugin for CpuRasterizerPlugin {
 
         info!("CpuRasterizerPlugin registered (with pipeline, assembly, sprites)");
         info!(
-            "Shape-vector tuning controls: F12 mode, F6 alphabet, [] threshold, 7/8 adaptive boost, 9/0 fallback threshold, ;' global crunch, ,./ directional crunch, -= sampling quality, F7 global toggle, F8 directional toggle, F10 structural fallback, F11 adaptive threshold, \\\\ reset"
+            "Shape-vector tuning controls, with Ctrl and the left Alt key: F12 mode, F6 alphabet, [] threshold, 7/8 adaptive boost, 9/0 fallback threshold, ;' global crunch, ,./ directional crunch, -= sampling quality, F7 global toggle, F8 directional toggle, F10 structural fallback, F11 adaptive threshold, \\\\ reset"
         );
     }
 }

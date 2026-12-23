@@ -1,6 +1,8 @@
 use bevy::prelude::*;
 
 use super::ascii_cell_grid::AsciiCellGrid;
+use super::glyph_atlas::char_data;
+use crate::render::extended_cells::ExtendedCells;
 
 /// GPU uniform data matching the WGSL `Uniforms` struct layout.
 ///
@@ -41,7 +43,7 @@ pub struct ExtractedAsciiGrid {
     pub width: u32,
     /// Grid height in cells.
     pub height: u32,
-    /// Character index data: 4 bytes per cell (R=index, G=0, B=0, A=255).
+    /// See [`char_data`].
     pub char_data: Vec<u8>,
     /// Foreground color data: 4 bytes per cell (RGBA).
     pub fg_data: Vec<u8>,
@@ -57,20 +59,14 @@ pub struct ExtractedAsciiGrid {
 
 /// Convert an `AsciiCellGrid` and `AsciiRenderConfig` into GPU-ready byte data.
 ///
-/// - `char_indices` (u16) are encoded as Rgba8 bytes: R = index as u8, G = 0, B = 0, A = 255.
 /// - `fg_colors` and `bg_colors` ([u8; 4]) are flattened to contiguous byte arrays.
 /// - Font dimensions are copied from the config.
-pub fn extract_grid_data(grid: &AsciiCellGrid, config: &AsciiRenderConfig) -> ExtractedAsciiGrid {
+pub fn extract_grid_data(
+    grid: &AsciiCellGrid,
+    extended: &ExtendedCells,
+    config: &AsciiRenderConfig,
+) -> ExtractedAsciiGrid {
     let cell_count = grid.cells_count();
-
-    let mut char_data = Vec::with_capacity(cell_count * 4);
-    for &idx in &grid.char_indices {
-        debug_assert!(idx <= 255, "Glyph index {idx} exceeds u8 range (0-255)");
-        char_data.push(idx as u8); // R channel: glyph index (0-255)
-        char_data.push(0); // G channel: unused
-        char_data.push(0); // B channel: unused
-        char_data.push(255); // A channel: opaque
-    }
 
     let mut fg_data = Vec::with_capacity(cell_count * 4);
     for color in &grid.fg_colors {
@@ -85,7 +81,7 @@ pub fn extract_grid_data(grid: &AsciiCellGrid, config: &AsciiRenderConfig) -> Ex
     ExtractedAsciiGrid {
         width: grid.width,
         height: grid.height,
-        char_data,
+        char_data: char_data(grid, extended),
         fg_data,
         bg_data,
         font_width: config.font_width,
@@ -127,7 +123,7 @@ mod tests {
         grid.char_indices[3] = 32; // Space
 
         let config = make_config();
-        let extracted = extract_grid_data(&grid, &config);
+        let extracted = extract_grid_data(&grid, &ExtendedCells::default(), &config);
 
         // 4 cells * 4 bytes = 16 bytes
         assert_eq!(extracted.char_data.len(), 16);
@@ -160,7 +156,7 @@ mod tests {
         grid.bg_colors[1] = [64, 0, 0, 255];
 
         let config = make_config();
-        let extracted = extract_grid_data(&grid, &config);
+        let extracted = extract_grid_data(&grid, &ExtendedCells::default(), &config);
 
         // FG data: 4 cells * 4 bytes = 16 bytes
         assert_eq!(extracted.fg_data.len(), 16);
@@ -177,7 +173,7 @@ mod tests {
     fn extract_preserves_dimensions_and_font_sizes() {
         let grid = make_grid(2, 2);
         let config = make_config();
-        let extracted = extract_grid_data(&grid, &config);
+        let extracted = extract_grid_data(&grid, &ExtendedCells::default(), &config);
 
         assert_eq!(extracted.width, 2);
         assert_eq!(extracted.height, 2);

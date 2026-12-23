@@ -1,0 +1,497 @@
+//! Plays the game without a window: from the keys through session and server to what the
+//! screen shows.
+
+use std::f32::consts::PI;
+use std::net::{Ipv4Addr, TcpListener};
+use std::time::Duration;
+
+use asciicker_engine::actors::items::{HeldPreview, WorldItems};
+use asciicker_engine::actors::{Actor, ActorsPlugin, LocalPlayer};
+use asciicker_engine::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
+use asciicker_engine::audio::ActorSound;
+use asciicker_engine::game::GamePlugin;
+use asciicker_engine::game::state::GameState;
+use asciicker_engine::input::{InputPlugin, Intent};
+use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus};
+use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
+use asciicker_engine::render::WaterConfig;
+use asciicker_engine::render::assembly::MeshRegistry;
+use asciicker_engine::render::camera::GameCamera;
+use asciicker_engine::render::config::RenderConfig;
+use asciicker_engine::render::sprite_atlas::SpriteRegistry;
+use asciicker_engine::render::sprite_blit::SpriteQueue;
+use asciicker_engine::session::{Game, SessionPlugin};
+use asciicker_engine::settings::Settings;
+use asciicker_engine::terrain::RuntimeTerrain;
+use asciicker_engine::ui::UiPlugin;
+use asciicker_engine::ui::data::{
+    ActorKind, ConnectionState, LocalVitals, OwnedItems, PickupItems, RemoteActors, SpeechFeed,
+};
+use asciicker_engine::ui::menu::{HasGame, MenuNotice, Session};
+use asciicker_engine::world::RuntimeWorld;
+use asciicker_sim::a3d::Geometry;
+use asciicker_sim::appearance::Life;
+use asciicker_sim::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
+use asciicker_sim::protocol::TICK_US;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::prelude::*;
+use bevy::state::app::StatesPlugin;
+use bevy::time::TimeUpdateStrategy;
+use bevy::window::WindowEvent;
+
+const GROUND: f32 = 100.0;
+const SWORD: u16 = 409;
+const BLOCK: u16 = 420;
+
+/// A player at the keyboard.
+struct Player(App);
+
+fn item(definition: u16, x: f32, y: f32) -> MapItem {
+    MapItem {
+        definition,
+        style: 0,
+        pos: [x, y, 0.0],
+        story_id: -1,
+    }
+}
+
+fn enemies(count: i32, x: f32, y: f32) -> EnemyGenerator {
+    EnemyGenerator {
+        pos: [x, y, GROUND],
+        alive_max: count,
+        revive_min: 20,
+        revive_max: 20,
+        ..EnemyGenerator::default()
+    }
+}
+
+/// Level ground of 320 x 320 with these things on it. Players start in the middle.
+fn meadow(items: Vec<MapItem>, enemy_generators: Vec<EnemyGenerator>) -> (A3dTerrain, CurrentMap) {
+    let patch = |x, y| TerrainPatch {
+        x,
+        y,
+        height: [[GROUND as u16; 5]; 5],
+        visual: [[0; 8]; 8],
+        diag: 0,
+    };
+    let patches = (-20..20).flat_map(|y| (-20..20).map(move |x| patch(x, y)));
+    let start = PlayerStart {
+        pos: [0.0, 0.0, GROUND],
+        yaw: 0.0,
+        dir: 0.0,
+    };
+    let map = CurrentMap {
+        path: "meadow.a3d".into(),
+        geometry: Geometry::Flat,
+        start,
+        water: 55.0,
+        markers: Vec::new(),
+        data: MapData {
+            items,
+            enemy_generators,
+            player_start: Some(start),
+        },
+    };
+    let terrain = A3dTerrain {
+        patches: patches.collect(),
+    };
+    (terrain, map)
+}
+
+impl Player {
+    fn new(session: Session, (terrain, map): (A3dTerrain, CurrentMap)) -> Self {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
+                TICK_US,
+            )))
+            .insert_resource(AsciiCellGrid::new(100, 80))
+            .insert_resource(RenderConfig {
+                ascii_width: 100,
+                ascii_height: 80,
+            })
+            .insert_resource(WaterConfig {
+                water_z: 0.0,
+                ripple_time: 0.0,
+            })
+            .insert_resource(RuntimeTerrain::build_from_parsed(&terrain))
+            .insert_resource(map)
+            .insert_resource(MapStatus::Ready)
+            .insert_resource(session)
+            .init_resource::<MapChoice>()
+            .init_resource::<RuntimeWorld>()
+            .init_resource::<MeshRegistry>()
+            .init_resource::<SpriteRegistry>()
+            .init_resource::<SpriteQueue>()
+            .init_resource::<GameCamera>()
+            .add_message::<ActorSound>()
+            .add_plugins((
+                InputPlugin,
+                UiPlugin,
+                ActorsPlugin,
+                GamePlugin,
+                SessionPlugin,
+            ));
+        let mut player = Self(app);
+        player.0.update();
+        player.start();
+        player
+    }
+
+    fn start(&mut self) {
+        self.set_state(GameState::Loading);
+    }
+
+    fn set_state(&mut self, state: GameState) {
+        let mut next = self.0.world_mut().resource_mut::<NextState<GameState>>();
+        next.set(state);
+    }
+
+    fn get<R: Resource>(&self) -> &R {
+        self.0.world().resource::<R>()
+    }
+
+    fn state(&self) -> GameState {
+        *self.get::<State<GameState>>().get()
+    }
+
+    fn body(&mut self) -> Option<Actor> {
+        let world = self.0.world_mut();
+        let mut bodies = world.query_filtered::<&Actor, With<LocalPlayer>>();
+        bodies.single(world).ok().cloned()
+    }
+
+    fn pos(&self) -> [f32; 3] {
+        self.get::<LocalVitals>().pos
+    }
+
+    /// Plays on until something is true, at most for some seconds of the game.
+    fn wait(&mut self, what: &str, seconds: u32, mut is_true: impl FnMut(&mut Self) -> bool) {
+        for _ in 0..seconds * 30 {
+            if is_true(self) {
+                return;
+            }
+            self.0.update();
+        }
+        panic!("in vain: {what}, at {:?}", self.pos());
+    }
+
+    fn begin(&mut self) {
+        self.wait("play", 5, |player| {
+            player.state() == GameState::Playing && player.body().is_some()
+        });
+        assert!(self.get::<ConnectionState>().is_online);
+    }
+
+    fn key(&mut self, code: KeyCode, text: Option<&str>, state: ButtonState) {
+        self.0
+            .world_mut()
+            .write_message(WindowEvent::KeyboardInput(KeyboardInput {
+                key_code: code,
+                logical_key: Key::Character(text.unwrap_or_default().into()),
+                state,
+                text: text.map(Into::into),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            }));
+    }
+
+    fn hold(&mut self, code: KeyCode) {
+        self.key(code, None, ButtonState::Pressed);
+    }
+
+    fn release(&mut self, code: KeyCode) {
+        self.key(code, None, ButtonState::Released);
+    }
+
+    fn tap(&mut self, code: KeyCode, text: &str) {
+        self.key(code, Some(text), ButtonState::Pressed);
+        self.0.update();
+        self.release(code);
+        self.0.update();
+    }
+
+    fn play(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            self.0.update();
+        }
+    }
+
+    /// Looks so that forward leads to a place.
+    fn face(&mut self, [x, y]: [f32; 2]) {
+        let [from_x, from_y, _] = self.pos();
+        let yaw = (y - from_y).atan2(x - from_x) * 180.0 / PI - 90.0;
+        self.0.world_mut().resource_mut::<Intent>().yaw = yaw;
+    }
+
+    fn distance(&self, [x, y]: [f32; 2]) -> f32 {
+        let [from_x, from_y, _] = self.pos();
+        (x - from_x).hypot(y - from_y)
+    }
+
+    fn walk_to(&mut self, place: [f32; 2], reach: f32) {
+        self.hold(KeyCode::KeyW);
+        self.wait("arrive", 30, |player| {
+            player.face(place);
+            player.distance(place) < reach
+        });
+        self.release(KeyCode::KeyW);
+        self.play(20);
+    }
+
+    fn owns(&self, label: &str, is_equipped: bool) -> bool {
+        let items = &self.get::<OwnedItems>().0;
+        items
+            .iter()
+            .any(|item| item.label.contains(label) && item.is_equipped == is_equipped)
+    }
+}
+
+#[test]
+fn a_player_walks_with_the_keys() {
+    let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
+    player.begin();
+    assert_eq!(player.pos(), [0.0, 0.0, GROUND]);
+
+    player.hold(KeyCode::KeyW);
+    player.play(60);
+    let [x, y, z] = player.pos();
+    assert!(x.abs() < 0.01 && y > 20.0, "forward is north, not {x} {y}");
+    assert!((z - GROUND).abs() < 1.0);
+    player.release(KeyCode::KeyW);
+    player.play(30);
+    let stop = player.pos();
+    player.play(30);
+    assert_eq!(player.pos(), stop);
+    let camera = player.get::<GameCamera>().pos;
+    assert_eq!([camera[0], camera[1]], [stop[0], stop[1]]);
+
+    player.tap(KeyCode::Space, " ");
+    player.play(5);
+    assert!(player.pos()[2] > GROUND + 10.0, "in the air");
+    player.play(60);
+    assert!((player.pos()[2] - GROUND).abs() < 1.0);
+
+    let turned = player.get::<Intent>().yaw;
+    player.hold(KeyCode::KeyE);
+    player.play(10);
+    player.release(KeyCode::KeyE);
+    player.play(1);
+    assert_ne!(player.get::<Intent>().yaw, turned);
+    assert_eq!(player.get::<GameCamera>().yaw, player.get::<Intent>().yaw);
+}
+
+#[test]
+fn a_sword_is_picked_up_and_kills_an_enemy() {
+    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 80.0)]);
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.wait("see the enemy", 5, |player| {
+        !player.get::<RemoteActors>().0.is_empty()
+    });
+    assert_eq!(player.get::<WorldItems>().0.len(), 1);
+
+    player.hold(KeyCode::KeyW);
+    player.wait("find the sword", 10, |player| player.owns("sword", true));
+    assert!(player.get::<WorldItems>().0.is_empty());
+
+    let enemy = |player: &Player| {
+        let all = &player.get::<RemoteActors>().0;
+        let mut all = all.iter().filter(|actor| actor.kind == ActorKind::Enemy);
+        let [x, y, _] = all.next().expect("an enemy").pos;
+        let is_alive = |player: &Player| {
+            let all = &player.get::<RemoteActors>().0;
+            all.iter()
+                .any(|actor| actor.kind == ActorKind::Enemy && actor.is_alive)
+        };
+        ([x, y], is_alive(player))
+    };
+    // The automatic attack needs no key.
+    player.wait("win", 60, |player| {
+        let (place, is_alive) = enemy(player);
+        player.face(place);
+        !is_alive
+    });
+    assert!(player.get::<LocalVitals>().hp > 0);
+}
+
+#[test]
+fn a_block_is_placed_and_carries_the_player() {
+    let mut player = Player::new(
+        Session::Single,
+        meadow(vec![item(BLOCK, 0.0, 10.0)], Vec::new()),
+    );
+    player.begin();
+    player.walk_to([0.0, 10.0], 5.0);
+    assert!(player.owns("block", false));
+    assert!(player.get::<HeldPreview>().0.is_none());
+
+    player.tap(KeyCode::KeyI, "i");
+    player.tap(KeyCode::KeyU, "u");
+    player.play(5);
+    assert!(player.owns("block", true));
+    let place = player.get::<HeldPreview>().0.expect("a preview").pos;
+    player.tap(KeyCode::KeyP, "p");
+    player.tap(KeyCode::KeyI, "i");
+    player.wait("see the block", 2, |player| {
+        player
+            .get::<WorldItems>()
+            .0
+            .iter()
+            .any(|item| item.is_placed)
+    });
+    let block = player.get::<WorldItems>().0[0];
+    assert_eq!(block.pos, place, "it stands where the preview was");
+    assert!(player.get::<OwnedItems>().0.is_empty());
+
+    let place = [block.pos[0], block.pos[1]];
+    player.face(place);
+    player.hold(KeyCode::KeyW);
+    player.wait("stand on the block", 10, |player| {
+        if player.distance(place) < 6.0 {
+            player.key(KeyCode::Space, Some(" "), ButtonState::Pressed);
+            player.release(KeyCode::Space);
+        }
+        player.face(place);
+        player.distance(place) < 1.0
+    });
+    player.release(KeyCode::KeyW);
+    player.play(60);
+    let height = player.pos()[2] - GROUND;
+    assert!(height > 20.0, "{height} above the ground");
+    // It was put there on purpose and is not picked up again by itself.
+    assert!(player.get::<WorldItems>().0[0].is_placed);
+}
+
+#[test]
+fn a_dead_player_rises_and_respawns() {
+    let mut player = Player::new(
+        Session::Single,
+        meadow(Vec::new(), vec![enemies(6, 10.0, 20.0)]),
+    );
+    player.begin();
+    player.wait("die", 120, |player| {
+        player.body().is_some_and(|body| body.life == Life::Dead)
+    });
+    assert_eq!(player.get::<LocalVitals>().hp, 0);
+    let grave = player.pos();
+    player.wait("rise", 10, |player| player.pos()[2] > GROUND + 20.0);
+    assert_eq!(player.state(), GameState::Playing);
+    player.wait("live again", 20, |player| {
+        player.body().is_some_and(|body| body.life == Life::Alive)
+    });
+    let vitals = player.get::<LocalVitals>();
+    assert_eq!(vitals.hp, vitals.max_hp);
+    assert_ne!(vitals.pos, grave);
+}
+
+#[test]
+fn a_new_game_begins_anew_and_the_menu_keeps_the_old_one() {
+    let map = meadow(vec![item(SWORD, 0.0, 10.0)], Vec::new());
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.walk_to([0.0, 10.0], 5.0);
+    assert!(player.owns("sword", true));
+    let place = player.pos();
+
+    player.set_state(GameState::MainMenu);
+    player.play(30);
+    assert!(player.get::<Game>().client().is_some());
+    player.set_state(GameState::Playing);
+    player.play(5);
+    assert_eq!(player.pos(), place);
+    assert!(player.owns("sword", true));
+
+    player.start();
+    player.play(1);
+    player.begin();
+    assert_eq!(player.pos(), [0.0, 0.0, GROUND]);
+    assert!(player.get::<OwnedItems>().0.is_empty());
+    player.play(10);
+    assert!(!player.get::<WorldItems>().0.is_empty() || !player.get::<PickupItems>().0.is_empty());
+}
+
+/// Lets several games run in real time until something is true.
+fn wait_together(players: &mut [Player], what: &str, mut is_true: impl FnMut(&[Player]) -> bool) {
+    for _ in 0..1000 {
+        if is_true(players) {
+            return;
+        }
+        for player in &mut *players {
+            player.0.update();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("in vain: {what}");
+}
+
+#[test]
+fn two_players_meet_over_the_network() {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let port = free.local_addr().expect("address").port();
+    drop(free);
+    let named = |name: &str, session| {
+        let mut player = Player::new(session, meadow(Vec::new(), Vec::new()));
+        player.0.insert_resource(TimeUpdateStrategy::Automatic);
+        let mut settings = player.0.world_mut().resource_mut::<Settings>();
+        settings.name = name.into();
+        settings.phrases[0] = "hello".into();
+        player
+    };
+    let host = named(
+        "ann",
+        Session::Host {
+            port,
+            max_players: 2,
+        },
+    );
+    let mut players = vec![host];
+    wait_together(&mut players, "open the server", |players| {
+        players[0].state() == GameState::Playing
+    });
+    let address = format!("127.0.0.1:{port}");
+    players.push(named(
+        "bob",
+        Session::Join {
+            address: address.clone(),
+        },
+    ));
+    let sees = |player: &Player, name: &str| {
+        let all = &player.get::<RemoteActors>().0;
+        all.iter()
+            .find(|actor| actor.kind == ActorKind::Player && actor.name == name.as_bytes())
+            .map(|actor| actor.pos)
+    };
+    wait_together(&mut players, "see each other", |players| {
+        sees(&players[0], "bob").is_some() && sees(&players[1], "ann").is_some()
+    });
+
+    players[1].hold(KeyCode::KeyW);
+    wait_together(&mut players, "see bob walk", |players| {
+        sees(&players[0], "bob").is_some_and(|pos| pos[1] > 10.0)
+    });
+    players[1].release(KeyCode::KeyW);
+
+    players[1].tap(KeyCode::F5, "");
+    wait_together(&mut players, "hear bob", |players| {
+        let hears = |player: &Player| !player.get::<SpeechFeed>().0.is_empty();
+        players.iter().all(hears)
+    });
+
+    // The third one finds no room.
+    let third = named("eve", Session::Join { address });
+    players.push(third);
+    wait_together(&mut players, "be refused", |players| {
+        players[2].state() == GameState::MainMenu && !players[2].get::<MenuNotice>().0.is_empty()
+    });
+    assert!(!players[2].get::<HasGame>().0);
+    players.pop();
+
+    // The server ends with the game of the host.
+    players.remove(0);
+    wait_together(&mut players, "notice the end", |players| {
+        let player = &players[0];
+        player.get::<ConnectionState>().is_reconnecting || player.state() == GameState::MainMenu
+    });
+}

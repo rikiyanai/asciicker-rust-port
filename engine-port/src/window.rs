@@ -1,7 +1,6 @@
 //! The window: choice of the font, the grid that fits, zoom, full screen, title and icon.
 
 use bevy::image::{CompressedImageFormats, ImageLoaderSettings, ImageSampler, ImageType};
-use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode, WindowResolution};
@@ -9,12 +8,16 @@ use bevy::winit::WINIT_WINDOWS;
 
 use crate::cli::{CellSize, LaunchOptions};
 use crate::game::state::GameState;
+use crate::input::Action;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
+use crate::output::glyph_atlas::{self, with_extended_glyphs};
 use crate::output::gpu_plugin::AsciiGpuPlugin;
 use crate::output::gpu_types::AsciiRenderConfig;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
 use crate::screenshot::world_is_loaded;
+use crate::settings::Settings;
+use crate::system_sets::CharacterSet;
 
 /// Pixels per side of the characters of `assets/fonts/cp437_<n>x<n>.png`.
 pub const FONT_SIZES: [u32; 14] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40];
@@ -116,6 +119,10 @@ struct FontZoom(i32);
 #[derive(Resource)]
 struct Fonts([Handle<Image>; FONT_SIZES.len()]);
 
+/// The glyphs outside of code page 437, until all fonts have them.
+#[derive(Resource)]
+struct ExtendedGlyphs(Handle<Image>);
+
 /// Bevy's description of the window at the start.
 pub fn primary_window(options: &LaunchOptions) -> Window {
     let [width, height] = options.window_size;
@@ -142,13 +149,15 @@ pub struct GridWindowPlugin;
 impl Plugin for GridWindowPlugin {
     fn build(&self, app: &mut App) {
         let assets = app.world().resource::<AssetServer>();
-        let fonts = FONT_SIZES.map(|size| {
+        let load = |path: String| {
             assets.load_with_settings(
-                format!("fonts/cp437_{size}x{size}.png"),
+                path,
                 // The shader needs the stored values, without gamma correction.
                 |settings: &mut ImageLoaderSettings| settings.is_srgb = false,
             )
-        });
+        };
+        let fonts = FONT_SIZES.map(|size| load(format!("fonts/cp437_{size}x{size}.png")));
+        let extended = load(glyph_atlas::ATLAS.to_string());
         let options = app.world().resource::<LaunchOptions>();
         let layout = CellLayout::new(base_cell_px(options), options.window_size);
         app.insert_resource(AsciiRenderConfig {
@@ -159,6 +168,7 @@ impl Plugin for GridWindowPlugin {
         })
         .insert_resource(layout)
         .insert_resource(Fonts(fonts))
+        .insert_resource(ExtendedGlyphs(extended))
         .init_resource::<FontZoom>()
         .add_plugins(AsciiGpuPlugin)
         .add_systems(Startup, (spawn_camera, set_icon))
@@ -169,10 +179,38 @@ impl Plugin for GridWindowPlugin {
                 .before(camera_update_system),
         )
         .add_systems(
+            Update,
+            add_extended_glyphs.run_if(resource_exists::<ExtendedGlyphs>),
+        )
+        .add_systems(
             Last,
             capture_frame.run_if(in_state(GameState::MainMenu).or(world_is_loaded)),
         );
     }
+}
+
+fn add_extended_glyphs(
+    mut commands: Commands,
+    extended: Res<ExtendedGlyphs>,
+    fonts: Res<Fonts>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let is_loading = |font: &Handle<Image>| images.get(font).is_none();
+    if is_loading(&extended.0) || fonts.0.iter().any(is_loading) {
+        return;
+    }
+    let atlas = images.remove(&extended.0).and_then(|atlas| atlas.data);
+    for (font, size) in fonts.0.iter().zip(FONT_SIZES) {
+        let Some(font) = images.get_mut(font) else {
+            continue;
+        };
+        if let (Some(pixels), Some(atlas)) = (&font.data, &atlas) {
+            let pixels = with_extended_glyphs(pixels, size as usize, atlas);
+            font.texture_descriptor.size.height = pixels.len() as u32 / (4 * font.width());
+            font.data = Some(pixels);
+        }
+    }
+    commands.remove_resource::<ExtendedGlyphs>();
 }
 
 /// Save the pixels of the fifth frame if [`LaunchOptions::capture_frame`] asks for it.
@@ -291,36 +329,25 @@ pub struct DisplayCommandsPlugin;
 impl Plugin for DisplayCommandsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<DisplayCommand>()
-            .add_systems(PreUpdate, display_keys.after(InputSystems))
+            .add_systems(PreUpdate, display_keys.after(CharacterSet::PreUpdateInput))
             .add_systems(Update, switch_perspective.before(camera_update_system));
     }
 }
 
-fn display_keys(keys: Res<ButtonInput<KeyCode>>, mut commands: MessageWriter<DisplayCommand>) {
-    use KeyCode::*;
-    let zooms = keys.any_pressed([ControlLeft, ControlRight, SuperLeft, SuperRight])
-        && !keys.any_pressed([AltLeft, AltRight]);
-    if keys.just_pressed(NumpadAdd) || zooms && keys.just_pressed(Equal) {
-        commands.write(DisplayCommand::ZoomIn);
-    }
-    if keys.just_pressed(NumpadSubtract) || zooms && keys.just_pressed(Minus) {
-        commands.write(DisplayCommand::ZoomOut);
-    }
-    if keys.just_pressed(F11) {
-        commands.write(DisplayCommand::ToggleFullscreen);
-    }
-    if keys.just_pressed(F10) {
-        commands.write(DisplayCommand::Screenshot);
-    }
+fn display_keys(mut actions: MessageReader<Action>, mut commands: MessageWriter<DisplayCommand>) {
+    commands.write_batch(actions.read().filter_map(|action| match action {
+        Action::GlyphSize(1..) => Some(DisplayCommand::ZoomIn),
+        Action::GlyphSize(_) => Some(DisplayCommand::ZoomOut),
+        Action::FullScreen => Some(DisplayCommand::ToggleFullscreen),
+        Action::Screenshot => Some(DisplayCommand::Screenshot),
+        _ => None,
+    }));
 }
 
-fn switch_perspective(
-    mut commands: MessageReader<DisplayCommand>,
-    mut camera: ResMut<crate::render::camera::GameCamera>,
-) {
+fn switch_perspective(mut commands: MessageReader<DisplayCommand>, mut settings: ResMut<Settings>) {
     for command in commands.read() {
         if *command == DisplayCommand::TogglePerspective {
-            camera.perspective = !camera.perspective;
+            settings.perspective = !settings.perspective;
         }
     }
 }
