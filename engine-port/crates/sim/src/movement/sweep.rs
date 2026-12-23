@@ -197,9 +197,9 @@ fn hit_box(min: &Vec3, max: &Vec3, pos: &Vec3, motion: &Vec3) -> Option<(f32, Ve
     if enter < 0.0 {
         // Already inside: leave by the nearest side.
         let mut depth = 3.4e38;
-        for i in 0..3 {
+        for (i, p) in pos.iter().enumerate() {
             let (low, high) = bounds(i);
-            for (distance, n) in [((pos[i] - low).abs(), -1.0), ((high - pos[i]).abs(), 1.0)] {
+            for (distance, n) in [((p - low).abs(), -1.0), ((high - p).abs(), 1.0)] {
                 if distance < depth {
                     (depth, axis, normal) = (distance, i, n);
                 }

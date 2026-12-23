@@ -110,7 +110,11 @@ impl MoveState {
 
     /// Advance the walk animation.
     fn advance_walk(&mut self, distance: f32) {
-        self.walk = self.walk.wrapping_add(distance as i32) & i32::MAX;
+        let distance = distance as i32;
+        // On the sphere C++ also turns the -1 of those who stand into the largest number.
+        if distance > 0 {
+            self.walk = self.walk.wrapping_add(distance) & i32::MAX;
+        }
     }
 }
 
