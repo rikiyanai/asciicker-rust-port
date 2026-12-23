@@ -45,10 +45,10 @@ Game fills INPUT fields → Animate() → Physics fills OUTPUT fields → Game r
 
 | Constant | Value |
 |----------|-------|
-| Gravity | ~9.8 units/sec² |
+| Gravity | 0.78 per 60 Hz frame |
 | Timestep | 15ms fixed (~66 Hz) |
-| Max velocity (air) | 27 units/sec |
-| Max velocity (water) | 10 units/sec |
+| Limit of the squared speed (air) | 27 |
+| Limit of the squared speed (water) | 10 |
 | Max substeps | 10 per frame |
 
 ## Known Traps
@@ -98,14 +98,13 @@ The physics `animate` function runs in Bevy's `FixedUpdate` schedule (default 64
 **Schedule placement:**
 ```
 PreUpdate      -> Input accumulation (accumulate_player_input writes PhysicsIO forces)
-FixedUpdate    -> animate() system (reads forces, runs collision, writes pos/vel/grounded)
-Update         -> apply_torque_to_camera (writes PhysicsIO.yaw from GameCamera.yaw)
-PostUpdate     -> Sync positions to Transform components, then render
+FixedUpdate    -> move_player (calls physics::step::step: turns, moves and collides)
+PostUpdate     -> sync_camera_to_player (position and yaw), sync positions to Transform components, then render
 ```
 
 ### Collision and Forces as Plain Rust Functions
 
-The collision detection (`sphere_vs_face`, `sphere_vs_edge`, `sphere_vs_vertex`) and force accumulation (`accumulate_forces`) are **plain Rust functions**, NOT separate Bevy systems.
+The collision detection (`sphere_vs_face`, `sphere_vs_edge`, `sphere_vs_vertex`) and the parts of a step (`turn`, `walk`, `rise_or_sink`, `sweep` in `step.rs`) are **plain Rust functions**, NOT separate Bevy systems.
 
 **Rationale:**
 - If collision and forces were separate systems, they would fight over mutable access to velocity and position fields
@@ -119,32 +118,17 @@ The collision detection (`sphere_vs_face`, `sphere_vs_edge`, `sphere_vs_vertex`)
 |---------------|-------------|-----------|
 | `Physics*` (opaque handle) | `Resource` (`PhysicsState`) for player | Single player physics |
 | `PhysicsIO` struct | `Resource` (`PhysicsIO`) for player; `Component` for NPCs | Input/output decoupling pattern preserved |
-| `Animate()` function | `animate_system` in `FixedUpdate` | One system, calls plain Rust subfunctions |
-| `accumulate_forces()` | Plain Rust function (`fn accumulate_forces(&PhysicsIO) -> Vec3`) | Called from `animate_system`, reads forces immutably |
-| `collision.cpp` sweep tests | Plain Rust functions in `collision.rs` | Called from `animate_system`, not separate systems |
-| `SoupItem` triangle array | Plain Rust `Vec<SoupItem>` (local to animate call) | Temporary geometry collection, not a Resource |
-| Terrain geometry query | `PhysicsGeometrySource` trait, impl `TerrainGeometrySource` | Reads `Res<RuntimeTerrain>` immutably |
-| World geometry query | `PhysicsGeometrySource` trait, impl `WorldGeometrySource` | Reads `Res<RuntimeWorld>` immutably |
+| `Animate()` function | `step()` in `step.rs`, called by `move_player` in `FixedUpdate` | One system, calls plain Rust functions |
+| Forces in `Animate()` | `walk()`, `rise_or_sink()`, `take_impulse()` | Called from `step()` |
+| `collision.cpp` sweep tests | Plain Rust functions in `collision.rs` | Called from `step()`, not separate systems |
+| `SoupItem` triangle array | Plain Rust `Vec<SoupItem>` (local to a step) | Temporary geometry collection, not a Resource |
+| Terrain geometry query | `collect_terrain_triangles()` | Reads `Res<RuntimeTerrain>` immutably |
+| World geometry query | `collect_world_triangles()` | Reads `Res<RuntimeWorld>` immutably |
 | `CreatePhysics()` / `DeletePhysics()` | Entity spawn/despawn with physics components | Lifecycle managed by ECS |
 
 ### Borrow Pattern
 
-The `animate_system` signature avoids borrow conflicts:
-
-```rust
-fn animate_system(
-    mut physics_io: ResMut<PhysicsIO>,      // mutable: writes pos, vel, grounded
-    terrain: Res<RuntimeTerrain>,            // immutable: geometry source
-    world: Res<RuntimeWorld>,                // immutable: geometry source
-    time: Res<Time>,                         // immutable: delta time
-) {
-    // All collision/force functions are called here, not as separate systems
-    let forces = accumulate_forces(&physics_io);  // immutable borrow
-    // ... collision sweep, integration, grounded detection
-}
-```
-
-If collision and forces were separate systems, Bevy's scheduler would serialize them anyway (both need `ResMut<PhysicsIO>`), adding scheduling overhead for zero parallelism.
+`step(state, io, &Surroundings { terrain, world, meshes }, time_us)` borrows the surroundings immutably and the state and input mutably. It needs no Bevy app, so tests and benchmarks call it directly.
 
 ### TRAP: Do NOT Make Physics a Per-Entity System (Yet)
 

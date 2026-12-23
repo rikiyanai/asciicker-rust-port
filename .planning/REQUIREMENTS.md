@@ -43,7 +43,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **GPU-02**: WGSL fullscreen shader composites glyphs with correct fg/bg colors
 - [x] **GPU-03**: Font atlas loaded as Bevy PNG asset (CP437 16x16 glyph grid)
 - [x] **GPU-04**: Correct Extract/Prepare/Render world pipeline with unconditional extraction
-- [ ] **GPU-05**: Window resize handled correctly (AsciiCellGrid dimensions update)
+- [x] **GPU-05**: Window resize handled correctly (AsciiCellGrid dimensions update)
 
 ### Terrain System
 
@@ -86,8 +86,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Physics & Character Polish (Phase 7.1)
 
-- [ ] **PHYS-FIX-01**: Camera position sync to player physics output
-- [ ] **CHAR-FIX-01**: Camera-relative movement and Block action wiring
+- [x] **PHYS-FIX-01**: Camera position sync to player physics output
+- [x] **CHAR-FIX-01**: Camera-relative movement and Block action wiring
 
 ### Audio
 
@@ -116,7 +116,7 @@ Requirements for initial release. Each maps to roadmap phases.
 ### Visual Quality
 
 - [x] **VIS-01**: Alex Harri 6D shape-vector glyph matching integrated at RESOLVE stage (phased: auto_mat first, then 2D, then 6D)
-- [ ] **VIS-02**: Golden-file CI comparison of AnsiCell output against C++ reference (<1% cell difference threshold) -- INFRASTRUCTURE COMPLETE, blocked on C++ reference data capture
+- [x] **VIS-02**: Golden-file comparison of AnsiCell output against C++ reference (<1% cell difference threshold) -- `engine-port/tests/runtime_parity.rs`, at most 18 of 32,400 cells differ per frame. Needs the untracked meshes: run `engine-port/scripts/fetch_assets.sh`
 - [x] **VIS-03**: Font system with CP437 glyphs (3 skins: grey, gold, pink)
 
 ### NPC AI and Combat
@@ -220,7 +220,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | GPU-02 | Phase 3 | Complete |
 | GPU-03 | Phase 3 | Complete |
 | GPU-04 | Phase 3 | Complete |
-| GPU-05 | Phase 3 | Pending |
+| GPU-05 | Phase 3 | Complete |
 | AUDIT-01 | Phase 3.1 | Complete |
 | AUDIT-02 | Phase 3.1 | Complete |
 | AUDIT-03 | Phase 3.1 | Complete |
@@ -247,7 +247,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CAM-01 | Phase 5 | Complete |
 | CAM-02 | Phase 5 | Complete |
 | CAM-03 | Phase 5 | Complete |
-| VIS-02 | Phase 5 | Partial (infra done, ref data needed) |
+| VIS-02 | Phase 5 | Complete |
 | PHYS-01 | Phase 6 | Complete |
 | PHYS-02 | Phase 6 | Complete |
 | PHYS-03 | Phase 6 | Complete |
@@ -258,8 +258,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CHAR-04 | Phase 6 | Complete |
 | FX-01 | Phase 6 | Complete |
 | FX-02 | Phase 6 | Complete |
-| PHYS-FIX-01 | Phase 7.1 | Pending |
-| CHAR-FIX-01 | Phase 7.1 | Pending |
+| PHYS-FIX-01 | Phase 7.1 | Complete |
+| CHAR-FIX-01 | Phase 7.1 | Complete |
 | AUD-01 | Phase 7 | Complete |
 | AUD-02 | Phase 7 | Complete |
 | NET-01 | Phase 7 | Complete |

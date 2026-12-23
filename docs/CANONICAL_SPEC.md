@@ -149,17 +149,10 @@ Terrain culling in main:
 - When a node AABB is fully inside a plane, that plane is removed for child traversal.
 - When all planes are satisfied, descendants are visited without further plane tests.
 
-Known terrain culling risk:
+World/BSP culling:
 
-- Main branch `query_terrain_frustum` currently computes `x1 = x0 + size` and `y1 = y0 + size`.
-- `docs/FAILURE_LOG.md` F239 says this is open on main: the terrain AABB and camera frustum spaces do not match correctly.
-- The render-bugfix worktree has a candidate F239 fix in commit `a30b150`, but that worktree is not canonical main state.
-
-World/BSP culling in main:
-
-- `engine-port/src/world/` contains BSP structures and traversal.
-- `engine-port/src/render/pipeline.rs` disables BSP frustum culling for rendering with a TODO because frustum planes and BSP bounding boxes are in incompatible spaces.
-- Main currently iterates all visible world instances for rendering.
+- `engine-port/src/world/` contains BSP structures and traversal. Rendering, shadows and physics query the tree with planes in the same units as the terrain: world x and y, raw heights.
+- Mesh and sprite instances get their real bounds once their files are loaded, and the tree is rebuilt.
 
 C++ reference culling:
 
@@ -168,21 +161,23 @@ C++ reference culling:
 - C++ notes include plane-array shortening during traversal: planes already satisfied by a node do not need to be checked against children.
 - Mesh rasterization supports back-face culling through a `dblsided` flag, and reflection mode can flip vertex order.
 
-## Open Render Truth
+## Comparison with the CP437 Runtime
 
-Main branch code and failure-log truth currently disagree with the render-bugfix branch in important places:
+The reference is the C++ runtime `rikiyanai/AsciickerY92-CP437-runtime`. Two tests compare the port with data recorded from it on the real map:
 
-- Main `GameCamera::default` still uses `light_ambient = 1.0` and `[1,1,1]` normalized light direction.
-- Main terrain culling still uses the smaller `x0 + size` / `y0 + size` AABB extent.
-- Main shadow stage is still a stub.
-- The render-bugfix worktree records F236/F239 resolved and F241 partial, but those changes are not present on `main`.
+- `engine-port/tests/runtime_parity.rs`: terrain shadows and seven frames of 240x135 cells in `original_only` mode, in both projections. At most 20 of 32,400 cells per frame and 5 of 312,064 shadow cells may differ.
+- `engine-port/tests/runtime_movement.rs`: walking, jumping, sneaking, swimming, wading and riding a wolf or bee, within 0.001 units of the recorded path.
+- `engine-port/tests/sprite_atlas.rs`: the prepared glyphs of 112 sprites.
 
-Therefore, canonical main status remains:
+`engine-port/scripts/cp437_reference/record.sh` records the reference data with the C++ runtime.
 
-- F236: open on main unless commit `8245a38` or equivalent is integrated.
-- F239: open on main unless commit `a30b150` or equivalent is integrated.
-- F241: open/partial depending on branch; on main, shadow is still stubbed.
-- F244: water ripple/reflection investigation remains unresolved in the render-bugfix worktree.
+The first two tests need all meshes of the map in `assets/meshes`. The repository tracks only some (`*.akm` is ignored); `engine-port/scripts/fetch_assets.sh` gets the others, also in CI. Without them the tests print `NOT COMPARED` and check nothing.
+
+Known differences:
+
+- Where meshes overlap or their edges are equally far away, the result depends on the drawing order, which in C++ follows from how the C library sorts.
+- The `combined` and `harri_priority` modes choose other glyphs on purpose and are not compared.
+- Attack timing is not compared. The runtime has no separate attack table: a sword swing shows frames 0 to 7 in ticks 0 to 7 of 30 per second and holds frame 7 to tick 11.
 
 ## Temporary Worksheet Lifecycle
 

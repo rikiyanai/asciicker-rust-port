@@ -38,7 +38,7 @@ else
 
 ### Air/Ground Speed
 
-**Max velocity:** 27 units/sec
+**Limit:** 27, compared with the *squared* speed. A character walks about 37 units per second.
 
 ```cpp
 // From physics.cpp line 1453:
@@ -48,7 +48,7 @@ lim *= xy_len * xy_len*xy_len;  // Cubic input scaling
 
 ### Water Speed
 
-**Max velocity:** 10 units/sec (fully submerged)
+**Limit:** 10, compared with the squared speed (fully submerged)
 
 ### Transition Formula
 
@@ -184,8 +184,8 @@ float C = DotProduct(p_ps, p_ps) - 1.0f;  // radius^2 = 1.0
 |----------|-------|----------|
 | Gravity | ~9.8 units/sec² | buoyancy formula |
 | Jump velocity | 10 units/sec | line 2079 |
-| Max air/ground speed | 27 units/sec | line 1453 |
-| Max water speed | 10 units/sec | line 1456 |
+| Max air/ground speed, squared | 27 | line 1453 |
+| Max water speed, squared | 10 | line 1456 |
 | Ground friction | 0.9^dt | line 1483 |
 | Water XY resistance | (1 - 0.5*res)^dt | line 1555 |
 | Water Z resistance | (1 - 0.1*res)^dt | line 1556 |

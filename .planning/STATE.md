@@ -5,18 +5,18 @@
 See: .planning/PROJECT.md (updated 2026-02-20)
 
 **Core value:** The CPU rasterizer must produce visually identical output to the C++ engine -- same glyphs, same colors, same depth ordering -- so that existing Asciicker worlds render correctly in the Rust port.
-**Current focus:** Renderer occupancy and edge-contrast recovery against the locked baselines. The first semantic gate for shape-vector is now implemented; immediate work is to replay it against the user-approved 2026-03-11 orbit capture and measure whether it reduces chaotic edges without giving back the occupancy gains.
+**Current focus:** Manual sign-off of the picture and movement, which now match the C++ CP437 runtime in the tests described in `docs/CANONICAL_SPEC.md`.
 
 ## Current Position
 
 Phase: 5-7 re-verification / gap closure
 Plan: Renderer correctness closure before new feature claims
 Status: PARTIAL. The restored docs overstated completion; Phases 5-7 contain real functionality but are not complete against current visual-fidelity requirements.
-Last activity: 2026-03-11 -- implemented the first semantic gate for shape-vector overrides, then verified it on both a 30-frame smoke replay and a full 120-frame replay (`artifacts/baselines/orbit-2026-03-11-semantic-gated-debug`): occupancy stayed effectively flat while override count dropped by `42.2` cells per frame on average versus the prior best pre-gate replay.
+Last activity: 2026-12-23 -- ported sprites, sprite shadows and physics from the C++ runtime and added tests that compare frames and movements with it.
 
 Progress: [######----] 60%
 
-**Note:** The repo has substantial implemented functionality, but the renderer still has open parity regressions (`F244`-`F246`) and the final visual path is not done. Treat `3a621b8` + `artifacts/baselines/backup-3a621b8-run2` as the baseline until manual user sign-off.
+**Note:** The `3a621b8` baseline contains the errors F250-F254 and is no longer the target. The target is the C++ CP437 runtime.
 
 ## Performance Metrics
 
@@ -172,8 +172,8 @@ Recent decisions affecting current work:
 - [ ] Phase 3 plan 03-03 Task 2: Human visual verification checkpoint (run `cargo run` from engine-port/, verify checkerboard renders, test window resize)
 - [ ] Commit uncommitted Msaa::Off fix on Camera2d in `engine-port/src/output/mod.rs` (F005 resolution)
 - [ ] Phase 4 REND-10: see REQUIREMENTS.md for the measured frame times; confirm on an idle machine
-- [ ] Visual sign-off for the terrain, mesh, color and water fixes (F244, F250-F252), which change the picture relative to the `3a621b8` baseline
-- [ ] Add the 10 meshes the map refers to but the repository lacks (F251)
+- [ ] Visual sign-off for the terrain, mesh, color, water, sprite and movement changes (F244, F250-F254)
+- [x] Meshes of the map that are not tracked: `engine-port/scripts/fetch_assets.sh` (F251)
 - [ ] Continue contrast-aware threshold tuning for shape-vector occupancy against `artifacts/baselines/orbit-2026-03-11-current`
 - [ ] Do a manual visual validation pass for the semantic-gated path
 - [ ] Continue porting the remaining original mixed reflection/non-reflection resolve branch in `engine-port/src/render/resolve.rs`

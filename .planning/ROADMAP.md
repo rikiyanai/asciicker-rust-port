@@ -20,7 +20,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [~] **Phase 5: Pipeline Integration** - Partial: real world rendering exists, but resolve/compositing still diverges from C++ and Stage 4/visibility remain incomplete
 - [~] **Phase 6: Physics and Character** - Partial: runtime is playable, but renderer parity and water-edge correctness remain incomplete
 - [~] **Phase 7: Game Systems** - Partial: audio/network/weather/menu paths exist, but visual occupancy/contrast tuning and final sign-off remain incomplete
-- [ ] **Phase 7.1: Physics & Character Polish** - Critical fixes for camera sync, rotation, and actions (INSERTED)
+- [x] **Phase 7.1: Physics & Character Polish** - Critical fixes for camera sync, rotation, and actions (INSERTED)
 - [ ] **Phase 8: NPC AI and Combat** - Enemy spawning, target selection, stuck detection, and melee combat
 - [ ] **Phase 9: Inventory and Items** - Item catalog, grid-based inventory UI, pickup/drop interaction, and equipment lifecycle
 - [ ] **Phase 10: UI/HUD and Interaction** - Status bars, chat UI, minimap, and screen-to-world unprojection
@@ -129,9 +129,9 @@ Plans:
   5. Golden-file CI comparison of full-scene AnsiCell output against C++ reference shows <1% cell difference
 **Current Status**: PARTIAL
 **Reality Check**:
-  1. Real terrain/world rendering is present, but `engine-port/src/render/resolve.rs` still contains an explicitly simplified resolve path relative to original `render.cpp`.
-  2. `engine-port/src/render/pipeline.rs` still has an incomplete shadow/visibility story, so the advertised full 6-stage parity is not yet true.
-  3. Deterministic replay comparisons against the locked `3a621b8` baseline still show large render-side divergence (see `docs/FAILURE_LOG.md` entries `F244`-`F246`).
+  1. The resolve stage, sprites, shadows and water are ported from the C++ runtime and compared with it (`engine-port/tests/runtime_parity.rs`): at most 18 of 32,400 cells differ per frame.
+  2. The picture still needs manual sign-off.
+  3. The picture differs on purpose from the older `3a621b8` baseline, which had the errors listed as F250-F254 in `docs/FAILURE_LOG.md`.
 **Plans**: 8 plans
 
 Plans:
@@ -156,8 +156,8 @@ Plans:
   5. Physics runs at 15ms fixed timestep via Bevy FixedUpdate with max 10 substeps, maintaining 60fps with character + full scene
 **Current Status**: PARTIAL
 **Reality Check**:
-  1. Water reflections exist, but the current water edge / surface behavior is still visually wrong and remains an open regression (`F244`-`F246`).
-  2. `engine-port/src/physics/geometry.rs` now uses AKM mesh triangles; Phase 6 remains partial because renderer/water parity is still open, not because of bbox proxy collision.
+  1. Water, reflections and ripples are ported from the C++ runtime and await manual sign-off (`F244`).
+  2. Movement follows the recorded paths of the C++ runtime (`engine-port/tests/runtime_movement.rs`). Attack timing is not compared.
   3. The canonical renderer regression baseline remains commit `3a621b8` captured at `artifacts/baselines/backup-3a621b8-run2` until manual sign-off.
 **Plans**: 3 plans
 
@@ -294,7 +294,7 @@ Note: Phases 3 and 4 are independent (both depend only on Phase 1) and can execu
 | 5. Pipeline Integration | 8/8 | Partial | 2026-02-22 |
 | 6. Physics and Character | 3/3 | Partial | 2026-02-24 |
 | 7. Game Systems | 5/7 | Partial | 2026-02-26 |
-| 7.1 Physics & Character Polish | 0/1 | Planned | - |
+| 7.1 Physics & Character Polish | - | Complete, without a separate plan | 2026-12-23 |
 | 8. NPC AI and Combat | 0/4 | Planned | - |
 | 9. Inventory and Items | 0/4 | Planned | - |
 | 10. UI/HUD and Interaction | 0/4 | Planned | - |
