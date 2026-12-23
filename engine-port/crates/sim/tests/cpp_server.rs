@@ -492,12 +492,9 @@ fn blocks_are_picked_up_held_and_placed() {
         (placed.pos, placed.state_flags)
     );
 
-    // As near as the block lets her.
-    ann.head_for(placed.pos);
-    play_for(&mut [&mut ann, &mut bob], 500);
-    ann.control.force = [0.0; 3];
-    ann.session.pick_up(id);
-    play_until(&mut [&mut ann, &mut bob], 2, "take back", |players| {
+    // The server lets some time pass before the last owner may take it again.
+    play_until(&mut [&mut ann, &mut bob], 10, "take back", |players| {
+        players[0].session.pick_up(id);
         item(players[1]).owner == 0
     });
     ann.session.drop_item(id);
