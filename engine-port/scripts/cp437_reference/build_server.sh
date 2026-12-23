@@ -40,3 +40,6 @@ g++ "$out"/o/*.o -Wl,--stack,16777216 -lws2_32 -o "$out/server.exe"
 mkdir -p "$out/assets/a3d"
 cp -ru assets/sprites assets/meshes "$out/assets/"
 cp -u assets/a3d/game_map_y8.a3d "$out/assets/a3d/"
+# No map has blocks to pick up. This one gets them (420) in place of its helmets (410).
+LC_ALL=C sed 's/\xfe\xff\xff\xff\x9a\x01\x00\x00/\xfe\xff\xff\xff\xa4\x01\x00\x00/g' \
+  assets/a3d/sandbox_20x20.a3d > "$out/assets/a3d/blocks.a3d"
