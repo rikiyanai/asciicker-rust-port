@@ -226,7 +226,7 @@ fn test_test_map_no_terrain_instances() {
 // Full game map integration test (game_map_y8.a3d)
 // ---------------------------------------------------------------------------
 
-static GAME_MAP_Y8_A3D: &[u8] = include_bytes!("golden/a3d/game_map_y8.a3d");
+static GAME_MAP_Y8_A3D: &[u8] = include_bytes!("../../ORIGINALGAMEgame_map_y8.a3d");
 
 #[test]
 fn test_game_map_y8_terrain_parse() {
@@ -254,7 +254,11 @@ fn test_game_map_y8_world_parse() {
         .expect("material section should parse");
     let world = parse_world_section(&GAME_MAP_Y8_A3D[terrain_consumed + mat_consumed..])
         .expect("world section should parse");
-    assert_eq!(world.instances.len(), 1281, "game_map_y8 has 1281 instances");
+    assert_eq!(
+        world.instances.len(),
+        1281,
+        "game_map_y8 has 1281 instances"
+    );
     assert_eq!(world.format_version, 1);
 }
 

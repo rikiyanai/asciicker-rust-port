@@ -1,6 +1,5 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use bevy::app::AppExit;
@@ -645,6 +644,41 @@ fn maybe_export_variant_bundle_to_desktop(
     harness_state.desktop_exported = true;
 }
 
+/// Point `link` at `target`, replacing whatever is currently at `link`.
+fn replace_link(target: &Path, link: &Path) -> io::Result<()> {
+    if let Ok(existing) = fs::symlink_metadata(link) {
+        let file_type = existing.file_type();
+        if file_type.is_symlink() || file_type.is_file() {
+            // Windows removes directory symlinks with remove_dir, not remove_file.
+            fs::remove_file(link).or_else(|err| {
+                if cfg!(windows) {
+                    fs::remove_dir(link)
+                } else {
+                    Err(err)
+                }
+            })?;
+        } else if file_type.is_dir() {
+            fs::remove_dir_all(link)?;
+        }
+    }
+    symlink(target, link)
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// Needs Developer Mode or elevation on Windows; otherwise returns an error.
+#[cfg(windows)]
+fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    if target.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
 fn export_variant_bundle_to_desktop(
     out_dir: &Path,
     variant: &VariantReplayConfig,
@@ -656,15 +690,7 @@ fn export_variant_bundle_to_desktop(
     fs::create_dir_all(&desktop_dir)?;
 
     let link_path = desktop_dir.join("asciicker-latest-variant");
-    if let Ok(existing) = fs::symlink_metadata(&link_path) {
-        let file_type = existing.file_type();
-        if file_type.is_symlink() || file_type.is_file() {
-            fs::remove_file(&link_path)?;
-        } else if file_type.is_dir() {
-            fs::remove_dir_all(&link_path)?;
-        }
-    }
-    symlink(out_dir, &link_path)?;
+    replace_link(out_dir, &link_path)?;
 
     let summary_path = desktop_dir.join("asciicker-latest-variant.txt");
     let mut summary = File::create(summary_path)?;
@@ -676,15 +702,7 @@ fn export_variant_bundle_to_desktop(
     match export_variant_gif(out_dir) {
         Ok(gif_path) => {
             let gif_link = desktop_dir.join("asciicker-latest-variant.gif");
-            if let Ok(existing) = fs::symlink_metadata(&gif_link) {
-                let file_type = existing.file_type();
-                if file_type.is_symlink() || file_type.is_file() {
-                    fs::remove_file(&gif_link)?;
-                } else if file_type.is_dir() {
-                    fs::remove_dir_all(&gif_link)?;
-                }
-            }
-            symlink(&gif_path, &gif_link)?;
+            replace_link(&gif_path, &gif_link)?;
             writeln!(summary, "gif: {}", gif_path.display())?;
         }
         Err(err) => {
