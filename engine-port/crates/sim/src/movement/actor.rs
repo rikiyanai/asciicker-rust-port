@@ -97,3 +97,118 @@ impl Actor {
             && self.support.is_some_and(is_supported)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::Flat;
+    use super::super::{Block, SupportSource};
+    use super::*;
+
+    const GROUND: f32 = 100.0;
+
+    fn world(blocks: &[Block]) -> StepWorld<'_> {
+        StepWorld {
+            map: &Flat(GROUND as u16),
+            blocks,
+            sphere: None,
+            water: 55.0,
+            time_us: 0,
+        }
+    }
+
+    fn standing() -> Actor {
+        Actor::standing([0.0, 0.0, GROUND])
+    }
+
+    fn walking(ahead: f32) -> MoveInput {
+        MoveInput {
+            force: [0.0, ahead, 0.0],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn players_come_to_rest_and_wake_up_again() {
+        let mut player = standing();
+        let idle = MoveInput::default();
+        for _ in 0..30 {
+            assert!(player.step_player(&walking(1.0), Mount::None, &world(&[])));
+        }
+        let steps = (0..100).find(|_| !player.step_player(&idle, Mount::None, &world(&[])));
+        assert!(steps.is_some_and(|steps| steps < 40), "{steps:?}");
+        assert_eq!(player.state.vel, [0.0; 3]);
+        assert_eq!(player.state.walk, -1);
+        assert_eq!(
+            player.support.map(|s| s.source),
+            Some(SupportSource::Terrain)
+        );
+
+        let at = player.state.pos;
+        player.state.impulse = [5.0, 0.0];
+        assert!(player.step_player(&idle, Mount::None, &world(&[])));
+        assert!(player.state.pos[0] > at[0], "knocked back");
+        assert!(!player.step_player(&idle, Mount::None, &world(&[])) || player.state.vel[0] > 0.0);
+    }
+
+    #[test]
+    fn a_resting_player_does_what_a_full_step_would_do() {
+        let mut player = standing();
+        let idle = MoveInput::default();
+        while player.step_player(&idle, Mount::None, &world(&[])) {}
+        let (full, _) = step(&player.state, &idle, Mount::None, &world(&[]));
+        for i in 0..3 {
+            assert!((full.pos[i] - player.state.pos[i]).abs() < 0.01);
+            assert!(full.vel[i].abs() < 0.01);
+        }
+        assert!(full.is_grounded());
+        assert_eq!(full.walk, player.state.walk);
+        assert_eq!(full.facing, player.state.facing);
+    }
+
+    #[test]
+    fn npcs_walk_along_the_force_whatever_they_face() {
+        for facing in [0.0, 90.0, -135.0] {
+            let mut npc = standing();
+            for _ in 0..30 {
+                assert!(npc.step_npc([0.6, 0.0], facing, false, Mount::None, &world(&[])));
+            }
+            let [x, y, _] = npc.state.pos;
+            assert!(x > 1.0 && y.abs() < 0.01, "facing {facing}: at {x}, {y}");
+        }
+    }
+
+    #[test]
+    fn npcs_without_a_goal_rest() {
+        let mut npc = standing();
+        npc.state.impulse = [3.0, 0.0];
+        assert!(!npc.step_npc([0.0; 2], 45.0, false, Mount::None, &world(&[])));
+        assert_eq!(npc.state.pos, [0.0, 0.0, GROUND]);
+        assert_eq!(npc.state.facing, 45.0);
+        assert!(npc.step_npc([0.0; 2], 45.0, true, Mount::None, &world(&[])));
+        assert!(npc.state.vel[2] > 0.0, "jumps");
+    }
+
+    #[test]
+    fn low_blocks_are_stepped_on_and_high_ones_are_walls() {
+        let block = |height| Block {
+            item_id: 7,
+            pos: [0.0, 8.0, GROUND],
+            half_extent: 4.0,
+            height,
+        };
+        for (height, item) in [(16.0, Some(7)), (40.0, None)] {
+            let blocks = [block(height)];
+            let mut player = standing();
+            let mut highest = GROUND;
+            let mut stood_on = None;
+            for _ in 0..40 {
+                player.step_player(&walking(1.0), Mount::None, &world(&blocks));
+                highest = highest.max(player.state.pos[2]);
+                stood_on = stood_on.or(player.support.and_then(|support| support.block));
+            }
+            assert_eq!(stood_on, item);
+            let expected = if item.is_some() { height } else { 0.0 };
+            assert!((highest - GROUND - expected).abs() < 1.0, "{highest}");
+        }
+    }
+}
