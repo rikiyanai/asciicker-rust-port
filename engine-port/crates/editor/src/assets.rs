@@ -88,14 +88,19 @@ impl Mesh {
         (!mesh.vertices.is_empty()).then_some(mesh)
     }
 
+    pub fn triangles(&self, solid_only: bool) -> impl Iterator<Item = [&Vertex; 3]> {
+        let triangles = self
+            .faces
+            .iter()
+            .map(|face| face.map(|i| &self.vertices[i]));
+        triangles
+            .filter(move |corners| !solid_only || corners.iter().all(|vertex| vertex.alpha < 128))
+    }
+
     /// Shorten the ray to its nearest hit. Returns whether there is one.
     pub fn hit(&self, tm: &Matrix, ray: &mut Ray, solid_only: bool) -> bool {
         let mut hit = false;
-        for face in &self.faces {
-            let corners = face.map(|i| &self.vertices[i]);
-            if solid_only && corners.iter().any(|vertex| vertex.alpha >= 128) {
-                continue;
-            }
+        for corners in self.triangles(solid_only) {
             if let Some([u, v]) = ray.triangle(corners.map(|vertex| transform(tm, vertex.pos))) {
                 let weights = [1.0 - u - v, u, v];
                 ray.color = std::array::from_fn(|i| {
@@ -114,6 +119,8 @@ pub struct Sprite {
     /// Length of each animation in frames.
     pub anims: Vec<usize>,
     pub angles: usize,
+    /// 2 if it has pictures of its reflection as well.
+    pub projections: usize,
     /// Size of a frame in cells.
     pub size: [usize; 2],
     /// Anchor of the frames: x and y in half cells from the lower left, and a height.
@@ -192,6 +199,7 @@ impl Sprite {
             frames: frames.collect(),
             anims,
             angles,
+            projections,
             size,
             anchor,
         })
@@ -309,10 +317,14 @@ impl Library {
         meshes.insert(name.to_string(), Some(Arc::new(mesh)));
     }
 
-    /// Read the file of a sprite again the next time. Returns whether it is a good one.
-    pub fn reload_sprite(&mut self, name: &str) -> bool {
-        self.sprites.get_mut().remove(name);
-        self.sprite(name).is_some()
+    pub fn insert_sprite(&mut self, name: &str, sprite: Sprite) {
+        let sprites = self.sprites.get_mut();
+        sprites.insert(name.to_string(), Some(Arc::new(sprite)));
+    }
+
+    /// Read the files of all sprites again when they are next asked for.
+    pub fn reload_sprites(&mut self) {
+        self.sprites.get_mut().clear();
     }
 
     /// Names of the files of a kind, sorted.

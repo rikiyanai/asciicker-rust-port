@@ -6,6 +6,7 @@ use asciicker_sim::a3d::{A3dError, Geometry, Instance, ItemId, Map, MinimapMarke
 use asciicker_sim::map_data::{EnemyGenerator, PlayerStart};
 
 use crate::assets::Library;
+use crate::glyphs::{PRESETS, Preset};
 use crate::history::{History, Step};
 use crate::materials::{self, Material, Palette};
 use crate::sidecar::{self, Manifest};
@@ -213,11 +214,15 @@ impl Document {
         edit(&mut self.content.terrain.patch_mut(id).visual);
     }
 
+    pub fn set_diagonals(&mut self, id: PatchId, diag: u16) {
+        let old = self.terrain.patch(id).diag;
+        self.history.push(Step::Diagonal { id, diag: old });
+        self.content.terrain.patch_mut(id).diag = diag;
+    }
+
     /// Turn the diagonal of a height cell.
     pub fn flip_diagonal(&mut self, id: PatchId, cell: usize) {
-        let diag = self.terrain.patch(id).diag;
-        self.history.push(Step::Diagonal { id, diag });
-        self.content.terrain.patch_mut(id).diag ^= 1 << cell;
+        self.set_diagonals(id, self.terrain.patch(id).diag ^ 1 << cell);
     }
 
     /// Add a patch; if there is one already it stays.
@@ -295,6 +300,29 @@ impl Document {
         self.content.materials[index] = material;
     }
 
+    /// The first glyph of a preset that the manifest does not admit.
+    pub fn missing_glyph(&self, preset: &Preset) -> Option<u32> {
+        let mut glyphs = preset.glyphs.iter().copied();
+        glyphs.find(|&glyph| !self.manifest.admits(glyph))
+    }
+
+    /// The glyph of code page 437 that the game shows for an extended one.
+    pub fn shown_glyph(&self, glyph: u32) -> Option<u8> {
+        sidecar::display_glyph(self.manifest.coverage(glyph))
+    }
+
+    /// Give a material the glyphs of a preset. Fails with the glyph that is missing, or 0 if
+    /// there is no such material or preset.
+    pub fn apply_glyph_preset(&mut self, material: usize, preset: usize) -> Result<(), u32> {
+        let preset = PRESETS.get(preset).ok_or(0u32)?;
+        if material >= self.materials.len() {
+            return Err(0);
+        }
+        self.missing_glyph(preset).map_or(Ok(()), Err)?;
+        self.edit_material(material, |material| material.set_glyphs(preset.glyphs));
+        Ok(())
+    }
+
     pub fn edit_palette(
         &mut self,
         index: usize,
@@ -314,11 +342,6 @@ impl Document {
     pub fn edit_markers(&mut self, edit: impl FnOnce(&mut Vec<MinimapMarker>)) {
         self.history.push(Step::Markers(self.markers.clone()));
         edit(&mut self.content.markers);
-    }
-
-    pub fn set_start(&mut self, start: Option<PlayerStart>) {
-        self.history.push(Step::Start(self.start));
-        self.content.start = start;
     }
 }
 

@@ -4,7 +4,7 @@
 //! undo what is in there one by one; `depth` says how deep to go in.
 
 use asciicker_sim::a3d::{Instance, MinimapMarker};
-use asciicker_sim::map_data::{EnemyGenerator, PlayerStart};
+use asciicker_sim::map_data::EnemyGenerator;
 
 use crate::document::Content;
 use crate::materials::{Material, PaletteColors};
@@ -55,7 +55,6 @@ pub enum Step {
     },
     Generators(Vec<EnemyGenerator>),
     Markers(Vec<MinimapMarker>),
-    Start(Option<PlayerStart>),
     /// Moves all patches back by this many.
     Move {
         x: i32,
@@ -125,7 +124,6 @@ impl Step {
                 std::mem::swap(&mut content.generators, generators);
             }
             Self::Markers(markers) => std::mem::swap(&mut content.markers, markers),
-            Self::Start(start) => std::mem::swap(&mut content.start, start),
             Self::Move { x, y } => {
                 content.terrain.translate(*x, *y);
                 (*x, *y) = (-*x, -*y);

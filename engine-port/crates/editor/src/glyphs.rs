@@ -39,6 +39,25 @@ pub struct Preset {
     pub note: &'static str,
 }
 
+impl Preset {
+    /// Describes it, or the glyph that is `missing` to use it.
+    pub fn tooltip(&self, missing: Option<u32>) -> String {
+        let first = match missing {
+            None => format!(
+                "Apply {} admitted extended GlyphIds to the active material ramp.",
+                self.glyphs.len()
+            ),
+            Some(glyph) => {
+                format!("Unavailable: GlyphId {glyph} is not admitted by the active manifest.")
+            }
+        };
+        let glyphs = self.glyphs.iter();
+        let glyphs = glyphs.map(|&glyph| format!("{glyph}/0x{:02X}", fallback(glyph)));
+        let glyphs = glyphs.collect::<Vec<_>>().join(", ");
+        format!("{first}\n{}\nGlyphIds/fallbacks: {glyphs}", self.note)
+    }
+}
+
 #[rustfmt::skip]
 pub const LABELS: [Label; 120] = [
     label("integral", '\u{222b}', b'|'),
