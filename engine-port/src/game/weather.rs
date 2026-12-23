@@ -2,9 +2,8 @@
 
 use bevy::prelude::*;
 
-use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::actors::{Actor, LocalPlayer};
 use crate::input::Action;
-use crate::physics::PhysicsIO;
 use crate::render::camera::GameCamera;
 use crate::render::pipeline::project_world_to_screen;
 use crate::ui::{UiCells, color};
@@ -209,10 +208,12 @@ pub fn change_weather(mut actions: MessageReader<Action>, mut weather: ResMut<We
     }
 }
 
-pub fn update_weather(mut weather: ResMut<Weather>, time: Res<Time>, player: Res<PhysicsIO>) {
-    let [x, y, z] = player.pos;
-    let time = time.elapsed().as_micros() as u64;
-    weather.update(time, [x, y, z * HEIGHT_SCALE as f32]);
+pub fn update_weather(
+    mut weather: ResMut<Weather>,
+    time: Res<Time>,
+    player: Single<&Actor, With<LocalPlayer>>,
+) {
+    weather.update(time.elapsed().as_micros() as u64, player.pos);
 }
 
 /// Draws the flakes over everything in the world.

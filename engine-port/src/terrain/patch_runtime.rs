@@ -7,7 +7,7 @@ use crate::asset_loader::a3d_terrain::TerrainPatch;
 use crate::asset_loader::constants::{
     HEIGHT_CELLS, HEIGHT_CELLS_PLUS_ONE, HEIGHT_SCALE, VISUAL_CELLS,
 };
-use crate::physics::collision::ray_triangle_intersection;
+use crate::physics::ray::ray_triangle_intersection;
 
 /// A runtime terrain patch with precomputed height bounds and shadow state.
 ///

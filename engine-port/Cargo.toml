@@ -58,10 +58,6 @@ ctrlc = { version = "3.5", features = ["termination"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 
 [[bench]]
-name = "physics_bench"
-harness = false
-
-[[bench]]
 name = "movement_bench"
 harness = false
 

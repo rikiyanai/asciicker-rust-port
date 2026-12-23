@@ -8,19 +8,18 @@ use bevy::prelude::*;
 use asciicker_engine::actors::ActorsPlugin;
 use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::audio::AsciickerAudioPlugin;
-use asciicker_engine::character::CharacterPlugin;
 use asciicker_engine::cli::{self, Command, Invocation, LaunchOptions};
 use asciicker_engine::commands;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::{InputPlugin, LocalPlayerPlugin};
+use asciicker_engine::input::InputPlugin;
 use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
-use asciicker_engine::physics::PhysicsPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
 use asciicker_engine::render::assembly::register_repo_asset_source;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::screenshot::ScreenshotPlugin;
+use asciicker_engine::session::{SessionPlugin, hosting};
 use asciicker_engine::settings::SettingsPlugin;
 use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
 use asciicker_engine::terrain::TerrainPlugin;
@@ -50,7 +49,7 @@ fn main() -> ExitCode {
     let result = match options.command {
         Command::Menu | Command::Play | Command::Join | Command::Host => play(options),
         Command::Numabe => commands::choose_numabe(&mut options).and_then(|()| play(options)),
-        Command::Server => run_server(&options),
+        Command::Server => hosting::run(&options).map(|()| AppExit::Success),
         Command::Editor => commands::run_editor().map(|()| AppExit::Success),
         Command::Launcher => commands::run_launcher()
             .map(|()| AppExit::Success)
@@ -68,11 +67,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// `asciicker server`: a server for others on `options.port`.
-fn run_server(_options: &LaunchOptions) -> Result<AppExit, String> {
-    Err("this build has no server".into())
 }
 
 fn play(options: LaunchOptions) -> Result<AppExit, String> {
@@ -118,8 +112,7 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         .insert_resource(session);
     // IMPORTANT: Each plugin is registered independently.
     // None of these plugins add each other as sub-plugins.
-    // GamePlugin/PhysicsPlugin/CharacterPlugin only add their
-    // own resources and systems -- Bevy panics on duplicate plugins.
+    // Bevy panics on duplicate plugins.
     // CpuRasterizerPlugin BEFORE AsciiOutputPlugin -- AsciiOutputPlugin
     // needs RenderConfig (inserted by CpuRasterizerPlugin.build()).
     app.add_plugins((
@@ -129,14 +122,13 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         TerrainPlugin,
         CpuRasterizerPlugin,
         AsciiOutputPlugin,
-        PhysicsPlugin,
-        CharacterPlugin,
         ActorsPlugin,
         AsciickerAudioPlugin,
         GamePlugin,
+        SessionPlugin,
         DisplayCommandsPlugin,
         ScreenshotPlugin,
-        (InputPlugin, LocalPlayerPlugin, UiPlugin, settings),
+        (InputPlugin, UiPlugin, settings),
     ));
     if options.observe.is_some() {
         app.add_plugins(ObservePlugin);

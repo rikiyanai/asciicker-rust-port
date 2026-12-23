@@ -9,17 +9,16 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use serde_json::{Value, json};
 
-use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::cli::LaunchOptions;
 use crate::commands::install_dir;
 use crate::game::state::GameState;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::output::capture::write_shot_xp;
-use crate::physics::PhysicsIO;
 use crate::render::WaterConfig;
 use crate::render::assembly::{AssemblyState, MeshRegistry};
 use crate::render::camera::GameCamera;
 use crate::render::sprite_atlas::SpriteRegistry;
+use crate::ui::data::LocalVitals;
 use crate::window::DisplayCommand;
 
 /// Writes `shot.xp` and `shot.json` beside `assets/` on [`DisplayCommand::Screenshot`].
@@ -52,13 +51,12 @@ pub struct Scene<'w> {
     pub options: Res<'w, LaunchOptions>,
     camera: Res<'w, GameCamera>,
     water: Res<'w, WaterConfig>,
-    player: Res<'w, PhysicsIO>,
+    player: Res<'w, LocalVitals>,
 }
 
 impl Scene<'_> {
     pub fn player_pos(&self) -> [Value; 3] {
-        let [x, y, z] = self.player.pos;
-        [x, y, z * HEIGHT_SCALE as f32].map(decimals)
+        self.player.pos.map(decimals)
     }
 
     pub fn camera_json(&self) -> Value {

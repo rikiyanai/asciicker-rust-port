@@ -7,7 +7,6 @@ pub mod action;
 pub mod controls;
 pub mod gamepad;
 pub mod keyboard;
-mod local;
 pub mod mapping;
 mod movement;
 pub mod state;
@@ -26,7 +25,6 @@ pub use action::{Action, Cursor, Intent, Phase, ScreenInput, ScreenKey, Switch};
 pub use controls::{Controls, Input, KeyEvent, Screen};
 pub use gamepad::Gamepad;
 pub use keyboard::OnScreenKeyboard;
-pub use local::LocalPlayerPlugin;
 pub use state::{InputSettings, Layer, Pickup, Situation, UiAreas, UiState, UiTarget};
 
 use crate::system_sets::CharacterSet;

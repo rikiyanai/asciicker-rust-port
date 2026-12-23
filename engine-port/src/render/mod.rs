@@ -28,7 +28,7 @@ use assembly::{
     AssemblyState, MeshRegistry, a3d_assembly_system, load_a3d_scene, poll_akm_meshes,
     poll_sprites, update_shadows_when_loaded,
 };
-use camera::{GameCamera, camera_input_system, camera_update_system, has_characters};
+use camera::{GameCamera, camera_update_system};
 use config::RenderConfig;
 use debug_cells::RenderDebugGrid;
 use pipeline::{PipelineTiming, camera_terrain_init_system, render_pipeline_system};
@@ -112,7 +112,6 @@ impl Plugin for CpuRasterizerPlugin {
         app.add_systems(
             Update,
             (
-                camera_input_system.run_if(not(has_characters)),
                 camera_update_system,
                 shape_vector_tuning_input_system.run_if(debug_keys_enabled),
                 a3d_assembly_system.run_if(|assembly: Res<AssemblyState>| !assembly.assembled),

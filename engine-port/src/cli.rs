@@ -113,6 +113,8 @@ pub struct LaunchOptions {
     pub port: u16,
     pub max_players: u8,
     pub world_geometry: WorldGeometry,
+    /// Players of servers in this process may fly.
+    pub fly: bool,
     pub start: StartOptions,
     pub mesh_root: Option<PathBuf>,
     pub train_routes: Option<PathBuf>,
@@ -140,6 +142,7 @@ impl Default for LaunchOptions {
             port: DEFAULT_PORT,
             max_players: DEFAULT_MAX_PLAYERS,
             world_geometry: WorldGeometry::Euclidean,
+            fly: false,
             start: StartOptions::default(),
             mesh_root: None,
             train_routes: None,
@@ -273,6 +276,7 @@ fn parse_command(arg: &str) -> Option<Command> {
 fn from_variables(variable: &impl Fn(&str) -> Option<String>) -> LaunchOptions {
     let defaults = LaunchOptions::default();
     let number = |name| variable_number::<f32>(variable, name);
+    let flag = |name| variable(name).is_some_and(|value| !value.is_empty() && value != "0");
     LaunchOptions {
         map: variable("A3D_MAP"),
         skin: variable("ASCIICKER_SKIN").filter(|skin| !skin.is_empty()),
@@ -289,8 +293,8 @@ fn from_variables(variable: &impl Fn(&str) -> Option<String>) -> LaunchOptions {
         mesh_root: variable("ASCIICKER_ACTIVE_MESH_ROOT").map(PathBuf::from),
         train_routes: variable("ASCIICKER_TRAIN_ROUTES").map(PathBuf::from),
         train_time_offset_s: number("ASCIICKER_TRAIN_TIME_OFFSET_S").unwrap_or(0.0),
-        shot_on_first_frame: variable("ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME")
-            .is_some_and(|value| !value.is_empty() && value != "0"),
+        fly: flag("ASCIICKER_DEBUG_FLY_MODE"),
+        shot_on_first_frame: flag("ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME"),
         capture_frame: variable("ASCIICKER_CAPTURE_FRAME")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from),

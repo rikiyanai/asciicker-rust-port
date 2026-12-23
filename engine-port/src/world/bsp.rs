@@ -330,10 +330,6 @@ fn aabb_corners(bbox: &Bbox) -> [[f64; 3]; 8] {
 ///
 /// `callback` is invoked for each instance whose containing node passes
 /// the frustum test. The callback receives the `InstanceId`.
-///
-/// **XP-047 NOTE:** `camera_pos` is the rendering camera position for
-/// near-child-first ordering. Physics geometry collection uses entity
-/// position (`PhysicsIO.pos`) instead -- do not confuse them at call sites.
 pub fn query_world_frustum<F>(
     node: &BspNode,
     planes: &[[f64; 4]],

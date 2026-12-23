@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Records the reference data in tests/golden (cp437_frames, cp437_movement and
-# sprite_atlases.txt) with the C++ CP437 runtime.
+# Records the reference data in tests/golden (cp437_frames and sprite_atlases.txt) with the
+# C++ CP437 runtime.
 #
 # Usage: record.sh RUNTIME_DIR
 #   RUNTIME_DIR  checkout of https://github.com/rikiyanai/AsciickerY92-CP437-runtime,

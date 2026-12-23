@@ -224,51 +224,6 @@ static void record_shadows(const PatchIndex* index, const std::string& path)
     }
 }
 
-static void record_movements(const std::string& dir)
-{
-    auto out = create(dir + "/trace.txt");
-    out << "# What the runtime does: name step x y z speed_x speed_y speed_z facing walk_counter grounded\n";
-    for_each_row(dir + "/moves.txt", [&](std::istringstream& row) {
-        std::string name, script;
-        int mount;
-        float x, y;
-        row >> name >> mount >> x >> y >> script;
-        if (!row) return;
-
-        uint64_t time = START_US;
-        float start[3] = { x, y, ground_at(x, y) };
-        Physics* physics = CreatePhysics(terrain, world, start, 0, 0, time, PHYSICS_CREATE_EXACT_POS);
-        PhysicsIO io;
-        memset(&io, 0, sizeof io);
-        io.water = WATER_LEVEL;
-        LocalPhysicsActorProfile actor;
-        actor.kind = (LocalPhysicsActorProfile::Kind)mount;
-
-        int step = 0;
-        std::istringstream parts(script);
-        for (std::string part; std::getline(parts, part, ',');)
-        {
-            int steps, jump;
-            if (sscanf(part.c_str(), "%d:%f:%f:%d", &steps, &io.x_force, &io.y_force, &jump) != 4)
-                fail("bad movement " + part);
-            for (int i = 0; i < steps; i++)
-            {
-                io.jump = jump && i == 0;
-                Animate(physics, time += 15000, &io, &actor, false);
-                if (++step != 1 && step % 5 != 0) continue;
-                float pos[3], speed[3];
-                GetPhysicsPos(physics, pos);
-                GetPhysicsVel(physics, speed);
-                out << name << ' ' << step;
-                for (float v : pos) out << ' ' << number(v, 4);
-                for (float v : speed) out << ' ' << number(v, 4);
-                out << ' ' << number(io.player_dir, 2) << ' ' << io.player_stp << ' ' << (int)io.grounded << '\n';
-            }
-        }
-        DeletePhysics(physics);
-    });
-}
-
 static void add_actors(const std::string& path)
 {
     for_each_row(path, [](std::istringstream& row) {
@@ -366,7 +321,6 @@ int main(int argc, char** argv)
     PatchIndex* patches = nullptr;
     load_map(argv[1], scratch, &patches);
     record_shadows(patches, scratch + "/shadows.bin");
-    record_movements(golden + "/cp437_movement");
     record_frames(golden + "/cp437_frames", scratch, false);
     add_actors(golden + "/cp437_frames/actors.txt");
     record_frames(golden + "/cp437_frames", scratch, true);
