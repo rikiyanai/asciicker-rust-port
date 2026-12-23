@@ -152,6 +152,8 @@ pub struct Player {
 
     /// The last input with the tick in which it came.
     pub latest_input: Option<(u32, protocol::MoveInput)>,
+    /// An input of this tick that a later one has replaced asked for a jump.
+    pub missed_jump: bool,
     pub newest_seq: Option<u16>,
     pub intent: MoveInput,
     pub applied_seq: u16,
@@ -174,6 +176,7 @@ impl Default for Player {
             terrain_z: 0.0,
             death_ground_z: 0.0,
             latest_input: None,
+            missed_jump: false,
             newest_seq: None,
             intent: MoveInput::default(),
             applied_seq: 0,
