@@ -242,20 +242,20 @@ impl Ui {
     }
 
     /// A panel with a frame and a title. Returns false if it was closed.
-    pub fn window(
-        &mut self,
-        name: &str,
-        rect: Rect,
-        content: impl FnOnce(&mut Self),
-    ) -> bool {
+    pub fn window(&mut self, name: &str, rect: Rect, content: impl FnOnce(&mut Self)) -> bool {
         let id = hash(0, name);
         self.layers.push((id, rect));
         self.layer = id;
         self.canvas.clip = Rect::new(0, 0, self.canvas.size()[0], self.canvas.size()[1]);
         self.blank(rect, PANEL);
         self.canvas.frame(rect, TEXT, PANEL);
-        self.canvas
-            .text(rect.x + 2, rect.y, &format!(" {} ", shown(name)), TEXT, Some(TITLE));
+        self.canvas.text(
+            rect.x + 2,
+            rect.y,
+            &format!(" {} ", shown(name)),
+            TEXT,
+            Some(TITLE),
+        );
         let close = Rect::new(rect.x + rect.w - 5, rect.y, 3, 1);
         let response = self.interact(close, hash(id, "close"));
         let bg = self.button_color(&response, false);

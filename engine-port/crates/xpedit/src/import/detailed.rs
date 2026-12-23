@@ -58,9 +58,9 @@ fn color(linear: Linear) -> Rgb {
 }
 
 /// The mean of some colors.
-fn mix<const N: usize>(colors: [Rgb; N]) -> Rgb {
-    let sum = colors.into_iter().map(linear).fold([0; 3], add);
-    color(sum.map(|part| part / N as i32))
+fn mix(colors: &[Rgb]) -> Rgb {
+    let sum = colors.iter().copied().map(linear).fold([0; 3], add);
+    color(sum.map(|part| part / colors.len() as i32))
 }
 
 fn add(a: Linear, b: Linear) -> Linear {
@@ -159,11 +159,16 @@ pub fn draw(frame: &Picture) -> Grid {
         for (y, row) in grid.iter_mut().enumerate() {
             let at = [2 * x, 2 * y];
             let pixels = square(at).map(|[x, y]| frame.get(x, y).unwrap_or(MAGENTA));
-            if !pixels.into_iter().all(is_magenta) {
-                let (cell, drawn) = draw_cell(pixels, &mut matches);
-                row[x] = cell;
-                spread(&mut frame, at, pixels, drawn);
+            if pixels.into_iter().all(is_magenta) {
+                continue;
             }
+            if pixels.into_iter().any(is_magenta) {
+                row[x] = draw_edge(pixels, &mut matches);
+                continue;
+            }
+            let (cell, drawn) = draw_cell(pixels, &mut matches);
+            row[x] = cell;
+            spread(&mut frame, at, pixels, drawn);
         }
     }
     grid
@@ -183,11 +188,34 @@ fn square([x, y]: [usize; 2]) -> [[usize; 2]; 4] {
     [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]]
 }
 
+/// A cell with transparent pixels: half of it, or all if there is no transparent half.
+fn draw_edge(pixels: [Rgb; 4], matches: &mut Matches) -> Cell {
+    let solid: Vec<Rgb> = pixels
+        .into_iter()
+        .filter(|&pixel| !is_magenta(pixel))
+        .collect();
+    let mean = mix(&solid);
+    let filled = pixels.map(|pixel| if is_magenta(pixel) { mean } else { pixel });
+    let [a, b, c, d] = pixels.map(is_magenta);
+    let glyph = match () {
+        () if a && b => 220,
+        () if c && d => 223,
+        () if a && c => 222,
+        () if b && d => 221,
+        () => return draw_cell(filled, matches).0,
+    };
+    Cell {
+        glyph,
+        fg: matches.find(mean).plain,
+        bg: MAGENTA,
+    }
+}
+
 /// Returns also what the pixels look like.
 fn draw_cell([a, b, c, d]: [Rgb; 4], matches: &mut Matches) -> (Cell, [Rgb; 4]) {
-    let dither = matches.find(mix([a, b, c, d])).dither;
+    let dither = matches.find(mix(&[a, b, c, d])).dither;
     let [left, right, top, bottom] =
-        [[a, c], [b, d], [a, b], [c, d]].map(|half| matches.find(mix(half)).plain);
+        [[a, c], [b, d], [a, b], [c, d]].map(|half| matches.find(mix(&half)).plain);
     let cell = |glyph, fg, bg| Cell {
         glyph: if fg == bg { 219 } else { glyph },
         fg,
@@ -232,7 +260,7 @@ fn spread(frame: &mut Picture, [x, y]: [usize; 2], pixels: [Rgb; 4], drawn: [Rgb
         [x, y + 4],
     ];
     for [x, y] in around.into_iter().flat_map(square) {
-        if let Some(old) = frame.get(x, y) {
+        if let Some(old) = frame.get(x, y).filter(|&old| !is_magenta(old)) {
             frame.set(x, y, color(add(linear(old), part)));
         }
     }

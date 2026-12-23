@@ -285,7 +285,11 @@ class Run:
             actions += ["cells"] * 3
         if editors:
             actions += ["draw"] * 8 + ["tool"] * 6 + ["glyph", "color", "color", "close"]
-            actions += ["copy", "paste", "paste", "navigate", "navigate"]
+            actions += ["copy", "paste", "navigate", "navigate"]
+            if editors[-1].tool == "select":
+                actions += ["draw"] * 6 + ["copy"] * 8
+            if editors[-1].clipboard:
+                actions += ["paste"] * 10
         action = dice.choice(actions)
         if action == "layer":
             i = dice.randrange(1, len(app.xp.layers))

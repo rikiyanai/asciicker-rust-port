@@ -67,10 +67,14 @@ pub fn find(picture: &Picture) -> Frames {
 
 /// The spot in the middle of a frame.
 fn cut(picture: &Picture, spot: &Spot, size: [usize; 2]) -> Picture {
-    let area = [spot.w, spot.h];
-    let part = picture.part([spot.x, spot.y], area, area);
     let mut frame = Picture::new(size, MAGENTA);
-    frame.center(&part);
+    let [left, top] = [(size[0] - spot.w) / 2, (size[1] - spot.h) / 2];
+    for y in 0..spot.h {
+        for x in 0..spot.w {
+            let color = picture.get(spot.x + x, spot.y + y).unwrap_or(MAGENTA);
+            frame.set(left + x, top + y, color);
+        }
+    }
     frame
 }
 

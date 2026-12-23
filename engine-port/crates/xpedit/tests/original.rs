@@ -4,6 +4,9 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use asciicker_editor::canvas::Rect;
 use asciicker_viewer::root;
@@ -22,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 /// The window is as large as the sheet needs; it matters only for the place of cell windows.
 const WINDOW: [i32; 2] = [120, 80];
+const THREADS: usize = 4;
 
 #[derive(Deserialize)]
 struct Run {
@@ -317,11 +321,19 @@ fn check(run: &Run) {
 fn does_what_the_original_did() {
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/edits.jsonl.gz");
     let lines = BufReader::new(GzDecoder::new(File::open(golden).expect("the reference"))).lines();
-    let mut count = 0;
-    for line in lines {
-        let run = serde_json::from_str(&line.expect("a line")).expect("a run");
-        check(&run);
-        count += 1;
-    }
-    assert_eq!(count, 213);
+    let lines = Mutex::new(lines);
+    let next = || lines.lock().expect("no other thread failed").next();
+    let count = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                while let Some(line) = next() {
+                    let run = serde_json::from_str(&line.expect("a line")).expect("a run");
+                    check(&run);
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    assert_eq!(count.into_inner(), 214);
 }
