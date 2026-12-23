@@ -6,7 +6,7 @@ description = "Asciicker game engine port from C++ to Rust using Bevy"
 build = "build.rs"
 
 [workspace]
-members = ["crates/sim"]
+members = ["crates/sim", "crates/viewer"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
