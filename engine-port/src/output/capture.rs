@@ -266,6 +266,7 @@ struct SizeJson {
     height: u32,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn visual_capture_system(
     state: Option<Res<State<GameState>>>,
     mut capture_state: ResMut<VisualCaptureState>,
@@ -333,6 +334,7 @@ pub fn visual_capture_system(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_frame_capture_metadata(
     capture_kind: &'static str,
     frame_index: u32,
@@ -770,7 +772,7 @@ fn summarize_shape_vector(
                 });
             }
         }
-        candidates.sort_by(|a, b| b.contrast.cmp(&a.contrast));
+        candidates.sort_by_key(|sample| std::cmp::Reverse(sample.contrast));
         colored_blank_samples = candidates.into_iter().take(24).collect();
     }
 

@@ -88,13 +88,9 @@ impl ActionState {
                     false
                 }
             }
-            ActionState::Stand => {
-                if anim.is_stand_complete() {
-                    *self = ActionState::None;
-                    true
-                } else {
-                    false
-                }
+            ActionState::Stand if anim.is_stand_complete() => {
+                *self = ActionState::None;
+                true
             }
             _ => false,
         }

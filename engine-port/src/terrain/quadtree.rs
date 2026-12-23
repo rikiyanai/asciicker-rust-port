@@ -381,6 +381,7 @@ where
 ///
 /// Traverses the quadtree, culling branches whose AABB does not intersect the ray.
 /// Callback returns Option<toi> for a hit on a patch.
+#[allow(clippy::too_many_arguments)]
 pub fn query_terrain_ray<F>(
     node: &QuadNode,
     level: i32,
@@ -450,8 +451,8 @@ where
             let mut current_max = max_dist;
 
             for (i, child) in children.iter().enumerate() {
-                if let Some(child_node) = child {
-                    if let Some(toi) = query_terrain_ray(
+                if let Some(child_node) = child
+                    && let Some(toi) = query_terrain_ray(
                         child_node,
                         level - 1,
                         child_offsets[i].0,
@@ -460,10 +461,10 @@ where
                         inv_dir,
                         current_max,
                         callback,
-                    ) {
-                        best_toi = Some(toi);
-                        current_max = toi;
-                    }
+                    )
+                {
+                    best_toi = Some(toi);
+                    current_max = toi;
                 }
             }
             best_toi

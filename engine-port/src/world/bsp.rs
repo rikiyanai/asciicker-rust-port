@@ -534,7 +534,6 @@ pub fn ray_intersects_bbox(
 pub fn query_bsp_ray<F>(
     node: &BspNode,
     origin: [f64; 3],
-    dir: [f64; 3],
     inv_dir: [f64; 3],
     max_dist: f64,
     callback: &mut F,
@@ -549,26 +548,24 @@ where
             split_plane,
             split_axis,
         } => {
-            if ray_intersects_bbox(bbox, origin, inv_dir, max_dist).is_none() {
-                return None;
-            }
+            ray_intersects_bbox(bbox, origin, inv_dir, max_dist)?;
 
             let axis = *split_axis as usize;
             let near = if origin[axis] < *split_plane { 0 } else { 1 };
             let far = 1 - near;
 
             // Recurse near child
-            if let Some(child) = &children[near] {
-                if let Some(hit) = query_bsp_ray(child, origin, dir, inv_dir, max_dist, callback) {
-                    return Some(hit);
-                }
+            if let Some(child) = &children[near]
+                && let Some(hit) = query_bsp_ray(child, origin, inv_dir, max_dist, callback)
+            {
+                return Some(hit);
             }
 
             // Recurse far child
-            if let Some(child) = &children[far] {
-                if let Some(hit) = query_bsp_ray(child, origin, dir, inv_dir, max_dist, callback) {
-                    return Some(hit);
-                }
+            if let Some(child) = &children[far]
+                && let Some(hit) = query_bsp_ray(child, origin, inv_dir, max_dist, callback)
+            {
+                return Some(hit);
             }
         }
 
@@ -577,18 +574,16 @@ where
             bbox,
             instances,
         } => {
-            if ray_intersects_bbox(bbox, origin, inv_dir, max_dist).is_none() {
-                return None;
-            }
+            ray_intersects_bbox(bbox, origin, inv_dir, max_dist)?;
 
             let mut best_hit: Option<(InstanceId, f64)> = None;
 
             // Check straddling instances
             for &id in instances {
-                if let Some(toi) = callback(id, max_dist) {
-                    if best_hit.is_none() || toi < best_hit.unwrap().1 {
-                        best_hit = Some((id, toi));
-                    }
+                if let Some(toi) = callback(id, max_dist)
+                    && (best_hit.is_none() || toi < best_hit.unwrap().1)
+                {
+                    best_hit = Some((id, toi));
                 }
             }
 
@@ -596,20 +591,16 @@ where
             // might have a closer hit. But we can limit max_dist.
             let mut current_max = best_hit.map(|h| h.1).unwrap_or(max_dist);
 
-            if let Some(c) = &children[0] {
-                if let Some((id, toi)) =
-                    query_bsp_ray(c, origin, dir, inv_dir, current_max, callback)
-                {
-                    best_hit = Some((id, toi));
-                    current_max = toi;
-                }
+            if let Some(c) = &children[0]
+                && let Some((id, toi)) = query_bsp_ray(c, origin, inv_dir, current_max, callback)
+            {
+                best_hit = Some((id, toi));
+                current_max = toi;
             }
-            if let Some(c) = &children[1] {
-                if let Some((id, toi)) =
-                    query_bsp_ray(c, origin, dir, inv_dir, current_max, callback)
-                {
-                    best_hit = Some((id, toi));
-                }
+            if let Some(c) = &children[1]
+                && let Some((id, toi)) = query_bsp_ray(c, origin, inv_dir, current_max, callback)
+            {
+                best_hit = Some((id, toi));
             }
 
             return best_hit;
@@ -618,9 +609,7 @@ where
         BspNode::Leaf {
             bbox, instances, ..
         } => {
-            if ray_intersects_bbox(bbox, origin, inv_dir, max_dist).is_none() {
-                return None;
-            }
+            ray_intersects_bbox(bbox, origin, inv_dir, max_dist)?;
 
             let mut best_hit: Option<(InstanceId, f64)> = None;
             let mut current_max = max_dist;
@@ -635,9 +624,7 @@ where
         }
 
         BspNode::Inst { bbox, instance, .. } => {
-            if ray_intersects_bbox(bbox, origin, inv_dir, max_dist).is_none() {
-                return None;
-            }
+            ray_intersects_bbox(bbox, origin, inv_dir, max_dist)?;
             if let Some(toi) = callback(*instance, max_dist) {
                 return Some((*instance, toi));
             }

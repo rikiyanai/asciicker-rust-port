@@ -251,21 +251,20 @@ impl RuntimeWorld {
         let mut current_max = max_dist;
 
         // 1. Query BSP tree
-        if let Some(ref root) = self.bsp_root {
-            if let Some((id, toi)) = query_bsp_ray(
+        if let Some(ref root) = self.bsp_root
+            && let Some((id, toi)) = query_bsp_ray(
                 root,
                 origin_arr,
-                [dir.x as f64, dir.y as f64, dir.z as f64],
                 inv_dir,
                 current_max as f64,
                 &mut |id, limit| {
                     self.ray_vs_instance(id, origin_f32, dir_f32, limit as f32, meshes)
                         .map(|t| t as f64)
                 },
-            ) {
-                best_hit = Some((toi as f32, id));
-                current_max = toi as f32;
-            }
+            )
+        {
+            best_hit = Some((toi as f32, id));
+            current_max = toi as f32;
         }
 
         // 2. Check flat list

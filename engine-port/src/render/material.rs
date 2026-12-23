@@ -175,7 +175,7 @@ pub fn create_auto_mat() -> [u8; AUTO_MAT_SIZE] {
     // remainder: MCV*x - 31*flo[x]
     let rem: [i32; 32] = core::array::from_fn(|x| MCV * x as i32 - 31 * flo[x]);
 
-    let glyph = [b' ', b'.', b'.', b':', b':', b'%'];
+    let glyph = *b" ..::%";
 
     let mcv_to_5 = |mcv: i32| -> i32 { (mcv * 5 + MCV / 2) / MCV };
 

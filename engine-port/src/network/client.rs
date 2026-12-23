@@ -14,12 +14,13 @@ pub struct LocalPlayer {
     pub entity: Entity,
 }
 
+/// Query filter for the character controlled on this machine.
+type LocalCharacter = (With<Character>, Without<NetworkPlayer>);
+
 /// Send local player's Transform as a PoseUpdate component update.
 ///
 /// P7-108 FIX: System returns () (no ? operator). Uses explicit matching.
-pub fn send_local_pose(
-    mut query: Query<(&Transform, &mut PoseUpdate), (With<Character>, Without<NetworkPlayer>)>,
-) {
+pub fn send_local_pose(mut query: Query<(&Transform, &mut PoseUpdate), LocalCharacter>) {
     for (transform, mut pose) in &mut query {
         // R19-006 FIX: Convert Vec3 -> [f32; 3]
         pose.pos = [

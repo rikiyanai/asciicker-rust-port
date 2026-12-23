@@ -19,20 +19,15 @@ use bevy_replicon_renet2::RepliconRenetPlugins;
 use protocol::PoseUpdate;
 
 /// Network operating mode.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum NetworkMode {
     /// No network transport. Singleplayer mode. Default.
+    #[default]
     Standalone,
     /// Listen for client connections on the given port.
     Server { port: u16 },
     /// Connect to a server at the given address.
     Client { addr: String },
-}
-
-impl Default for NetworkMode {
-    fn default() -> Self {
-        Self::Standalone
-    }
 }
 
 /// Network configuration resource.

@@ -56,6 +56,7 @@ pub fn resolve(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_with_debug(
     samples: &[Sample],
     dw: i32,
@@ -90,6 +91,7 @@ pub fn resolve_with_debug(
 }
 
 /// Resolve the cell rows starting at `first_row` that `output` holds.
+#[allow(clippy::too_many_arguments)]
 fn resolve_rows(
     samples: &[Sample],
     dw: i32,
@@ -456,6 +458,7 @@ struct OverlayResult {
 /// 1. low-elevation grid linecase (`0x04`)
 /// 2. terrain silhouette (`_` / `-`) for non-auto-mat terrain cells
 /// 3. high-priority wireframe linecase (`0x40`) overriding the above
+#[allow(clippy::too_many_arguments)]
 fn apply_post_overlays(
     cell: &mut ResolvedCell,
     samples: &[Sample],
@@ -496,7 +499,7 @@ fn apply_post_overlays(
         ];
         if silhouette_neighbors
             .iter()
-            .any(|sample| sample.is_none_or(|sample| is_clear(sample)))
+            .any(|sample| sample.is_none_or(is_clear))
         {
             return result;
         }

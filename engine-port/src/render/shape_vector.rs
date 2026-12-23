@@ -225,9 +225,7 @@ impl ShapeVectorAlphabetRegistry {
 }
 
 fn build_minimal_alphabet(default: &ShapeVectorAlphabetData) -> ShapeVectorAlphabetData {
-    let wanted: BTreeSet<u8> = [b' ', b'.', b':', b'-', b'=', b'+', b'*', b'#', b'%', b'@']
-        .into_iter()
-        .collect();
+    let wanted: BTreeSet<u8> = b" .:-=+*#%@".iter().copied().collect();
     let entries = default
         .entries
         .iter()
@@ -908,8 +906,8 @@ struct GlyphColorFit {
     ink_ink: f32,
     ink_paper: f32,
     paper_paper: f32,
-    /// `[(ink, paper)]` weights of the 3x3 texels from the cell's first sample.
-    texels: [[f32; 2]; 9],
+    /// `[y][x]`: ink and paper weights of the 3x3 texels from the cell's first sample.
+    texels: [[[f32; 2]; 3]; 3],
 }
 
 impl GlyphColorFit {
@@ -918,7 +916,7 @@ impl GlyphColorFit {
             ink_ink: 0.0,
             ink_paper: 0.0,
             paper_paper: 0.0,
-            texels: [[0.0; 2]; 9],
+            texels: [[[0.0; 2]; 3]; 3],
         };
         for gy in 0..RUNTIME_FONT_CHAR_HEIGHT {
             for gx in 0..RUNTIME_FONT_CHAR_WIDTH {
@@ -933,7 +931,7 @@ impl GlyphColorFit {
                 let (fx, fy) = (x.fract(), y.fract());
                 for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
                     for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
-                        let texel = &mut fit.texels[(y as usize + dy) * 3 + x as usize + dx];
+                        let texel = &mut fit.texels[y as usize + dy][x as usize + dx];
                         texel[0] += ink * wx * wy;
                         texel[1] += paper * wx * wy;
                     }
@@ -980,7 +978,7 @@ pub fn optimize_glyph_colors(
     let mut ink = [0.0f32; 3];
     let mut paper = [0.0f32; 3];
     let corner = (2 + 2 * cell_y) * frame.width as usize + 2 + 2 * cell_x;
-    for (row, weights) in fit.texels.chunks_exact(3).enumerate() {
+    for (row, weights) in fit.texels.iter().enumerate() {
         let colors = &frame.rgb[corner + row * frame.width as usize..][..3];
         for (color, [ink_weight, paper_weight]) in colors.iter().zip(weights) {
             for channel in 0..3 {

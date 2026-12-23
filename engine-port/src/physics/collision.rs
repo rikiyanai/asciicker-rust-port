@@ -73,22 +73,20 @@ pub fn check_collision(
     let dist = dot4(nrm, &col) + nrm[3];
     let mut contact = [0.0f32; 3];
 
-    let plane_t;
-
-    if dist > 0.0 {
+    let plane_t = if dist > 0.0 {
         // Normal hit: sphere in front of plane
-        plane_t = dist / vel_dot_nrm;
+        dist / vel_dot_nrm
     } else if dist > -1.0 {
         // Embedded case: sphere has slightly penetrated
         let pen = 1.0 + dist;
         contact[0] = col[0] - pen * nrm[0];
         contact[1] = col[1] - pen * nrm[1];
         contact[2] = col[2] - pen * nrm[2];
-        plane_t = 0.0;
+        0.0
     } else {
         // Deeply embedded (dist <= -1): ignore to prevent explosion
         return CollisionResult::Miss;
-    }
+    };
 
     // Contact point at plane_t (overwritten for embedded case above, but
     // re-computed here matching C++ flow where both branches set contact_pos)

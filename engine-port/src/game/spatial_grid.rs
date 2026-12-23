@@ -35,14 +35,14 @@ impl SpatialGrid {
 
     /// Remove an entity from its current cell.
     pub fn remove(&mut self, entity: Entity) {
-        if let Some(cell) = self.entity_cells.remove(&entity) {
-            if let Some(entities) = self.cells.get_mut(&cell) {
-                if let Some(pos) = entities.iter().position(|&e| e == entity) {
-                    entities.swap_remove(pos);
-                }
-                if entities.is_empty() {
-                    self.cells.remove(&cell);
-                }
+        if let Some(cell) = self.entity_cells.remove(&entity)
+            && let Some(entities) = self.cells.get_mut(&cell)
+        {
+            if let Some(pos) = entities.iter().position(|&e| e == entity) {
+                entities.swap_remove(pos);
+            }
+            if entities.is_empty() {
+                self.cells.remove(&cell);
             }
         }
     }

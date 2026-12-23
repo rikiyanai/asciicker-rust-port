@@ -153,10 +153,10 @@ pub fn collect_world_triangles(
     let nearby = world.query_sphere(center_f64, radius as f64);
 
     for inst in nearby {
-        if let RuntimeInstance::Mesh { mesh_id, tm, .. } = inst {
-            if let Some(mesh) = mesh_registry.loaded.get(mesh_id) {
-                collect_mesh_triangles(mesh, tm, center, mul_xy, mul_z, soup);
-            }
+        if let RuntimeInstance::Mesh { mesh_id, tm, .. } = inst
+            && let Some(mesh) = mesh_registry.loaded.get(mesh_id)
+        {
+            collect_mesh_triangles(mesh, tm, center, mul_xy, mul_z, soup);
         }
     }
 }

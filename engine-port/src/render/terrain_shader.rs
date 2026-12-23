@@ -121,6 +121,7 @@ const VISUAL_PER_HEIGHT: usize = VISUAL_CELLS / HEIGHT_CELLS;
 /// * `patch_x` - Patch X coordinate in patch-grid space
 /// * `patch_y` - Patch Y coordinate in patch-grid space
 /// * `camera` - Camera with view matrix and perspective parameters
+#[allow(clippy::too_many_arguments)]
 pub fn render_patch(
     buf: &mut [Sample],
     buf_w: i32,

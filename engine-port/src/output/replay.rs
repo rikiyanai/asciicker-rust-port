@@ -262,6 +262,7 @@ pub fn baseline_load_trace_system(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn baseline_apply_replay_system(
     state: Option<Res<State<GameState>>>,
     config: Res<ReplayHarnessConfig>,
@@ -371,6 +372,7 @@ pub fn baseline_apply_replay_system(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn baseline_capture_system(
     state: Option<Res<State<GameState>>>,
     config: Res<ReplayHarnessConfig>,

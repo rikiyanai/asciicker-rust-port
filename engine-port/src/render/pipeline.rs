@@ -214,6 +214,7 @@ fn is_shape_vector_semantic_gate_cell(resolve_cell: &AnsiCell) -> bool {
     resolve_cell.spare == 0xFE
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose_final_glyph(
     sample_buffer: &SampleBuffer,
     materials: &[crate::render::material::Material],
@@ -257,6 +258,7 @@ fn choose_final_glyph(
     (glyph, false, false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose_final_colors(
     frame: Option<&FrameSamples>,
     cell_x: usize,
