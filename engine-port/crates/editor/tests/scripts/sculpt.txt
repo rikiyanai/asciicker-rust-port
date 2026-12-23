@@ -1,0 +1,48 @@
+SAVE $OUT/start.a3d
+STAMP 60 60 20 0.3 0
+SAVE $OUT/gaussian.a3d
+STAMP 40.5 77.25 9.5 -0.45 1
+STAMP 80 30 33 0.5 1
+SAVE $OUT/square.a3d
+STAMP 100 100 40 0.4 2
+STAMP 20 20 40 -0.5 2
+SAVE $OUT/noise.a3d
+BLUR_TERRAIN 80 30 25 0.8
+SAVE $OUT/blur.a3d
+SHARPEN_TERRAIN 100 100 30 0.6
+SAVE $OUT/sharpen.a3d
+# Brushes of the panel: x y radius alpha shape, 1 to sculpt or 2 to smooth, limit and its height
+!stamp 64 64 50 0.4 0 1 1 42000
+!stamp 30 90 50 -0.4 1 1 1 39000
+!stamp 0 0 100 0.5 0 1 0 0
+!stamp 128 128 13.7 -0.5 2 1 0 0
+SAVE $OUT/limits.a3d
+!stamp 64 64 200 0.5 0 1 0 0
+!stamp 64 64 200 0.5 0 1 0 0
+!stamp 64 64 200 0.5 0 1 0 0
+!stamp 64 64 200 0.5 0 1 0 0
+!stamp 10 100 200 -0.5 0 1 0 0
+!stamp 10 100 200 -0.5 0 1 0 0
+!stamp 10 100 200 -0.5 0 1 0 0
+!stamp 10 100 200 -0.5 0 1 0 0
+SAVE $OUT/ends.a3d
+!stamp 64 64 4 1 0 2 0 0
+!stamp 128 64 60 0.9 0 2 0 0
+!stamp 128 0 31 -0.9 0 2 0 0
+SAVE $OUT/smooth_ends.a3d
+STAMP 60 60 0.5 0.3 0
+STAMP 60 60 20 0.8 0
+STAMP 60 60 20 0.3 3
+STAMP 60 60
+BLUR_TERRAIN 0 0 5 1.5
+SHARPEN_TERRAIN 0 0 500 0.5
+SET_TERRAIN_HEIGHT 12345
+SAVE $OUT/flat.a3d
+SET_TERRAIN_HEIGHT
+!raise 100 0 0
+STAMP 60 60 20 0.3 0
+!raise 1000 1 12500
+!raise -500 1 12500
+SAVE $OUT/raised.a3d
+!raise -20000 0 0
+SAVE $OUT/sunk.a3d

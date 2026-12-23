@@ -11,7 +11,7 @@ name = "asciicker"
 path = "src/main.rs"
 
 [workspace]
-members = ["crates/sim", "crates/script", "crates/viewer"]
+members = ["crates/editor", "crates/editor-window", "crates/script", "crates/sim", "crates/viewer", "crates/xpedit"]
 
 [features]
 # Enable for fast iterative development: `cargo run --features dev`
@@ -80,6 +80,16 @@ opt-level = 0
 # Otherwise scripts are too slow to test.
 [profile.dev.package.rquickjs-sys]
 opt-level = 3
+
+# They draw whole sheets pixel by pixel.
+[profile.dev.package.asciicker-xpedit]
+opt-level = 2
+
+[profile.dev.package.asciicker-viewer]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
 
 [profile.release]
 opt-level = 3

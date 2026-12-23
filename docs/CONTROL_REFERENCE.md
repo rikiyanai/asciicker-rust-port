@@ -10,7 +10,8 @@ work only while `Ctrl` and the left `Alt` are held. The sections below name just
 
 ## Normal Gameplay
 
-The bindings are those of the Classic CP437 runtime. Input turns all of them into actions
+The bindings are those of the Classic CP437 runtime, except that `R` attacks instead of
+`Enter`, which only the menus and the talk box use. Input turns all of them into actions
 (`engine-port/src/input/`).
 
 ### Keyboard
@@ -22,7 +23,7 @@ The bindings are those of the Classic CP437 runtime. Input turns all of them int
 | `Q` `F1` `Page Up` `Delete` | turn left |
 | `E` `F2` `Page Down` `Insert` | turn right |
 | `Space` | jump |
-| `Enter` | attack |
+| `R` | attack; pressed too early, it follows as soon as the weapon is ready |
 | `F` | fly, on servers that allow it (`ASCIICKER_DEBUG_FLY_MODE=1`); `2` and `X` then go up and down |
 | `V` `F4` | first person; `T` `G` `H` `L` or the mouse look around |
 | `1` to `9` | take an item from the pickup strip |
@@ -51,7 +52,7 @@ The bindings are those of the Classic CP437 runtime. Input turns all of them int
 - A second finger on the world: jump.
 - Press on the player: talk. Double click on the player: place the held item.
 - Upper corners: inventory and menu.
-- While a weapon is equipped, attacks repeat by themselves, and items in reach are
+- While a weapon is equipped, it swings by itself at anybody in reach, and items in reach are
   picked up by themselves. Both can be turned off (`InputSettings`).
 
 ### Gamepad

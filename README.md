@@ -48,6 +48,7 @@ asciicker launcher             choose from a text menu
 asciicker numabe               walk through the Numabe town
 asciicker editor               map editor of the town
 asciicker check                check the installation
+asciiid [MAP.a3d]              map editor
 ```
 
 `asciicker --help` lists all options. With `--term` the game runs in the terminal instead of a
@@ -63,6 +64,9 @@ Windows, lets you hold several keys. Ctrl+C quits.
 
 Characters are 12 pixels wide unless `ASCIICKER_CELL_PX` says otherwise (4 to 40). `legacy`
 chooses the size that gives about 120x75 of them.
+
+`asciiid` edits every map of the game and can run the game in a panel. Scripts control it with
+`--batch`, `--mcp` or `--cdp PORT`; `asciiid --help` lists the commands.
 
 ## Scripts
 
@@ -121,6 +125,25 @@ used directly. The renderer `classic_cp437` chooses characters as the C++ runtim
 ```bash
 cargo test --manifest-path engine-port/Cargo.toml
 ```
+
+## Sprite editor
+
+`xp_sprite_editor [FILE.xp]` edits the sheets in `assets/sprites` cell by cell. The game starts it from its main menu. It is a
+port of the Python program `xp_tool.py` and needs no Bevy:
+
+```bash
+cargo run --release -p asciicker-xpedit -- assets/sprites/player-0000.xp
+```
+
+- A double click on the sheet opens a frame in the cell window, with paint (P), half block, dropper (D), select (S), eraser (E)
+  and replace. The buttons there go through angles and frames.
+- Ctrl+S saves, Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+C and Ctrl+V copy and paste cells, Ctrl+R rotates a selection.
+- The layers that hold the metadata of a reviewed sheet are locked until "Unlock metadata".
+- Import PNG makes a sheet of an image. It is not saved until you save it.
+- Other programs can ask for state, frames and reload with one JSON object on 127.0.0.1:9877.
+
+`cargo test -p asciicker-xpedit` repeats recorded edits of the Python program on every sheet and compares the cells and
+pictures. `crates/xpedit/scripts` records them again.
 
 ## Sprite viewers
 
