@@ -18,10 +18,9 @@ use replay::{
     baseline_orbit_trigger_system, baseline_variant_overlay_system,
 };
 
-use crate::game::weather::weather_composite_system;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
-use crate::render::pipeline::render_pipeline_system;
+use crate::ui::UiSet;
 
 /// Plugin that sets up the ASCII output pipeline.
 ///
@@ -76,15 +75,9 @@ impl Plugin for AsciiOutputPlugin {
         );
         app.add_systems(
             PostUpdate,
-            (
-                baseline_variant_overlay_system
-                    .after(render_pipeline_system)
-                    .after(weather_composite_system),
-                baseline_capture_system
-                    .after(baseline_variant_overlay_system)
-                    .after(render_pipeline_system)
-                    .after(weather_composite_system),
-            ),
+            (baseline_variant_overlay_system, baseline_capture_system)
+                .chain()
+                .after(UiSet::Present),
         );
         #[cfg(feature = "test_pattern")]
         app.add_systems(

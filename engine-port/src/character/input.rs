@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 use crate::physics::PhysicsIO;
 use crate::render::camera::GameCamera;
+use crate::system_sets::debug_keys_enabled;
 
 use super::equipment::{Shield, SpriteReq};
 use super::state_machine::{ActionState, Character};
@@ -23,7 +24,7 @@ use super::state_machine::{ActionState, Character};
 /// - Shift: half speed (multiply forces by 0.5)
 /// - Q/E: yaw torque (through PhysicsIO.torque, NOT camera.yaw directly)
 /// - Space (just_pressed): jump flag
-/// - F (just_pressed): block (requires shield)
+/// - Ctrl+Alt+F: block (requires shield)
 ///
 /// # R19-M06 NOTE
 /// C++ applies yaw damping TWICE per physics step (intentional double-damping).
@@ -103,9 +104,9 @@ pub fn accumulate_player_input(
         physics_io.jump = false;
     }
 
-    // Block: F key when shield equipped (checked via player query)
-    // R16-F197: Equipment guard rejects input if no shield
-    if keyboard.just_pressed(KeyCode::KeyF) {
+    // Block: with a shield only. A debug key, since C++ has no such action.
+    let released = keyboard.just_released(KeyCode::KeyF);
+    if keyboard.just_pressed(KeyCode::KeyF) && debug_keys_enabled(Some(keyboard)) {
         for (mut action_state, sprite_req) in &mut query {
             if sprite_req.shield != Shield::None {
                 action_state.try_transition(ActionState::Block);
@@ -114,7 +115,7 @@ pub fn accumulate_player_input(
     }
 
     // Block release: stop blocking when F is released
-    if keyboard.just_released(KeyCode::KeyF) {
+    if released {
         for (mut action_state, _sprite_req) in &mut query {
             if *action_state == ActionState::Block {
                 action_state.try_transition(ActionState::None);
@@ -320,6 +321,8 @@ mod tests {
                 .world_mut()
                 .get_resource_mut::<ButtonInput<KeyCode>>()
                 .unwrap();
+            input.press(KeyCode::ControlLeft);
+            input.press(KeyCode::AltLeft);
             input.press(KeyCode::KeyF);
         }
         app.update();
@@ -329,7 +332,7 @@ mod tests {
         assert_eq!(
             action,
             ActionState::Block,
-            "F with shield should transition to Block"
+            "Ctrl+Alt+F with shield should transition to Block"
         );
     }
 
@@ -350,6 +353,8 @@ mod tests {
                 .world_mut()
                 .get_resource_mut::<ButtonInput<KeyCode>>()
                 .unwrap();
+            input.press(KeyCode::ControlLeft);
+            input.press(KeyCode::AltLeft);
             input.press(KeyCode::KeyF);
         }
         app.update();
@@ -358,7 +363,7 @@ mod tests {
         assert_eq!(
             action,
             ActionState::None,
-            "F without shield should stay None"
+            "Ctrl+Alt+F without shield should stay None"
         );
     }
 

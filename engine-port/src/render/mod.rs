@@ -3,7 +3,6 @@ pub mod camera;
 pub mod config;
 pub mod debug_cells;
 pub mod effects;
-pub mod font;
 pub mod glyph_coverage;
 pub mod material;
 pub mod math;
@@ -32,7 +31,6 @@ use assembly::{
 use camera::{GameCamera, camera_input_system, camera_update_system, has_characters};
 use config::RenderConfig;
 use debug_cells::RenderDebugGrid;
-use font::Font1;
 use pipeline::{PipelineTiming, camera_terrain_init_system, render_pipeline_system};
 use sample_buffer::SampleBuffer;
 use shape_vector::{
@@ -42,7 +40,7 @@ use shape_vector::{
 use sprite_atlas::SpriteRegistry;
 use sprite_blit::SpriteQueue;
 
-use crate::system_sets::RenderSet;
+use crate::system_sets::{RenderSet, debug_keys_enabled};
 
 /// The 6-stage CPU rasterization pipeline, matching the C++ render loop.
 ///
@@ -98,7 +96,6 @@ impl Plugin for CpuRasterizerPlugin {
             .init_resource::<SpriteQueue>()
             .init_resource::<SpriteRegistry>()
             .init_resource::<RenderDebugGrid>()
-            .init_resource::<Font1>()
             .init_resource::<ShapeVectorConfig>()
             .init_resource::<ShapeVectorAlphabetRegistry>()
             .init_resource::<ShapeVectorFrameStats>()
@@ -117,7 +114,7 @@ impl Plugin for CpuRasterizerPlugin {
             (
                 camera_input_system.run_if(not(has_characters)),
                 camera_update_system,
-                shape_vector_tuning_input_system,
+                shape_vector_tuning_input_system.run_if(debug_keys_enabled),
                 a3d_assembly_system.run_if(|assembly: Res<AssemblyState>| !assembly.assembled),
                 poll_akm_meshes,
                 poll_sprites,
@@ -152,7 +149,7 @@ impl Plugin for CpuRasterizerPlugin {
 
         info!("CpuRasterizerPlugin registered (with pipeline, assembly, sprites)");
         info!(
-            "Shape-vector tuning controls: F12 mode, F6 alphabet, [] threshold, 7/8 adaptive boost, 9/0 fallback threshold, ;' global crunch, ,./ directional crunch, -= sampling quality, F7 global toggle, F8 directional toggle, F10 structural fallback, F11 adaptive threshold, \\\\ reset"
+            "Shape-vector tuning controls, with Ctrl and the left Alt key: F12 mode, F6 alphabet, [] threshold, 7/8 adaptive boost, 9/0 fallback threshold, ;' global crunch, ,./ directional crunch, -= sampling quality, F7 global toggle, F8 directional toggle, F10 structural fallback, F11 adaptive threshold, \\\\ reset"
         );
     }
 }

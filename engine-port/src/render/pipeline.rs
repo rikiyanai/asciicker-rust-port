@@ -39,6 +39,7 @@ use crate::render::sprite_blit::{
 use crate::render::types::AnsiCell;
 use crate::render::water;
 use crate::terrain::RuntimeTerrain;
+use crate::ui::UiCells;
 use crate::world::RuntimeWorld;
 use crate::world::instance::{Bbox, RuntimeInstance};
 
@@ -474,7 +475,7 @@ pub fn render_pipeline_system(
     mesh_registry: Res<MeshRegistry>,
     mut config: ResMut<RenderConfig>,
     mut sample_buffer: ResMut<SampleBuffer>,
-    mut cell_grid: ResMut<AsciiCellGrid>,
+    output: OutputParams,
     mut sprites: SpriteParams,
     mut timing: ResMut<PipelineTiming>,
     water_config: Res<WaterConfig>,
@@ -485,6 +486,10 @@ pub fn render_pipeline_system(
     mut debug_grid: ResMut<RenderDebugGrid>,
 ) {
     let frame_start = Instant::now();
+    let OutputParams {
+        grid: mut cell_grid,
+        ui,
+    } = output;
 
     // STEP 1: Sync RenderConfig with AsciiCellGrid on window resize.
     // handle_window_resize (output/mod.rs) updates AsciiCellGrid but not RenderConfig.
@@ -955,9 +960,20 @@ pub fn render_pipeline_system(
             cell_grid.bg_colors[i] = rgba(cell.bk);
             debug_grid.cells[i].final_glyph = cell.gl as u16;
         }
+        if let Some(mut ui) = ui {
+            ui.load_world(config.ascii_width, resolve_buf);
+        }
     }
     timing.sprite_us = t6.elapsed().as_micros() as u64;
     timing.total_us = frame_start.elapsed().as_micros() as u64;
+}
+
+/// Where the picture goes.
+#[derive(SystemParam)]
+pub struct OutputParams<'w> {
+    grid: ResMut<'w, AsciiCellGrid>,
+    /// The same picture as palette cells, for the interface to draw on.
+    ui: Option<ResMut<'w, UiCells>>,
 }
 
 /// The sprites to draw and the data they need.

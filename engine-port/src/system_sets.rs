@@ -16,6 +16,15 @@ pub enum RenderSet {
     WaterTime,
 }
 
+/// Run condition of the debug and tuning keys: Ctrl and the left Alt key are held. The
+/// right one does not count, because with Ctrl it is AltGr, which types characters.
+pub fn debug_keys_enabled(keys: Option<Res<ButtonInput<KeyCode>>>) -> bool {
+    keys.is_some_and(|keys| {
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+            && keys.pressed(KeyCode::AltLeft)
+    })
+}
+
 /// Character system sets.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CharacterSet {

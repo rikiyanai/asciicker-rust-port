@@ -1,4 +1,4 @@
-//! Game state machine: Loading/Playing/Paused FSM using Bevy States.
+//! Game state machine: MainMenu/Loading/Playing FSM using Bevy States.
 //!
 //! Maps to the C++ mainmenu.cpp loading FSM (3 stages: init, terrain_patches,
 //! world_rebuild, done). Bevy's `States` derive provides OnEnter/OnExit
@@ -6,10 +6,9 @@
 
 use bevy::prelude::*;
 
-use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::assembly::AssemblyState;
-use crate::render::font::{Font1, FontSkin};
 use crate::terrain::RuntimeTerrain;
+use crate::ui::{Font1, FontSkin, UiCells};
 
 // ---------------------------------------------------------------------------
 // GameState
@@ -20,8 +19,7 @@ use crate::terrain::RuntimeTerrain;
 /// Bevy's `States` derive enables `in_state(GameState::Playing)` run conditions
 /// and `OnEnter`/`OnExit` schedules for each variant.
 ///
-/// Flow: MainMenu -> Loading -> Playing <-> Paused
-///       Any state + Escape -> MainMenu (fallback for stuck states like Dead)
+/// Flow: MainMenu -> Loading -> Playing
 #[derive(States, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum GameState {
     /// Startup state: main menu is displayed, gameplay systems are idle.
@@ -31,8 +29,6 @@ pub enum GameState {
     Loading,
     /// Active gameplay: all systems running.
     Playing,
-    /// Gameplay paused: physics/character frozen, render still active.
-    Paused,
 }
 
 // ---------------------------------------------------------------------------
@@ -126,77 +122,26 @@ pub fn on_enter_playing() {
     info!("Entering Playing state: all gameplay systems active");
 }
 
-/// Toggle between Playing and Paused on Escape key.
-///
-/// P7-050 FIX: Reads current state to toggle correctly.
-/// R19-005 FIX: Escape from any non-Playing/Paused state returns to MainMenu
-/// (prevents being stuck in a state with no exit, e.g., after character death).
-pub fn toggle_pause(
-    state: Res<State<GameState>>,
-    mut next_state: ResMut<NextState<GameState>>,
-    keys: Res<ButtonInput<KeyCode>>,
-) {
-    if keys.just_pressed(KeyCode::Escape) {
-        match state.get() {
-            GameState::Playing => {
-                next_state.set(GameState::Paused);
-                info!("Pausing game");
-            }
-            GameState::Paused => {
-                next_state.set(GameState::Playing);
-                info!("Resuming game");
-            }
-            // R19-005: Allow escape to return to MainMenu from any other state
-            // (prevents being stuck — e.g., after death before respawn is implemented)
-            _ => {
-                next_state.set(GameState::MainMenu);
-                info!("Returning to MainMenu from {:?}", state.get());
-            }
-        }
-    }
-}
-
-/// Render a loading screen to AsciiCellGrid during Loading state.
-///
-/// R19-003 FIX: Without this, the player sees a blank/frozen screen between
-/// pressing "Start Game" and entering gameplay (render_pipeline_system is gated
-/// on Playing, render_menu is gated on MainMenu — nothing renders during Loading).
+/// Draw the loading screen: "LOADING" and what is being loaded.
 pub fn render_loading_screen(
-    grid: Option<ResMut<AsciiCellGrid>>,
+    mut cells: ResMut<UiCells>,
     progress: Option<Res<LoadingProgress>>,
-    font: Option<Res<Font1>>,
+    font: Res<Font1>,
 ) {
-    let Some(mut grid) = grid else { return };
     let Some(progress) = progress else { return };
-    let fallback_font = Font1::default();
-    let font = font.as_deref().unwrap_or(&fallback_font);
-
-    let w = grid.width as usize;
-    let h = grid.height as usize;
-
-    // Clear the grid
-    for i in 0..(w * h) {
-        grid.char_indices[i] = b' ' as u16;
-        grid.fg_colors[i] = [0, 0, 0, 255];
-        grid.bg_colors[i] = [0, 0, 0, 255];
-    }
-
-    // Center "LOADING..." text through Font1.
-    let text = "LOADING...";
-    let row = h / 2;
-    font.paint_centered(&mut grid, row as u32, text, FontSkin::Grey);
-
-    // Progress indicator below loading text: show stage number
-    let stage_text: &[u8] = match progress.stage {
-        3 => b"Initializing...",
-        2 => b"Loading terrain...",
-        1 => b"Building world...",
-        0 => b"Ready!",
-        _ => b"Loading...",
+    let stage = match progress.stage {
+        3 => "STARTING",
+        2 => "TERRAIN",
+        1 => "WORLD",
+        _ => "READY",
     };
-    let stage_text = std::str::from_utf8(stage_text).unwrap_or("Loading...");
-    let stage_row = row + 2;
-    font.paint_centered(&mut grid, stage_row as u32, stage_text, FontSkin::Grey);
+    for (text, y, skin) in [
+        ("LOADING", cells.height() / 2, FontSkin::Pink),
+        (stage, cells.height() / 2 - 6, FontSkin::Grey),
+    ] {
+        let x = (cells.width() - Font1::size(text)[0]) / 2;
+        font.paint(&mut cells, x, y, text, skin);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -238,13 +183,7 @@ mod tests {
 
     #[test]
     fn test_game_state_variants() {
-        // Verify all 4 states are distinct
-        let states = [
-            GameState::MainMenu,
-            GameState::Loading,
-            GameState::Playing,
-            GameState::Paused,
-        ];
+        let states = [GameState::MainMenu, GameState::Loading, GameState::Playing];
         for i in 0..states.len() {
             for j in (i + 1)..states.len() {
                 assert_ne!(states[i], states[j]);
@@ -257,39 +196,5 @@ mod tests {
         let state = GameState::Playing;
         let copy = state; // Copy
         assert_eq!(state, copy); // Both still valid
-    }
-
-    #[test]
-    fn test_loading_screen_writes_to_grid() {
-        let mut grid = AsciiCellGrid::new(80, 24);
-        let progress = LoadingProgress::default();
-
-        // Simulate render_loading_screen logic
-        let w = grid.width as usize;
-        let h = grid.height as usize;
-
-        // Clear
-        for i in 0..(w * h) {
-            grid.char_indices[i] = b' ' as u16;
-        }
-
-        // Write loading text
-        let text = b"LOADING...";
-        let start_col = w.saturating_sub(text.len()) / 2;
-        let row = h / 2;
-        for (i, &ch) in text.iter().enumerate() {
-            let idx = row * w + start_col + i;
-            grid.char_indices[idx] = ch as u16;
-        }
-
-        // Verify loading text was written
-        let check_idx = row * w + start_col;
-        assert_eq!(grid.char_indices[check_idx], b'L' as u16);
-        assert_eq!(grid.char_indices[check_idx + 1], b'O' as u16);
-
-        // Verify stage text
-        let stage_text = b"Initializing...";
-        assert_eq!(progress.stage, 3); // Matches "Initializing..." branch
-        let _ = stage_text; // Just verify stage is 3 for the branch
     }
 }

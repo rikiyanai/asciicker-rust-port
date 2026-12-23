@@ -96,8 +96,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Networking
 
-- [x] **NET-01**: Basic client-server multiplayer (entity replication, position sync)
-- [x] **NET-02**: Binary protocol compatible with or inspired by C++ WebSocket protocol
+- [ ] **NET-01**: Basic client-server multiplayer (entity replication, position sync) -- NOT DONE: the running game never opened a connection
+- [ ] **NET-02**: Binary protocol compatible with or inspired by C++ WebSocket protocol
 
 ### Game Systems
 
@@ -118,6 +118,8 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **VIS-01**: Alex Harri 6D shape-vector glyph matching integrated at RESOLVE stage (phased: auto_mat first, then 2D, then 6D)
 - [x] **VIS-02**: Golden-file comparison of AnsiCell output against C++ reference (<1% cell difference threshold) -- `engine-port/tests/runtime_parity.rs`, at most 18 of 32,400 cells differ per frame. Needs the untracked meshes: run `engine-port/scripts/fetch_assets.sh`
 - [x] **VIS-03**: Font system with CP437 glyphs (3 skins: grey, gold, pink)
+
+> The requirements from here to the end of NPC Scripting describe the old phases 8 to 13. The scope that counts is [docs/PARITY.md](../docs/PARITY.md): everything the Classic runtime does.
 
 ### NPC AI and Combat
 
@@ -262,8 +264,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CHAR-FIX-01 | Phase 7.1 | Complete |
 | AUD-01 | Phase 7 | Complete |
 | AUD-02 | Phase 7 | Complete |
-| NET-01 | Phase 7 | Complete |
-| NET-02 | Phase 7 | Complete |
+| NET-01 | Phase 8 | Pending |
+| NET-02 | Phase 8 | Pending |
 | GAME-01 | Phase 7 | Complete |
 | GAME-02 | Phase 7 | Complete |
 | GAME-03 | Phase 7 | Complete |
