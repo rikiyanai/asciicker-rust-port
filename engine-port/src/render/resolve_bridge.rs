@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn test_resolve_to_grid_clear_cells() {
-        // R16-F189 FIX: Clear buffer produces space + sky blue cells
+        // R16-F189 FIX: Clear buffer produces dithered sky blue cells
         let buf = SampleBuffer::new(4, 4);
         let materials = test_materials();
         let mut grid = AsciiCellGrid::new(4, 4);
@@ -280,8 +280,8 @@ mod tests {
         // Sky blue: palette 104 → RGB via bridge pal_to_rgb table
         for i in 0..grid.cells_count() {
             assert_eq!(
-                grid.char_indices[i], 32,
-                "Clear cell should have space glyph (32), got {}",
+                grid.char_indices[i], b'.' as u16,
+                "Clear cell should have the C++ sky dither glyph, got {}",
                 grid.char_indices[i]
             );
             // Sky color should be non-black (blue-ish)

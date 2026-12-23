@@ -13,10 +13,9 @@
 use super::debug_cells::{RenderDebugCell, debug_flags};
 use super::material::{AUTO_MAT, Material};
 use super::parallel::par_rows2;
-use super::quantize::{rgb2pal, rgb555_to_rgb888};
+use super::quantize::rgb555_to_rgb888;
 use super::sample_buffer::{Sample, spare_bits};
 use super::types::AnsiCell;
-use crate::render::resolve_bridge::XTERM_256_PALETTE;
 
 const ANSI_CELL_SEMANTIC_GATED: u8 = 0xFE;
 const ANSI_CELL_SELECTOR_ELIGIBLE: u8 = 0xFF;
@@ -110,10 +109,6 @@ fn resolve_rows(
         debug_assert_eq!(debug_output.len(), output.len());
     }
 
-    // Precompute sky palette index (C++ render.cpp:2884 clear color)
-    // Sky blue: RGB555(12,12,27) → RGB888(100,100,220)
-    let sky_pal = rgb2pal([100, 100, 220]);
-
     for cy in first_row..end_row {
         for cx in 0..ascii_w {
             let out_idx = ((cy - first_row) * ascii_w + cx) as usize;
@@ -150,30 +145,7 @@ fn resolve_rows(
                     .iter()
                     .all(|s| !is_clear(s) && s.height < water_z);
 
-            // Check if all 4 samples are clear — sky color
-            if is_clear(s00) && is_clear(s10) && is_clear(s01) && is_clear(s11) {
-                output[out_idx] = AnsiCell {
-                    fg: sky_pal,
-                    bk: sky_pal,
-                    gl: b' ',
-                    spare: 0,
-                };
-                if let Some(debug_output) = debug_output.as_deref_mut() {
-                    debug_output[out_idx] = RenderDebugCell {
-                        flags: debug_flags::CLEAR,
-                        sample_spares: [s00.spare, s10.spare, s01.spare, s11.spare],
-                        sample_heights: [s00.height, s10.height, s01.height, s11.height],
-                        dominant_visual: s00.visual,
-                        shape_distance: 0.0,
-                        resolve_glyph: b' ' as u16,
-                        final_glyph: b' ' as u16,
-                    };
-                }
-                continue;
-            }
-
-            // Average height (ignoring clear samples) — used for future shadow/reflection
-            let (_avg_height, _height_count) = average_height(s00, s10, s01, s11);
+            let all_clear = [s00, s10, s01, s11].iter().all(|s| is_clear(s));
 
             // Sum of all 4 diffuse values (C++ render.cpp:3449 keeps individual dif[4])
             let diffuse_sum =
@@ -185,11 +157,6 @@ fn resolve_rows(
             // Dominant visual: first non-clear sample's visual
             let dominant = dominant_sample(s00, s10, s01, s11);
 
-            // Determine if reflection (spare & PARITY_MASK == REFLECTION and not mesh)
-            let is_reflection = (combined_spare & spare_bits::PARITY_MASK)
-                == spare_bits::REFLECTION
-                && (combined_spare & spare_bits::MESH_FLAG) == 0;
-
             let mixed_reflection_terrain = has_reflection && has_normal_terrain && !any_mesh;
 
             let ctx = MaterialResolveCtx {
@@ -200,13 +167,16 @@ fn resolve_rows(
                 materials,
             };
 
-            let use_auto_mat = any_mesh || mixed_reflection_terrain;
+            // Clear samples carry the sky color and MESH_FLAG, so as in C++ they are
+            // blended like a mesh: at shores, on the horizon and on open water.
+            let has_visual = [s00, s10, s01, s11].iter().any(|s| s.is_mesh());
+            let use_auto_mat = has_visual || mixed_reflection_terrain;
 
             let mut cell = if use_auto_mat {
                 resolve_auto_mat_cell([s00, s10, s01, s11], &ctx)
             } else {
                 // Material path: shade table lookup (uses C++ sum-based rounding)
-                resolve_material(dominant.visual, diffuse_sum, &ctx, is_reflection)
+                resolve_material([s00, s10, s01, s11], diffuse_sum, &ctx)
             };
 
             let elevation = compute_elevation(ctx.samples, ctx.dw, ctx.sx, ctx.sy);
@@ -222,7 +192,8 @@ fn resolve_rows(
                 use_auto_mat,
             );
 
-            let semantic_gate = overlay.grid
+            let semantic_gate = all_clear
+                || overlay.grid
                 || overlay.linecase
                 || overlay.silhouette
                 || matches!(cell.gl, 0xDE | 0xDF)
@@ -241,6 +212,9 @@ fn resolve_rows(
             };
             if let Some(debug_output) = debug_output.as_deref_mut() {
                 let mut flags = 0u32;
+                if all_clear {
+                    flags |= debug_flags::CLEAR;
+                }
                 if any_mesh {
                     flags |= debug_flags::MESH_PATH;
                 }
@@ -285,82 +259,61 @@ fn resolve_rows(
     }
 }
 
+/// Pick two colors and a glyph for a cell from the colors of its four samples.
+///
+/// Port of the C++ auto-material compositor (render_resolve.cpp).
 fn resolve_auto_mat_cell(samples_2x2: [&Sample; 4], ctx: &MaterialResolveCtx<'_>) -> ResolvedCell {
     let elevation = compute_elevation(ctx.samples, ctx.dw, ctx.sx, ctx.sy);
-    let mut sample_rgbs = [SampleRgb::default(); 4];
-    let mut bg_sum = [0u32; 3];
-    let mut count = 0u32;
+    let rgb = samples_2x2.map(|sample| {
+        sample_background_rgb(sample, ctx.materials, elevation)
+            .unwrap_or_default()
+            .map(i32::from)
+    });
+    // All sums below weigh four samples, the scale `auto_mat_idx` expects.
+    let pair = |a: usize, b: usize| -> [i32; 3] {
+        std::array::from_fn(|channel| 2 * (rgb[a][channel] + rgb[b][channel]))
+    };
+    let error = |sum: [i32; 3], samples: [usize; 2]| -> i32 {
+        samples
+            .iter()
+            .flat_map(|&i| (0..3).map(move |channel| (i, channel)))
+            .map(|(i, channel)| (sum[channel] - 4 * rgb[i][channel]).abs())
+            .sum()
+    };
+    let (row0, row1) = (pair(0, 1), pair(2, 3));
+    let (left, right) = (pair(0, 2), pair(1, 3));
+    let err_h = error(row0, [0, 1]) + error(row1, [2, 3]);
+    let err_v = error(left, [0, 2]) + error(right, [1, 3]);
 
-    for (idx, sample) in samples_2x2.iter().enumerate() {
-        if is_clear(sample) {
-            continue;
-        }
-        let Some(rgb) = sample_auto_mat_rgb(sample, ctx.materials, elevation) else {
-            continue;
-        };
-        sample_rgbs[idx] = SampleRgb { rgb, valid: true };
-        bg_sum[0] += rgb[0] as u32;
-        bg_sum[1] += rgb[1] as u32;
-        bg_sum[2] += rgb[2] as u32;
-        count += 1;
-    }
-
-    if count == 0 {
-        return ResolvedCell {
-            fg: 0,
-            bk: 0,
-            gl: b'?',
-        };
-    }
-
-    let top = average_partition(&sample_rgbs, &[0, 1]);
-    let bottom = average_partition(&sample_rgbs, &[2, 3]);
-    let left = average_partition(&sample_rgbs, &[0, 2]);
-    let right = average_partition(&sample_rgbs, &[1, 3]);
-    let err_h = partition_error(&sample_rgbs, &[0, 1], top)
-        + partition_error(&sample_rgbs, &[2, 3], bottom);
-    let err_v = partition_error(&sample_rgbs, &[0, 2], left)
-        + partition_error(&sample_rgbs, &[1, 3], right);
-
-    if err_h * 1000 < err_v * 999 {
-        let split_idx_top = auto_mat_split_idx(top);
-        let split_idx_bottom = auto_mat_split_idx(bottom);
-        let cell = ResolvedCell {
-            gl: 0xDF,
-            bk: AUTO_MAT[split_idx_bottom],
-            fg: AUTO_MAT[split_idx_top],
-        };
-        if cell.bk != cell.fg {
-            return cell;
-        }
-    }
-    if err_v * 1000 < err_h * 999 {
-        let split_idx_left = auto_mat_split_idx(left);
-        let split_idx_right = auto_mat_split_idx(right);
-        let cell = ResolvedCell {
-            gl: 0xDE,
-            bk: AUTO_MAT[split_idx_left],
-            fg: AUTO_MAT[split_idx_right],
-        };
-        if cell.bk != cell.fg {
-            return cell;
+    // A clear split is drawn with a half block. Row 0 is the lower one (y-up).
+    let split = if err_h * 1000 < err_v * 999 {
+        Some((0xDF, row0, row1))
+    } else if err_v * 1000 < err_h * 999 {
+        Some((0xDE, left, right))
+    } else {
+        None
+    };
+    if let Some((gl, back, front)) = split {
+        let bk = AUTO_MAT[auto_mat_idx(back, 20)];
+        let fg = AUTO_MAT[auto_mat_idx(front, 20)];
+        if bk != fg {
+            return ResolvedCell { fg, bk, gl };
         }
     }
 
-    let avg = [
-        (bg_sum[0] / count) as u8,
-        (bg_sum[1] / count) as u8,
-        (bg_sum[2] / count) as u8,
-    ];
-    let avg_idx = auto_mat_average_idx(avg);
-    let bg = AUTO_MAT[avg_idx];
-    let fg = AUTO_MAT[avg_idx + 1];
-    let dither_glyph = AUTO_MAT[avg_idx + 2];
+    let sum = std::array::from_fn(|channel| rgb.iter().map(|c| c[channel]).sum());
+    let idx = auto_mat_idx(sum, 0);
     ResolvedCell {
-        fg,
-        bk: bg,
-        gl: dither_glyph,
+        bk: AUTO_MAT[idx],
+        fg: AUTO_MAT[idx + 1],
+        gl: AUTO_MAT[idx + 2],
     }
+}
+
+/// `AUTO_MAT` offset for a color summed over four samples (0..=1020 per channel).
+fn auto_mat_idx(sum: [i32; 3], bias: i32) -> usize {
+    let [r, g, b] = sum.map(|channel| ((channel + bias) / 33) as usize);
+    3 * (r + 32 * g + 32 * 32 * b)
 }
 
 /// Check if a sample is at clear height (sky).
@@ -369,26 +322,6 @@ fn is_clear(s: &Sample) -> bool {
     s.height == Sample::CLEAR_HEIGHT
 }
 
-/// Average height of non-clear samples in a 2x2 block.
-/// Returns (average_height, count_of_non_clear).
-#[inline]
-fn average_height(s00: &Sample, s10: &Sample, s01: &Sample, s11: &Sample) -> (f32, u32) {
-    let mut sum = 0.0_f32;
-    let mut count = 0u32;
-    for s in [s00, s10, s01, s11] {
-        if !is_clear(s) {
-            sum += s.height;
-            count += 1;
-        }
-    }
-    if count > 0 {
-        (sum / count as f32, count)
-    } else {
-        (Sample::CLEAR_HEIGHT, 0)
-    }
-}
-
-/// Get the dominant sample (first non-clear, or fallback to s00).
 #[inline]
 fn dominant_sample<'a>(
     s00: &'a Sample,
@@ -411,12 +344,6 @@ struct ResolvedCell {
     gl: u8,
 }
 
-#[derive(Clone, Copy, Default)]
-struct SampleRgb {
-    rgb: [u8; 3],
-    valid: bool,
-}
-
 /// Context for resolving a terrain material sample.
 struct MaterialResolveCtx<'a> {
     samples: &'a [Sample],
@@ -426,68 +353,52 @@ struct MaterialResolveCtx<'a> {
     materials: &'a [Material],
 }
 
-/// Resolve a terrain material sample via shade table lookup.
+/// Resolve a cell of four terrain samples via their shade tables.
 ///
-/// Computes elevation (0-3) from bit 15 of visual values in surrounding rows,
-/// masks off bit 15 to get the material index, looks up the material shade
-/// table, and converts MatCell colors to xterm-256 palette indices.
-///
-/// `diffuse_sum` is the raw sum of all 4 samples' diffuse values (0-1020).
-/// When `is_reflection` is true, applies water tinting (darker, blue-shifted)
-/// matching C++ render.cpp reflection behaviour for terrain.
+/// Each sample contributes the colors of its own material and light level
+/// (dimmed to 255/400 in reflections); the first sample's material provides the
+/// glyph. `diffuse_sum` is the sum of the samples' diffuse values (0-1020).
 fn resolve_material(
-    visual: u16,
+    samples_2x2: [&Sample; 4],
     diffuse_sum: u32,
     ctx: &MaterialResolveCtx<'_>,
-    is_reflection: bool,
 ) -> ResolvedCell {
-    // C++ render.cpp:3448: mat[i] = src[i].visual & 0x00FF (8-bit material index).
-    // Upper bits may be used for visual shade / animation in future.
-    let mat_idx = (visual & 0x00FF) as usize;
+    let elevation = compute_elevation(ctx.samples, ctx.dw, ctx.sx, ctx.sy) as usize;
+    let material = |sample: &Sample| ctx.materials.get((sample.visual & 0x00FF) as usize);
 
-    // Compute elevation from bit 15 of surrounding samples (C++ render.cpp:3456-3474)
-    let elevation = compute_elevation(ctx.samples, ctx.dw, ctx.sx, ctx.sy);
+    let (mut fg, mut bg) = ([0u32; 3], [0u32; 3]);
+    for sample in samples_2x2 {
+        let Some(material) = material(sample) else {
+            continue;
+        };
+        let shade = &material.shade[elevation][(sample.diffuse as usize / 17).min(15)];
+        let reflected = (sample.spare & spare_bits::PARITY_MASK) == spare_bits::REFLECTION;
+        let divisor = if reflected { 400 } else { 255 };
+        for channel in 0..3 {
+            fg[channel] += shade.fg[channel] as u32 * 255 / divisor;
+            bg[channel] += shade.bg[channel] as u32 * 255 / divisor;
+        }
+    }
 
     // C++ render.cpp:3493: shd = (dif[0]+dif[1]+dif[2]+dif[3] + 17*2) / (17*4)
     // Rounding bias (+34) rounds to nearest instead of truncating.
     let shade_idx = ((diffuse_sum + 34) / 68).min(15) as usize;
-
-    if mat_idx < ctx.materials.len() {
-        let mat_cell = &ctx.materials[mat_idx].shade[elevation as usize][shade_idx];
-
-        if is_reflection {
-            // C++ render.cpp:3622-3627: uniform brightness dimming for reflected
-            // terrain cells — multiply each channel by 255/400 (~64%).
-            // NO blue tint — the C++ engine dims all channels equally.
-            let dim = |rgb: [u8; 3]| -> [u8; 3] {
-                [
-                    ((rgb[0] as u32) * 255 / 400).min(255) as u8,
-                    ((rgb[1] as u32) * 255 / 400).min(255) as u8,
-                    ((rgb[2] as u32) * 255 / 400).min(255) as u8,
-                ]
-            };
-
-            ResolvedCell {
-                fg: rgb2pal(dim(mat_cell.fg)),
-                bk: rgb2pal(dim(mat_cell.bg)),
-                gl: mat_cell.gl,
-            }
-        } else {
-            let fg_pal = rgb2pal(mat_cell.fg);
-            let bg_pal = rgb2pal(mat_cell.bg);
-            ResolvedCell {
-                fg: fg_pal,
-                bk: bg_pal,
-                gl: mat_cell.gl,
-            }
-        }
-    } else {
-        // Fallback for invalid material index
-        ResolvedCell {
+    let palette = |sum: [u32; 3]| {
+        let [r, g, b] = sum.map(|channel| ((channel + 102) / 204) as u8);
+        16 + 36 * r + 6 * g + b
+    };
+    match material(samples_2x2[0]) {
+        Some(first) => ResolvedCell {
+            fg: palette(fg),
+            bk: palette(bg),
+            gl: first.shade[elevation][shade_idx].gl,
+        },
+        // Invalid material index
+        None => ResolvedCell {
             fg: 0,
             bk: 0,
             gl: b'?',
-        }
+        },
     }
 }
 
@@ -632,57 +543,6 @@ fn apply_post_overlays(
     result
 }
 
-fn average_partition(rgb: &[SampleRgb; 4], indices: &[usize]) -> [u8; 3] {
-    let mut sum = [0u32; 3];
-    let mut count = 0u32;
-    for &idx in indices {
-        if rgb[idx].valid {
-            sum[0] += rgb[idx].rgb[0] as u32;
-            sum[1] += rgb[idx].rgb[1] as u32;
-            sum[2] += rgb[idx].rgb[2] as u32;
-            count += 1;
-        }
-    }
-    if count == 0 {
-        [0, 0, 0]
-    } else {
-        [
-            (sum[0] / count) as u8,
-            (sum[1] / count) as u8,
-            (sum[2] / count) as u8,
-        ]
-    }
-}
-
-fn partition_error(rgb: &[SampleRgb; 4], indices: &[usize], avg: [u8; 3]) -> u32 {
-    let mut err = 0u32;
-    for &idx in indices {
-        if !rgb[idx].valid {
-            continue;
-        }
-        err += (rgb[idx].rgb[0] as i32 - avg[0] as i32).unsigned_abs();
-        err += (rgb[idx].rgb[1] as i32 - avg[1] as i32).unsigned_abs();
-        err += (rgb[idx].rgb[2] as i32 - avg[2] as i32).unsigned_abs();
-    }
-    err
-}
-
-#[inline]
-fn auto_mat_split_idx(rgb: [u8; 3]) -> usize {
-    let r = ((rgb[0] as usize + 20) / 33).min(5);
-    let g = ((rgb[1] as usize + 20) / 33).min(5);
-    let b = ((rgb[2] as usize + 20) / 33).min(5);
-    3 * (r + 32 * g + 32 * 32 * b)
-}
-
-#[inline]
-fn auto_mat_average_idx(rgb: [u8; 3]) -> usize {
-    let r = (rgb[0] as usize / 33).min(5);
-    let g = (rgb[1] as usize / 33).min(5);
-    let b = (rgb[2] as usize / 33).min(5);
-    3 * (r + 32 * g + 32 * 32 * b)
-}
-
 fn sample_spare(samples: &[Sample], dw: i32, row: i32, col: i32) -> u8 {
     if row < 0 || col < 0 {
         return 0;
@@ -720,12 +580,6 @@ fn darken_palette_index(pal: u8) -> u8 {
     g = g.saturating_sub(1);
     b = b.saturating_sub(1);
     16 + r * 36 + g * 6 + b
-}
-
-fn sample_auto_mat_rgb(sample: &Sample, materials: &[Material], elevation: u8) -> Option<[u8; 3]> {
-    let raw_rgb = sample_background_rgb(sample, materials, elevation)?;
-    let pal = rgb2pal(raw_rgb);
-    Some(XTERM_256_PALETTE[pal as usize])
 }
 
 fn sample_background_rgb(
@@ -768,6 +622,7 @@ fn sample_background_rgb(
 mod tests {
     use super::*;
     use crate::render::material::test_materials;
+    use crate::render::resolve_bridge::XTERM_256_PALETTE;
     use crate::render::sample_buffer::spare_bits;
 
     /// Helper: create a cleared sample buffer at given ASCII dimensions.
@@ -793,22 +648,19 @@ mod tests {
     }
 
     #[test]
-    fn resolve_all_clear_produces_spaces() {
-        let ascii_w = 4;
-        let ascii_h = 4;
-        let (samples, dw, dh) = make_samples(ascii_w, ascii_h);
-        let materials = test_materials();
-        let mut output = vec![AnsiCell::default(); (ascii_w * ascii_h) as usize];
+    fn clear_cells_show_the_sky_color_in_every_cell() {
+        let (samples, dw, dh) = make_samples(4, 4);
+        let mut output = vec![AnsiCell::default(); 16];
+        resolve(&samples, dw, dh, 4, 4, &test_materials(), &mut output);
 
-        resolve(&samples, dw, dh, ascii_w, ascii_h, &materials, &mut output);
-
-        // C++ sky blue: RGB888(100,100,220) → xterm palette index
-        let sky_pal = rgb2pal([100, 100, 220]);
+        // C++ sky: RGB555 (12, 12, 27), dithered between its two nearest colors.
+        let (r, g, b) = rgb555_to_rgb888(Sample::clear_state().visual);
+        let sky = auto_mat_idx([r, g, b].map(|channel| 4 * channel as i32), 0);
         for cell in &output {
-            assert_eq!(cell.gl, b' ', "Clear buffer should produce space glyphs");
-            assert_eq!(cell.fg, sky_pal, "Clear fg should be sky blue");
-            assert_eq!(cell.bk, sky_pal, "Clear bk should be sky blue");
-            assert_eq!(cell.spare, 0);
+            assert_eq!(cell.bk, AUTO_MAT[sky]);
+            assert_eq!(cell.fg, AUTO_MAT[sky + 1]);
+            assert_eq!(cell.gl, AUTO_MAT[sky + 2]);
+            assert_eq!(cell.spare, ANSI_CELL_SEMANTIC_GATED);
         }
     }
 
@@ -889,39 +741,89 @@ mod tests {
     }
 
     #[test]
-    fn auto_mat_split_idx_matches_cpp_rounding() {
-        assert_eq!(auto_mat_split_idx([0, 0, 0]), 0);
-        assert_eq!(auto_mat_split_idx([20, 20, 20]), 3 * (1 + 32 + 32 * 32));
+    fn auto_mat_idx_spans_the_whole_table() {
+        assert_eq!(auto_mat_idx([0; 3], 20), 0);
         assert_eq!(
-            auto_mat_split_idx([255, 255, 255]),
-            3 * (5 + 32 * 5 + 32 * 32 * 5)
+            auto_mat_idx([1020; 3], 0),
+            3 * (30 + 32 * 30 + 32 * 32 * 30)
+        );
+        assert_eq!(
+            auto_mat_idx([1020; 3], 20),
+            3 * (31 + 32 * 31 + 32 * 32 * 31)
         );
     }
 
     #[test]
-    fn auto_mat_average_idx_matches_cpp_flooring() {
-        assert_eq!(auto_mat_average_idx([0, 0, 0]), 0);
-        assert_eq!(auto_mat_average_idx([32, 32, 32]), 0);
-        assert_eq!(auto_mat_average_idx([33, 33, 33]), 3 * (1 + 32 + 32 * 32));
-        assert_eq!(
-            auto_mat_average_idx([255, 255, 255]),
-            3 * (5 + 32 * 5 + 32 * 32 * 5)
-        );
+    fn uniform_mesh_cells_keep_their_brightness() {
+        let (mut samples, dw, dh) = make_samples(4, 4);
+        for (visual, color) in [(0x7FFF, 255u8), (0b10000_10000_10000, 132)] {
+            let mesh = Sample {
+                visual,
+                diffuse: 255,
+                spare: spare_bits::MESH_FLAG,
+                height: 10.0,
+            };
+            set_block(&mut samples, dw, 1, 1, mesh);
+            let mut output = vec![AnsiCell::default(); 16];
+            resolve(&samples, dw, dh, 4, 4, &test_materials(), &mut output);
+            let cell = &output[5];
+            // The two dithered palette colors must bracket the mesh color.
+            let [bk, fg] = [cell.bk, cell.fg].map(|c| XTERM_256_PALETTE[c as usize][0]);
+            assert!(
+                bk.min(fg) <= color && color <= bk.max(fg).saturating_add(51),
+                "{color}: drawn with {bk} and {fg}"
+            );
+            assert!(
+                bk.max(fg) >= color / 51 * 51,
+                "{color}: too dark ({bk}, {fg})"
+            );
+        }
     }
 
     #[test]
-    fn sample_auto_mat_rgb_quantizes_to_xterm_palette() {
-        let materials = test_materials();
-        let sample = Sample {
+    fn shore_cells_blend_land_with_the_sky_color() {
+        let (mut samples, dw, dh) = make_samples(4, 4);
+        let land = Sample {
             visual: 0,
             diffuse: 128,
             spare: 0,
             height: 10.0,
         };
-        let raw = sample_background_rgb(&sample, &materials, 3).expect("terrain bg");
-        let quantized = sample_auto_mat_rgb(&sample, &materials, 3).expect("auto_mat bg");
-        assert_eq!(quantized, XTERM_256_PALETTE[rgb2pal(raw) as usize]);
-        assert_ne!(quantized, [0, 0, 0]);
+        let sy = 4;
+        for sx in [4, 5] {
+            samples[(sy * dw + sx) as usize] = land; // lower half only
+        }
+        let mut output = vec![AnsiCell::default(); 16];
+        resolve(&samples, dw, dh, 4, 4, &test_materials(), &mut output);
+        let cell = &output[5];
+        assert_eq!(cell.gl, 0xDF, "land below, water above: a half block");
+        let sky = output[0].bk;
+        assert_eq!(cell.fg, sky, "the upper half shows the sky color");
+        assert_ne!(cell.bk, sky);
+    }
+
+    #[test]
+    fn terrain_cells_average_the_colors_of_different_materials() {
+        let (mut samples, dw, dh) = make_samples(4, 4);
+        let materials = test_materials();
+        let sample = |visual| Sample {
+            visual,
+            diffuse: 128,
+            spare: 0,
+            height: 10.0,
+        };
+        set_block(&mut samples, dw, 1, 1, sample(0));
+        for sy in [4, 5] {
+            samples[(sy * dw + 5) as usize] = sample(1);
+        }
+        let mut output = vec![AnsiCell::default(); 16];
+        resolve(&samples, dw, dh, 4, 4, &materials, &mut output);
+        let shade = |m: usize| &materials[m].shade[3][128 / 17];
+        let [r, g, b]: [u8; 3] = std::array::from_fn(|c| {
+            let sum = shade(0).bg[c] as u32 * 2 + shade(1).bg[c] as u32 * 2;
+            ((sum + 102) / 204) as u8
+        });
+        assert_eq!(output[5].bk, 16 + 36 * r + 6 * g + b);
     }
 
     #[test]
@@ -1007,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_auto_mat_horizontal_split_uses_top_as_foreground() {
+    fn resolve_auto_mat_horizontal_split_uses_upper_row_as_foreground() {
         let materials = test_materials();
         let (samples, dw, _dh) = make_samples(4, 4);
         let ctx = MaterialResolveCtx {
@@ -1018,26 +920,22 @@ mod tests {
             materials: &materials,
         };
 
-        let top = Sample {
+        // Row 0 is the lower one: the sample buffer is y-up.
+        let lower = Sample {
             visual: 0b00000_00000_11111,
             diffuse: 255,
             spare: spare_bits::MESH_FLAG,
             height: 10.0,
         };
-        let bottom = Sample {
+        let upper = Sample {
             visual: 0b11111_00000_00000,
-            diffuse: 255,
-            spare: spare_bits::MESH_FLAG,
-            height: 10.0,
+            ..lower
         };
 
-        let cell = resolve_auto_mat_cell([&top, &top, &bottom, &bottom], &ctx);
+        let cell = resolve_auto_mat_cell([&lower, &lower, &upper, &upper], &ctx);
         assert_eq!(cell.gl, 0xDF);
-
-        let top_rgb = sample_auto_mat_rgb(&top, &materials, 3).expect("top rgb");
-        let bottom_rgb = sample_auto_mat_rgb(&bottom, &materials, 3).expect("bottom rgb");
-        assert_eq!(cell.fg, AUTO_MAT[auto_mat_split_idx(top_rgb)]);
-        assert_eq!(cell.bk, AUTO_MAT[auto_mat_split_idx(bottom_rgb)]);
+        assert_eq!(XTERM_256_PALETTE[cell.fg as usize], [0, 0, 255]);
+        assert_eq!(XTERM_256_PALETTE[cell.bk as usize], [255, 0, 0]);
     }
 
     #[test]

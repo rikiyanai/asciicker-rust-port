@@ -272,12 +272,11 @@ mod tests {
             "Expected at least one rendered cell from the triangle/grid scene"
         );
 
-        // Verify: background cells are clear (space glyph)
+        // Verify: background cells show the dithered sky
         // Cell at (0, 7) should be well outside triangle and grid
         let bg_idx = (7 * ascii_w + 0) as usize;
         let bg = &output[bg_idx];
-        assert_eq!(bg.gl, b' ', "Background cell should be space");
-        assert_eq!(bg.spare, 0, "Background cell spare should be 0");
+        assert_eq!(bg.gl, b'.', "Background cell should be sky");
     }
 
     #[test]
