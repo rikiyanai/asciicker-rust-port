@@ -282,10 +282,13 @@ fn a_player_walks_with_the_keys() {
     assert_eq!(player.get::<GameCamera>().yaw, player.get::<Intent>().yaw);
 }
 
-#[test]
-fn a_sword_is_picked_up_and_kills_an_enemy() {
+/// Swings whenever an enemy comes within reach and tells whether the player wins. So do all
+/// recorded duels of the C++ server that are fought like this (`duel_contact`), while the automatic
+/// attack alone mostly loses there: it swings every half second, whether anybody is near or not.
+fn wins_a_fight() -> bool {
     let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 80.0)]);
     let mut player = Player::new(Session::Single, map);
+    player.0.world_mut().resource_mut::<Settings>().auto_attack = false;
     player.begin();
     player.wait("see the enemy", 5, |player| {
         !player.get::<RemoteActors>().0.is_empty()
@@ -295,35 +298,33 @@ fn a_sword_is_picked_up_and_kills_an_enemy() {
     player.hold(KeyCode::KeyW);
     player.wait("find the sword", 10, |player| player.owns("sword", true));
     assert!(player.get::<WorldItems>().0.is_empty());
+    player.release(KeyCode::KeyW);
 
-    let enemy = |player: &Player| {
+    for _ in 0..60 * 30 {
         let all = &player.get::<RemoteActors>().0;
         let mut all = all.iter().filter(|actor| actor.kind == ActorKind::Enemy);
-        let [x, y, _] = all.next().expect("an enemy").pos;
-        let is_alive = |player: &Player| {
-            let all = &player.get::<RemoteActors>().0;
-            all.iter()
-                .any(|actor| actor.kind == ActorKind::Enemy && actor.is_alive)
-        };
-        ([x, y], is_alive(player))
-    };
-    // The server measures the time between two swings itself. The automatic attack needs no
-    // key, but whoever runs past the enemy does not hit it.
-    player.0.insert_resource(TimeUpdateStrategy::Automatic);
-    let mut players = [player];
-    wait_together(&mut players, "win", |players| {
-        let player = &mut players[0];
-        let (place, is_alive) = enemy(player);
-        player.face(place);
-        if player.distance(place) < 3.0 {
-            player.release(KeyCode::KeyW);
-        } else {
-            player.hold(KeyCode::KeyW);
+        let enemy = all.next().expect("an enemy");
+        let place = [enemy.pos[0], enemy.pos[1]];
+        if !enemy.is_alive {
+            return true;
         }
-        !is_alive
-    });
-    let [player] = players;
-    assert!(player.get::<LocalVitals>().hp > 0);
+        if player.get::<LocalVitals>().hp == 0 {
+            return false;
+        }
+        if player.distance(place) < 3.4 {
+            player.hold(KeyCode::Enter);
+            player.release(KeyCode::Enter);
+        }
+        player.0.update();
+        // The server measures the time between two swings with its own clock.
+        std::thread::sleep(Duration::from_micros(TICK_US));
+    }
+    panic!("nobody won");
+}
+
+#[test]
+fn a_sword_is_picked_up_and_kills_an_enemy() {
+    assert!(wins_a_fight());
 }
 
 #[test]
@@ -428,7 +429,7 @@ fn wait_together(
     what: &str,
     mut is_true: impl FnMut(&mut [Player]) -> bool,
 ) {
-    for _ in 0..3000 {
+    for _ in 0..1000 {
         if is_true(players) {
             return;
         }
