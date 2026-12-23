@@ -58,15 +58,6 @@ impl CellLayout {
     pub fn origin(&self) -> [u32; 2] {
         [0, 1].map(|axis| self.window[axis].saturating_sub(self.grid[axis] * self.cell_px) / 2)
     }
-
-    /// The cell under a pixel counted from the upper left corner of the window. Row 0 is
-    /// the lowest. In the margins the result lies outside of the grid.
-    pub fn cell_at(&self, pixel: [i32; 2]) -> [i32; 2] {
-        let origin = self.origin();
-        let cell =
-            |axis: usize| (pixel[axis] - origin[axis] as i32).div_euclid(self.cell_px as i32);
-        [cell(0), self.grid[1] as i32 - 1 - cell(1)]
-    }
 }
 
 /// Index into [`FONT_SIZES`] for a window without zoom.
@@ -393,10 +384,6 @@ mod tests {
         let layout = CellLayout::new(4, [2000, 1100]);
         assert_eq!(layout.grid, MAX_GRID);
         assert_eq!(layout.origin(), [40, 10]);
-        assert_eq!(layout.cell_at([39, 10]), [-1, 269]);
-        assert_eq!(layout.cell_at([40, 9]), [0, 270]);
-        assert_eq!(layout.cell_at([40, 1089]), [0, 0]);
-        assert_eq!(layout.cell_at([1959, 1090]), [479, -1]);
     }
 
     #[test]

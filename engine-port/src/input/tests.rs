@@ -9,6 +9,7 @@ use super::controls::{Contact, Controls, Input, KeyEvent, Role, Screen};
 use super::keyboard::OnScreenKeyboard;
 use super::mapping::{AXES, BUTTONS, DEVICE_BUTTONS, Mapping, PadOutput, standard_mapping};
 use super::state::*;
+use crate::window::CellLayout;
 
 const FRAME_US: u64 = 16_000;
 const FINGER: usize = 1;
@@ -849,4 +850,13 @@ fn gamepad_mapping_matches_the_cp437_runtime() {
         compared += 1;
     }
     assert_eq!(compared, 120 * 61);
+}
+
+#[test]
+fn margins_are_outside_of_the_grid() {
+    let screen = Screen::from(CellLayout::new(4, [2000, 1100]));
+    assert_eq!(screen.cell([39, 10]), [-1, 269]);
+    assert_eq!(screen.cell([40, 9]), [0, 270]);
+    assert_eq!(screen.cell([40, 1089]), [0, 0]);
+    assert_eq!(screen.cell([1959, 1090]), [479, -1]);
 }
