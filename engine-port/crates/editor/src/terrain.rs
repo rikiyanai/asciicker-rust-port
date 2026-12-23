@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use asciicker_sim::a3d::{HEIGHT_CELLS, TerrainPatch, VISUAL_CELLS};
 
-use crate::math::Ray;
+use crate::math::{Ray, next_revision};
 
 /// Material of new patches.
 const NEW_VISUAL: u16 = 0x0101;
@@ -21,7 +21,7 @@ pub type Visuals = [[u16; VISUAL_CELLS]; VISUAL_CELLS];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PatchId(u32);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Terrain {
     all: Vec<TerrainPatch>,
     attached: HashMap<(i32, i32), PatchId>,
@@ -29,8 +29,24 @@ pub struct Terrain {
     origin: (i32, i32),
     /// The tree covers 2^level patches in both directions.
     level: u32,
-    /// Counts changes, for those who draw it.
+    /// Another one after each change, for those who draw it.
     pub revision: u64,
+    /// The revision at its beginning, which tells it from other maps.
+    pub first_revision: u64,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        let revision = next_revision();
+        Self {
+            all: Vec::new(),
+            attached: HashMap::new(),
+            origin: (0, 0),
+            level: 0,
+            revision,
+            first_revision: revision,
+        }
+    }
 }
 
 impl Terrain {
@@ -54,7 +70,7 @@ impl Terrain {
 
     /// Call [`Self::update_heights`] after changing heights.
     pub fn patch_mut(&mut self, id: PatchId) -> &mut TerrainPatch {
-        self.revision += 1;
+        self.revision = next_revision();
         &mut self.all[id.0 as usize]
     }
 
@@ -164,7 +180,7 @@ impl Terrain {
             diag: 0,
         });
         self.attached.insert((x, y), id);
-        self.revision += 1;
+        self.revision = next_revision();
         if !first {
             self.continue_neighbors(id, z);
             self.settle_diagonals(id);
@@ -180,7 +196,7 @@ impl Terrain {
         }
         self.attached.remove(&(x, y));
         self.shrink();
-        self.revision += 1;
+        self.revision = next_revision();
         true
     }
 
@@ -191,7 +207,7 @@ impl Terrain {
         }
         self.grow(x, y);
         self.attached.insert((x, y), id);
-        self.revision += 1;
+        self.revision = next_revision();
         true
     }
 
@@ -213,7 +229,7 @@ impl Terrain {
         let moved = self.attached.drain();
         self.attached = moved.map(|((x, y), id)| ((x + dx, y + dy), id)).collect();
         self.origin = (self.origin.0 - dx, self.origin.1 - dy);
-        self.revision += 1;
+        self.revision = next_revision();
         true
     }
 
@@ -355,7 +371,7 @@ impl Terrain {
     /// To be called after changing the heights of a patch: turns the diagonals of its cells
     /// and of those around it to fit.
     pub fn update_heights(&mut self, id: PatchId) {
-        self.revision += 1;
+        self.revision = next_revision();
         self.settle_diagonals(id);
     }
 

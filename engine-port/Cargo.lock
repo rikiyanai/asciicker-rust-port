@@ -255,6 +255,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "asciicker-editor-window"
+version = "0.1.0"
+dependencies = [
+ "asciicker-editor",
+ "asciicker-engine",
+ "asciicker-sim",
+ "bevy",
+ "image",
+ "serde_json",
+]
+
+[[package]]
 name = "asciicker-engine"
 version = "0.1.0"
 dependencies = [

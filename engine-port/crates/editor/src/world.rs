@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use asciicker_sim::a3d::Instance;
 
 use crate::assets::Library;
-use crate::math::{HEIGHT_SCALE, Ray, transform};
+use crate::math::{HEIGHT_SCALE, Ray, next_revision, transform};
 
 pub const VISIBLE: i32 = 0x1;
 /// Put it in the tree.
@@ -67,7 +67,7 @@ pub struct World {
     flat: VecDeque<InstId>,
     nodes: Vec<Node>,
     root: Child,
-    /// Counts changes, for those who draw it.
+    /// Another one after each change, for those who draw it.
     pub revision: u64,
 }
 
@@ -78,7 +78,7 @@ impl Default for World {
             flat: VecDeque::new(),
             nodes: Vec::new(),
             root: Child::None,
-            revision: 0,
+            revision: next_revision(),
         }
     }
 }
@@ -107,7 +107,7 @@ impl World {
             place: Place::Flat,
         });
         self.flat.push_back(id);
-        self.revision += 1;
+        self.revision = next_revision();
         id
     }
 
@@ -116,14 +116,14 @@ impl World {
         self.detach(id);
         self.flat.retain(|&other| other != id);
         self.slots[id.0 as usize].place = Place::Deleted;
-        self.revision += 1;
+        self.revision = next_revision();
     }
 
     pub fn restore(&mut self, id: InstId, library: &Library) {
         self.flat.push_front(id);
         self.slots[id.0 as usize].place = Place::Flat;
         self.attach(id, library);
-        self.revision += 1;
+        self.revision = next_revision();
     }
 
     /// Change an instance. Returns what it was.
@@ -131,13 +131,13 @@ impl World {
         self.detach(id);
         let old = std::mem::replace(&mut self.slots[id.0 as usize].data, data);
         self.attach(id, library);
-        self.revision += 1;
+        self.revision = next_revision();
         old
     }
 
     /// Change flags or numbers that do not move it.
     pub fn data_mut(&mut self, id: InstId) -> &mut Instance {
-        self.revision += 1;
+        self.revision = next_revision();
         &mut self.slots[id.0 as usize].data
     }
 
@@ -255,7 +255,7 @@ impl World {
                 self.slots[id.0 as usize].place = Place::Root;
             }
         }
-        self.revision += 1;
+        self.revision = next_revision();
     }
 
     fn sort(&self, ids: &mut [InstId], axis: usize) {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use flate2::read::GzDecoder;
 
-use crate::math::{HEIGHT_SCALE, Matrix, Ray, dot, transform};
+use crate::math::{HEIGHT_SCALE, Matrix, Ray, dot, next_revision, transform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
@@ -271,6 +271,8 @@ pub struct Library {
     root: Option<PathBuf>,
     meshes: RefCell<HashMap<String, Option<Arc<Mesh>>>>,
     sprites: RefCell<HashMap<String, Option<Arc<Sprite>>>>,
+    /// Another one after the sprites had to be read again.
+    pub revision: u64,
 }
 
 impl Library {
@@ -325,6 +327,7 @@ impl Library {
     /// Read the files of all sprites again when they are next asked for.
     pub fn reload_sprites(&mut self) {
         self.sprites.get_mut().clear();
+        self.revision = next_revision();
     }
 
     /// Names of the files of a kind, sorted.

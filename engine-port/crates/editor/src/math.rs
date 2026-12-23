@@ -1,5 +1,13 @@
 //! The parts of `matrix.h` and `fast_rand.h` that the editor uses. Matrices are column-major.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A number that nothing had before, for what others have to draw again when it changes.
+pub fn next_revision() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 pub type Matrix = [f64; 16];
 
 /// World units of height in one unit of the ground plane.

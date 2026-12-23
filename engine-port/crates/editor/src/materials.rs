@@ -126,6 +126,20 @@ pub struct Parts {
     pub background: bool,
 }
 
+/// The color of a palette that is most like another one. The first of those that are.
+pub fn nearest(palette: &PaletteColors, color: Rgb) -> Rgb {
+    let wanted = color.map(i32::from);
+    let brightest = |[r, g, b]: [i32; 3]| r.max(g).max(b);
+    let distance = |other: &Rgb| {
+        let other = other.map(i32::from);
+        let light = brightest(wanted) - brightest(other);
+        let [r, g, b] = [0, 1, 2].map(|i| (wanted[i] - other[i]).pow(2));
+        16 * light * light + 2 * r + 4 * g + 3 * b
+    };
+    let nearest = palette.iter().min_by_key(|other| distance(other));
+    *nearest.expect("a palette has colors")
+}
+
 pub fn luminance([r, g, b]: Rgb) -> f32 {
     (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0
 }
