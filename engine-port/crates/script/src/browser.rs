@@ -72,10 +72,10 @@ fn read_answer(state: &Object, values: &Values) -> Result<Answer, JsValue> {
     let is = |name: &str| get(name).map(|value| value.is_truthy());
     let list = |name: &str| get(name)?.dyn_into::<Array>();
     let texts = |name: &str| {
-        let texts = list(name)?.iter().filter_map(|text| text.as_string());
+        let texts = list(name)?.into_iter().filter_map(|text| text.as_string());
         Ok::<_, JsValue>(texts.collect())
     };
-    let numbers = list("movement")?.iter().filter_map(|n| n.as_f64());
+    let numbers = list("movement")?.into_iter().filter_map(|n| n.as_f64());
     let movement: Vec<f32> = numbers.map(|n| n as f32).collect();
     Ok(Answer {
         outcome: Outcome {
