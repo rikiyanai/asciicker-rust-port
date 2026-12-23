@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use crate::protocol::{
     ClientMessage, CollisionDebug, Contract, Damage, Decal, ItemAction, ItemChange, Joined,
     LagProbe, MAX_TALK, MoveInput, NOBODY, RefuseReason, ServerMessage, Swing, TICK_US,
-    item_action, life, move_flags, normalize_name, wrap_degrees,
+    item_action, life, mount, move_flags, normalize_name, wrap_degrees,
 };
 use crate::transport::{ClientEvent, ClientTransport, Closed, close_code};
 
@@ -25,6 +25,9 @@ const RECONNECT_INTERVAL_US: u64 = 5_000_000;
 pub const MAX_RECONNECTS: u32 = 24;
 /// The camera keeps its own yaw this long after the player turned it.
 const TURN_PAUSE_US: u64 = 200_000;
+/// The server looks at the last message of each of its ticks only. When two come in one tick, the
+/// first is lost, so a jump is in more than one. In the air the second does nothing.
+const JUMP_MESSAGES: u8 = 2;
 /// Smaller differences between the yaw of the camera and that of the server are left alone.
 const YAW_TOLERANCE: f32 = 5.0;
 
@@ -136,8 +139,8 @@ struct InputState {
     sent_at_us: Option<u64>,
     /// 0 before the first message.
     last_seq: u16,
-    /// Remembered until a message carries it.
-    jump: bool,
+    /// Messages that still have to ask for the jump.
+    jump_messages: u8,
     yaw: Option<f32>,
     turned_at_us: Option<u64>,
 }
@@ -246,14 +249,18 @@ impl ClientSession {
     }
 
     /// Call it every frame after `update`; messages leave at the pace of the server. A jump is
-    /// kept until one does.
+    /// kept until they do.
     pub fn control(&mut self, control: Control) {
+        // A bee rises with every one.
+        let is_flying = self.me().is_some_and(|me| me.state.mount == mount::BEE);
         let input = &mut self.input;
         if input.yaw.is_some_and(|yaw| yaw != control.yaw) {
             input.turned_at_us = Some(self.now_us);
         }
         input.yaw = Some(control.yaw);
-        input.jump |= control.jump;
+        if control.jump {
+            input.jump_messages = if is_flying { 1 } else { JUMP_MESSAGES };
+        }
         let is_due = input
             .sent_at_us
             .is_none_or(|sent| self.now_us.saturating_sub(sent) >= TICK_US);
@@ -261,7 +268,8 @@ impl ClientSession {
             return;
         }
         let mut flags = 0;
-        if std::mem::take(&mut input.jump) {
+        if input.jump_messages > 0 {
+            input.jump_messages -= 1;
             flags |= move_flags::JUMP;
         }
         if control.fly {

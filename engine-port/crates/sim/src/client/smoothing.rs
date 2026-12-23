@@ -7,6 +7,7 @@ use crate::protocol::{TICK_US, life, wrap_degrees};
 
 /// Others are shown this much late, so that there is nearly always a next position to move to.
 const DELAY_US: u64 = 120_000;
+const MAX_CLOCK_ERROR_US: u64 = DELAY_US / 2;
 const MAX_SAMPLES: usize = 8;
 /// A longer way between two snapshots is a jump.
 const JUMP_DISTANCE: f32 = 50.0;
@@ -44,7 +45,7 @@ impl RemoteTrack {
     pub fn push(&mut self, pose: Pose, life: u8, tick: u32, arrival_us: u64) {
         let revived = self.life == life::DEAD && life == life::ALIVE;
         let jumped = self.samples.back().is_some_and(|sample| {
-            distance_squared(sample.pose.pos, pose.pos) >= JUMP_DISTANCE * JUMP_DISTANCE
+            way_squared(sample.pose.pos, pose.pos) >= JUMP_DISTANCE * JUMP_DISTANCE
         });
         if revived || jumped {
             self.samples.clear();
@@ -52,9 +53,13 @@ impl RemoteTrack {
         self.latest = pose;
         self.life = life;
         let time_us = self.samples.back().map_or(arrival_us, |previous| {
-            // The ticks of the server are even, arrivals are not.
+            // The ticks of the server are even, arrivals are not. But a busy server is slower, and
+            // two clocks never agree for long.
             let time = match tick.saturating_sub(previous.tick) {
-                ticks @ 1..=8 => previous.time_us + u64::from(ticks) * TICK_US,
+                ticks @ 1..=8 => (previous.time_us + u64::from(ticks) * TICK_US).clamp(
+                    arrival_us.saturating_sub(MAX_CLOCK_ERROR_US),
+                    arrival_us + MAX_CLOCK_ERROR_US,
+                ),
                 _ => arrival_us,
             };
             time.max(previous.time_us + 1)
@@ -143,7 +148,7 @@ impl LocalTrack {
     fn step(shown: Shown, target: Pose, now_us: u64) -> Option<Pose> {
         let passed_ms = now_us.saturating_sub(shown.time_us) as f32 / 1000.0;
         let from = shown.pose;
-        if distance_squared(from.pos, target.pos) > Self::TELEPORT_DISTANCE.powi(2)
+        if way_squared(from.pos, target.pos) > Self::TELEPORT_DISTANCE.powi(2)
             && passed_ms <= Self::TELEPORT_MS
         {
             return None;
@@ -152,7 +157,7 @@ impl LocalTrack {
             (passed_ms.min(Self::CATCH_UP_MS) / Self::CATCH_UP_MS).clamp(Self::SMALLEST_PART, 1.0);
         let mut step: [f32; 3] =
             std::array::from_fn(|axis| (target.pos[axis] - from.pos[axis]) * part);
-        let length_squared = distance_squared(step, [0.0; 3]);
+        let length_squared = way_squared(step, [0.0; 3]);
         if length_squared > Self::LONGEST_STEP * Self::LONGEST_STEP {
             let scale = Self::LONGEST_STEP / length_squared.sqrt();
             step = step.map(|axis| axis * scale);
@@ -165,6 +170,15 @@ impl LocalTrack {
     }
 }
 
+/// Heights are in steps, 16 to a unit. C++ takes them for units, and shows jumps in jerks.
+fn way_squared(from: [f32; 3], to: [f32; 3]) -> f32 {
+    const STEPS: f32 = 16.0;
+    distance_squared(
+        [from[0], from[1], from[2] / STEPS],
+        [to[0], to[1], to[2] / STEPS],
+    )
+}
+
 pub(super) fn distance_squared(from: [f32; 3], to: [f32; 3]) -> f32 {
     let [x, y, z] = std::array::from_fn(|axis| to[axis] - from[axis]);
     x * x + y * y + z * z
@@ -173,6 +187,44 @@ pub(super) fn distance_squared(from: [f32; 3], to: [f32; 3]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The C++ client shows others without any smoothing after some seconds of this.
+    #[test]
+    fn a_slow_server_does_not_end_the_smoothing() {
+        let mut track = RemoteTrack::default();
+        // 25 ticks a second, one unit in each.
+        for tick in 0..500 {
+            let arrival = 1_000_000 + u64::from(tick) * 40_000;
+            let pose = Pose {
+                pos: [tick as f32, 0.0, 0.0],
+                dir: 0.0,
+            };
+            track.push(pose, life::ALIVE, tick, arrival);
+            if tick > 10 {
+                let behind = tick as f32 - track.sample(arrival).pos[0];
+                assert!((1.0..4.0).contains(&behind), "{tick}: {behind}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_own_jump_is_smooth() {
+        let mut track = LocalTrack::default();
+        let mut shown = 57.0;
+        // As the server sends it: up to 16 steps in a tick. Four frames in each.
+        for frame in 0..80_u32 {
+            let tick = (frame / 4) as f32;
+            let height = 57.0 + tick * (16.0 - 0.8 * tick);
+            let pose = Pose {
+                pos: [0.0, 0.0, height],
+                dir: 0.0,
+            };
+            let now = 1_000_000 + u64::from(frame) * 8_333;
+            let next = track.follow(pose, life::ALIVE, now).pos[2];
+            assert!((next - shown).abs() < 5.0, "{frame}: {shown} {next}");
+            shown = next;
+        }
+    }
 
     /// See `scripts/cp437_reference/record_net.cpp`.
     #[test]

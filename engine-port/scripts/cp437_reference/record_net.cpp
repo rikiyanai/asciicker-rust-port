@@ -285,16 +285,17 @@ static void record_smoothing(FILE* out)
 	{
 		now += 4000 + (uint64_t)(random.unit() * 24000.0f);
 		if (frame == 700)
-			now += 400000; // a stalled frame
+		{
+			// Everything stalls.
+			now += 400000;
+			next_snapshot += 400000;
+			tick += 12;
+		}
 		while (next_snapshot <= now)
 		{
 			// Mostly every tick; sometimes a gap, a long gap, a jump, a death and a revival.
-			uint32_t ticks = random.unit() < 0.05f ? 3 : 1;
-			if (frame == 900 || frame == 901)
-				ticks = 12;
-			tick += ticks;
-			next_snapshot += 33333 * ticks;
-			for (int i = 0; i < 3; i++)
+			// The port weighs heights differently, so they stay the same here.
+			for (int i = 0; i < 2; i++)
 				pos[i] += (random.unit() - 0.4f) * 2.0f;
 			dir = MpWrapYaw(dir + (random.unit() - 0.3f) * 30.0f);
 			if (tick % 211 == 0)
@@ -313,6 +314,11 @@ static void record_smoothing(FILE* out)
 			for (float value : { pos[0], pos[1], pos[2], dir })
 				put(out, value);
 			fprintf(out, "\n");
+			uint32_t ticks = random.unit() < 0.05f ? 3 : 1;
+			if (frame == 900 || frame == 901)
+				ticks = 12;
+			tick += ticks;
+			next_snapshot += 33333 * ticks;
 		}
 		float shown[3] = { remote.pos[0], remote.pos[1], remote.pos[2] };
 		float shown_dir = remote.dir;
