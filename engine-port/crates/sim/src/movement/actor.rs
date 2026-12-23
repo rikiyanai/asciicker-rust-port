@@ -1,6 +1,6 @@
 //! A player or NPC between the steps. Port of the physics part of C++ `ServerTick`.
 
-use super::facing::local_force;
+use super::facing::{local_force, wrap_degrees};
 use super::{Mount, MoveInput, MoveState, StepWorld, Support, step};
 
 /// Forces and knockback up to this do nothing.
@@ -91,7 +91,8 @@ impl Actor {
             && input.force.iter().all(|f| f.abs() <= NO_FORCE)
             && state.impulse.iter().all(|i| i.abs() <= NO_FORCE)
             && state.vel.iter().all(|v| v.abs() <= 2.0)
-            && (input.yaw - state.yaw).abs() <= 0.01
+            // C++ does not wrap this, so that players who turned around once never rest.
+            && wrap_degrees(input.yaw - state.yaw).abs() <= 0.01
             && state.is_grounded()
             && self.depth <= 0.1
             && self.support.is_some_and(is_supported)
@@ -153,7 +154,10 @@ mod tests {
     #[test]
     fn a_resting_player_does_what_a_full_step_would_do() {
         let mut player = standing();
-        let idle = MoveInput::default();
+        let idle = MoveInput {
+            yaw: 400.0,
+            ..Default::default()
+        };
         while player.step_player(&idle, Mount::None, &world(&[])) {}
         let (full, _) = step(&player.state, &idle, Mount::None, &world(&[]));
         for i in 0..3 {
