@@ -309,7 +309,7 @@ fn prepare_ascii_textures(
     let uniforms = AsciiUniforms {
         font_width: extracted.font_width,
         font_height: extracted.font_height,
-        _padding: [0; 2],
+        origin: extracted.origin,
     };
     let uniform_bytes = bytemuck::bytes_of(&uniforms);
     let uniform_buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {

@@ -59,7 +59,7 @@ pub enum GameSet {
 /// F235 FIX: Also recomputes view matrix so the pipeline sees updated position.
 /// F238 FIX: Camera Z is in raw u16 height units; physics Z is in world units
 /// (raw / HEIGHT_SCALE). Multiply by HEIGHT_SCALE to convert.
-fn sync_camera_to_player(
+pub(crate) fn sync_camera_to_player(
     physics_io: Res<PhysicsIO>,
     mut camera: ResMut<GameCamera>,
     config: Res<crate::render::config::RenderConfig>,
