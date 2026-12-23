@@ -5,6 +5,7 @@
 //! records them.
 
 #[path = "common/golden.rs"]
+#[allow(dead_code)]
 mod golden;
 #[path = "common/scene.rs"]
 mod scene;
