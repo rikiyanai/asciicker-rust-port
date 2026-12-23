@@ -456,7 +456,7 @@ fn two_players_meet_over_the_network() {
     let host = named(
         "ann",
         Session::Host {
-            port,
+            address: (Ipv4Addr::LOCALHOST, port).into(),
             max_players: 2,
         },
     );
