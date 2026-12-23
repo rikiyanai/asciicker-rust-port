@@ -5,7 +5,7 @@ use super::{Server, TICKS_PER_SECOND};
 use crate::catalog;
 use crate::protocol::{
     Curvature, JoinRequest, MoveInput, PlayerJoined, RefuseReason, ServerMessage, item_change,
-    name_is_valid, normalize_name,
+    move_flags, name_is_valid, normalize_name,
 };
 use crate::transport::Delivery;
 
@@ -181,6 +181,11 @@ impl Server {
             return self.close(slot, "rate_limit_exceeded");
         }
         player.newest_seq = Some(input.seq);
+        if let Some((received, replaced)) = player.latest_input
+            && received == tick
+        {
+            player.missed_jump |= replaced.flags & move_flags::JUMP != 0;
+        }
         player.latest_input = Some((tick, input));
     }
 

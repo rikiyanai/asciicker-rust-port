@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use asciicker_sim::client::*;
-use asciicker_sim::map_data::{EnemyGenerator, MapData, MapItem};
+use asciicker_sim::map_data::{MapData, MapItem};
 use asciicker_sim::movement::{Area, Soup, Surroundings, TerrainPatch};
 use asciicker_sim::protocol::*;
 use asciicker_sim::server::{Rng, Server, ServerConfig};
@@ -426,7 +426,7 @@ fn a_cpp_and_a_rust_player_meet() {
         Some(&mut bob),
         10,
         "Bob runs",
-        |cpp, _| distance(cpp[0].report.players[&1].1, start) > 20.0,
+        |cpp, _| distance(cpp[0].report.players[&1].1, bob_start) > 20.0,
     );
     bob.control.force = [0.0; 3];
     let begin = Instant::now();
@@ -462,6 +462,20 @@ fn a_cpp_and_a_rust_player_meet() {
                     .any(|news| matches!(news, News::Said { id: 0, text, .. } if text == b"hi Bob"))
         },
     );
+    // The game has opened the next talk box; an empty one is closed.
+    ann.press("tab");
+    ann.press("k");
+    play_until(
+        &mut host,
+        &mut [&mut ann],
+        Some(&mut bob),
+        5,
+        "Ann's skin",
+        |_, bob| {
+            let look = bob.unwrap().session.world().appearance(0).unwrap();
+            look.subject_key != "witch_player"
+        },
+    );
     bob.session.next_skin();
     play_until(
         &mut host,
@@ -482,4 +496,81 @@ fn a_cpp_and_a_rust_player_meet() {
         |cpp, bob| cpp[0].end.is_some() && bob.unwrap().session.world().actor(0).is_none(),
     );
     assert_eq!(ann.end.as_deref(), Some("@left"));
+}
+
+#[test]
+#[ignore = "needs the C++ client"]
+fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
+    let limits = Limits {
+        ping: Duration::from_millis(300),
+        idle: Duration::from_millis(1500),
+        ..Limits::default()
+    };
+    let mut host = Host::start(2, limits, map());
+    let mut ann = CppClient::start(&host, "Ann", "");
+    play_until(
+        &mut host,
+        &mut [&mut ann],
+        None,
+        90,
+        "Ann joins",
+        |cpp, _| cpp[0].is_playing(),
+    );
+    let refused = Some("@refused".to_owned());
+    let mut other = CppClient::start(&host, "Ann", "");
+    play_until(
+        &mut host,
+        &mut [&mut other, &mut ann],
+        None,
+        10,
+        "the same name",
+        |cpp, _| cpp[0].end.is_some(),
+    );
+    assert_eq!(other.end, refused);
+    let mut bob = CppClient::start(&host, "Bob", "");
+    play_until(
+        &mut host,
+        &mut [&mut bob, &mut ann],
+        None,
+        90,
+        "Bob joins",
+        |cpp, _| cpp[0].is_playing(),
+    );
+    let mut third = CppClient::start(&host, "Eve", "");
+    play_until(
+        &mut host,
+        &mut [&mut third, &mut ann, &mut bob],
+        None,
+        10,
+        "full",
+        |cpp, _| cpp[0].end.is_some(),
+    );
+    assert_eq!(third.end, refused);
+
+    // Longer than a silent client may stay.
+    let begin = Instant::now();
+    play_until(
+        &mut host,
+        &mut [&mut ann, &mut bob],
+        None,
+        5,
+        "waiting",
+        |cpp, _| {
+            assert_eq!([&cpp[0].end, &cpp[1].end], [&None, &None]);
+            begin.elapsed() > Duration::from_secs(4)
+        },
+    );
+    assert_eq!(ann.report.players[&1].2, "Bob");
+    assert_eq!(bob.report.players[&0].2, "Ann");
+
+    // Both games end. One whose send fails first frees its server in the middle of a frame and
+    // crashes, which is a bug of the C++ client.
+    drop(host);
+    let begin = Instant::now();
+    for client in [&mut ann, &mut bob] {
+        while client.process.try_wait().unwrap().is_none() {
+            assert!(begin.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

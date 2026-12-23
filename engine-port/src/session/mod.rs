@@ -175,7 +175,12 @@ impl Wishes<'_> {
         surroundings: &Arc<MapSurroundings>,
     ) -> Result<(Option<Server>, ClientSession), String> {
         let serve = |max_players, transport| {
-            let rules = Rules::new(max_players, self.options.fly, map.current.geometry, &map.terrain);
+            let rules = Rules::new(
+                max_players,
+                self.options.fly,
+                map.current.geometry,
+                &map.terrain,
+            );
             Some(rules.serve(&map.current.data, surroundings.clone(), transport))
         };
         match &*self.session {
