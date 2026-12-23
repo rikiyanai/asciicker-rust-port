@@ -270,6 +270,7 @@ name = "asciicker-sim"
 version = "0.1.0"
 dependencies = [
  "data-encoding",
+ "flate2",
  "sha1_smol",
  "thiserror 2.0.18",
 ]

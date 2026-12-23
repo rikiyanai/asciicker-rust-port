@@ -5,10 +5,12 @@
 #   RUNTIME_DIR  as in record.sh; numabe/server is used, the version that players install
 #   SCRATCH_DIR  keeps the object files for the next run
 #
-# server_tick.cpp is compiled up to its socket code, with two of its bugs fixed as in the port, so
+# server_tick.cpp is compiled up to its socket code, with four of its bugs fixed as in the port, so
 # that everything that follows from them can be compared:
 #   - hostile NPCs and the companion push in the direction they want to go instead of a rotated one
 #   - blocks are placed in front of the player instead of 90 degrees beside
+#   - an NPC that turned while standing begins to walk from there, not from where it looked before
+#   - a companion that is brought back to its owner is not shown walking for a tick
 # Works with MinGW and needs winsock.
 set -euo pipefail
 
@@ -28,10 +30,14 @@ sed -e '/^#include <poll.h>/,$d' -e 's|"../engine/|"engine/|' \
   -e 's|npc->intent_force\[0\] = \(.*dx \* inv\);|const float ahead[2] = { \1, AHEAD_Y }; RaptureNpcIntentFromWorld(ahead, npc->intent_force, \&npc->intent_dir);|' \
   -e 's|npc->intent_force\[1\] = .*dy \* inv;||' \
   -e 's|const float yaw_rad = ps->dir \* |const float yaw_rad = (ps->dir - 90.0f) * |' \
+  -e 's|dist = 5.0f;|& npc->vel[0] = npc->vel[1] = npc->vel[2] = 0;|' \
+  -e 's|npc->dir = npc->intent_dir;|& SetPhysicsDir(npc->physics, npc->dir);|' \
   server/server_tick.cpp |
   sed -e 's|\(best_\)dx \* inv, AHEAD_Y|best_dx * inv, best_dy * inv|' -e 's|dx \* inv, AHEAD_Y|dx * inv, dy * inv|' \
     > "$scratch/server_rules.inc"
 [ "$(grep -c 'const float ahead\[2\]' "$scratch/server_rules.inc")" = 2 ]
+[ "$(grep -c 'dist = 5.0f; npc->vel' "$scratch/server_rules.inc")" = 1 ]
+[ "$(grep -c 'SetPhysicsDir(npc->physics, npc->dir)' "$scratch/server_rules.inc")" = 1 ]
 [ "$(grep -c 'ps->dir - 90.0f' "$scratch/server_rules.inc")" = 1 ]
 
 sources=(

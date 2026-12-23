@@ -8,7 +8,7 @@ pub struct MapData {
     /// In the order in which the C++ runtime visits the items of a world. The order decides
     /// their ids and which ones are left out when there are more than 256.
     pub items: Vec<MapItem>,
-    /// In file order. The server goes through them backwards, as the C++ runtime does.
+    /// In file order, which is the order in which the server fills them.
     pub enemy_generators: Vec<EnemyGenerator>,
     /// Only maps of version 4 and later have one.
     pub player_start: Option<PlayerStart>,
@@ -51,9 +51,9 @@ pub struct EnemyGenerator {
 /// Where players appear.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerStart {
-    /// The server puts players on the terrain; the height counts only where there is none.
+    /// Players appear exactly here, whatever the height of the terrain.
     pub pos: [f32; 3],
-    /// View and body direction in degrees. For the camera of the client; the server does not use them.
+    /// View and body direction in degrees.
     pub yaw: f32,
     pub dir: f32,
 }

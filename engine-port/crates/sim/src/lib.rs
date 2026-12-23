@@ -8,4 +8,5 @@ pub mod map_data;
 pub mod movement;
 pub mod protocol;
 pub mod rapture;
+pub mod server;
 pub mod transport;

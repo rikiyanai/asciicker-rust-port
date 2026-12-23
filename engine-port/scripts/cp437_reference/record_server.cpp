@@ -91,7 +91,9 @@ unsigned int INTERLOCKED_INC(volatile unsigned int* p) { return ++*p; }
 uint8_t MpMoveFlagsMount(uint8_t flags) { return (flags & 0x18) >> 3; }
 int WS_WRITE(TCP_SOCKET, const uint8_t*, int, int, int) { return 0; }
 
-static uint64_t now_us = 1000000;
+// Waves come from the clock; they are the same again after this time, as if it had started at 0.
+const uint64_t WAVE_PERIOD_US = 2048 << 10;
+static uint64_t now_us;
 uint64_t a3dGetTime() { return now_us; }
 
 [[noreturn]] static void fail(const std::string& what)
@@ -157,10 +159,8 @@ struct Scene
 
     void start(float x, float y, uint32_t seed)
     {
-        static World* world = CreateWorld();
-        static Terrain* terrain = 0;
-        if (terrain) DeleteTerrain(terrain);
-        terrain = CreateTerrain();
+        World* world = CreateWorld();
+        Terrain* terrain = CreateTerrain();
         for (int py = -40; py < 40; py++)
             for (int px = -40; px < 40; px++)
                 AddTerrainPatch(terrain, px, py, (int)height);
@@ -175,6 +175,7 @@ struct Scene
         }
         enemygen_head = generators.empty() ? 0 : &generators[0];
 
+        now_us = WAVE_PERIOD_US;
         random_state = seed;
         entry('Z', 0, &seed, 4);
         state = (ServerState*)calloc(1, sizeof(ServerState));
@@ -190,6 +191,7 @@ struct Scene
     void push(int player, const void* data, size_t size)
     {
         ClientIO* cio = &state->clients[player];
+        if (cio->in_write - cio->in_read >= SVR_MSG_RING_SIZE) return;
         ClientIO::InMsg* m = &cio->in_ring[cio->in_write & SVR_MSG_RING_MASK];
         memcpy(m->data, data, size);
         m->size = (uint16_t)size;
