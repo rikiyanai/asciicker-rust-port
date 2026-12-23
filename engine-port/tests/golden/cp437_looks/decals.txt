@@ -1,0 +1,9 @@
+# Splashes painted one after another: x y radius material, cells painted by it, and the hash of
+# the material words of all patches, sorted by y and x, after it
+0.300000012 15.1999998 2.5 5 20 6a297b04
+8 16 2 5 9 0af7a122
+7.9000001 15.8999996 0.600000024 5 0 0af7a122
+-0.400000006 20.6000004 1.29999995 5 4 ba908882
+80 70 0.400000006 5 1 3bb22fd5
+-470 226.5 2.5 5 16 ed0419d5
+1000 1000 2 5 0 ed0419d5
