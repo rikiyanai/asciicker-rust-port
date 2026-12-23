@@ -477,8 +477,11 @@ fn two_players_meet_over_the_network() {
             .find(|actor| actor.kind == ActorKind::Player && actor.name == name.as_bytes())
             .map(|actor| actor.pos)
     };
+    // Keys count only once the loading screen is gone.
     wait_together(&mut players, "see each other", |players| {
-        sees(&players[0], "bob").is_some() && sees(&players[1], "ann").is_some()
+        players[1].state() == GameState::Playing
+            && sees(&players[0], "bob").is_some()
+            && sees(&players[1], "ann").is_some()
     });
 
     players[1].hold(KeyCode::KeyW);
