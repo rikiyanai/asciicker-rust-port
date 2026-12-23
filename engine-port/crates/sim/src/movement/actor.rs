@@ -91,6 +91,7 @@ impl Actor {
             && input.force.iter().all(|f| f.abs() <= NO_FORCE)
             && state.impulse.iter().all(|i| i.abs() <= NO_FORCE)
             && state.vel.iter().all(|v| v.abs() <= 2.0)
+            // As in C++ this never holds for a yaw beyond 180 degrees. Such players only cost time.
             && (input.yaw - state.yaw).abs() <= 0.01
             && state.is_grounded()
             && self.depth <= 0.1
