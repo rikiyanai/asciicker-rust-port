@@ -5,4 +5,6 @@ edition = "2024"
 description = "Rules, movement and network protocol of Asciicker, without a window or an engine"
 
 [dependencies]
+data-encoding = "2"
+sha1_smol = "1"
 thiserror = "2.0"
