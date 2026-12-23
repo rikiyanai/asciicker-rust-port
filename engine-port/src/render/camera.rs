@@ -471,10 +471,9 @@ impl GameCamera {
 ///
 /// Gated with `run_if(not(has_characters))` so it only runs when no Character
 /// entities exist (spectator/debug mode). When Character entities exist,
-/// `accumulate_player_input` (Phase 6) handles WASD and `apply_torque_to_camera`
-/// (Phase 6) handles Q/E yaw via PhysicsIO.torque.
+/// `input` handles these keys.
 pub fn camera_input_system(mut camera: ResMut<GameCamera>, keyboard: Res<ButtonInput<KeyCode>>) {
-    // Q/E rotation (spectator mode only — Phase 6 uses PhysicsIO.torque)
+    // Q/E rotation (spectator mode only)
     if keyboard.just_pressed(KeyCode::KeyQ) {
         camera.yaw -= 45.0;
     }
@@ -482,7 +481,7 @@ pub fn camera_input_system(mut camera: ResMut<GameCamera>, keyboard: Res<ButtonI
         camera.yaw += 45.0;
     }
 
-    // WASD movement (spectator mode only — Phase 6 uses accumulate_player_input)
+    // WASD movement (spectator mode only)
     let mut x_force = 0.0f32;
     let mut y_force = 0.0f32;
     if keyboard.pressed(KeyCode::KeyD) {
