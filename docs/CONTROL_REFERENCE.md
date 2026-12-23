@@ -5,6 +5,9 @@ This is the master control list for the current Rust port.
 It mixes normal gameplay controls, debug/tuning controls, and capture controls.
 Some controls only work in specific modes.
 
+All debug, tuning and capture keys (block, weather, shape-vector tuning, orbit capture)
+work only while `Ctrl` and the left `Alt` are held. The sections below name just the key.
+
 ## Normal Gameplay
 
 These work while a player character exists and the game is in `Playing`.
@@ -57,7 +60,7 @@ What it changes visually:
 
 ### Block
 
-- `F`
+- `Ctrl` + `Alt` + `F`
 
 What it does:
 - Starts blocking if the equipped shield allows it.
@@ -89,19 +92,6 @@ What it does:
 
 What it changes visually:
 - Starts the game or enters the selected menu action.
-
-### Pause / Return
-
-- `Escape`
-
-What it does:
-- `Playing` -> `Paused`
-- `Paused` -> `Playing`
-- Other states -> returns to `MainMenu`
-
-What it changes visually:
-- Pauses or resumes gameplay rendering.
-- Can return you out of stuck states.
 
 ## Spectator Mode
 

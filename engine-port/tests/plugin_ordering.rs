@@ -45,7 +45,7 @@ fn correct_plugin_order_succeeds() {
     );
 }
 
-/// Test that all 8 plugins from main.rs init (build) in order without panic.
+/// Test that the plugins from main.rs init (build) in order without panic.
 ///
 /// AssetLoaderPlugin requires AssetPlugin, so we include it explicitly
 /// since MinimalPlugins does not provide it.
@@ -60,6 +60,7 @@ fn all_plugins_init_in_main_order() {
     use asciicker_engine::game::GamePlugin;
     use asciicker_engine::physics::PhysicsPlugin;
     use asciicker_engine::terrain::TerrainPlugin;
+    use asciicker_engine::ui::UiPlugin;
     use asciicker_engine::world::WorldPlugin;
 
     let mut app = App::new();
@@ -78,6 +79,7 @@ fn all_plugins_init_in_main_order() {
         PhysicsPlugin,
         CharacterPlugin,
         GamePlugin,
+        UiPlugin,
     ));
 
     // Should not panic during plugin build
