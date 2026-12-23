@@ -2,11 +2,14 @@
 # Lets the renderer in numabe finish the cells of meshes and shores like the one in engine/.
 #
 # Usage: blended_cells.sh RUNTIME_DIR OUT_DIR
-#   OUT_DIR  gets classic_product_adapter.cpp
+#   OUT_DIR  gets classic_product_adapter.cpp and render_resolve.cpp
 #
 # In numabe such cells are finished like terrain: the color of a mesh is taken for the number
 # of a material, whose glyph is shown. engine/ mixes the colors and shows halves of cells, and
 # so does the port. The code of engine/ is put in the place of the call.
+#
+# Where the world is upside down, numabe turns the glyphs around. The halves of cells show
+# samples that are upside down already, so only the glyphs of materials are turned.
 set -euo pipefail
 
 adapter="$1/numabe/apps/classic-runtime/classic_product_adapter.cpp"
@@ -39,3 +42,8 @@ tr -d '\r' < "$adapter" | sed 's|^#include "../../|#include "|' | awk -v blend="
   /^}/ { inside = 0 }
   END { exit !done }' > "$2/classic_product_adapter.cpp"
 rm "$2/blend.inc"
+
+tr -d '\r' < "$1/numabe/engine/render/render_resolve.cpp" |
+  sed 's/^\t\t\tif (r->s3_active == 1)$/\t\t\tif (r->s3_active == 1 \&\& !use_auto_mat)/' > "$2/render_resolve.cpp"
+[ "$(grep -c 's3_active == 1 && !use_auto_mat' "$2/render_resolve.cpp")" = 1 ] ||
+  { echo "render_resolve.cpp is not the version that is known" >&2; exit 1; }

@@ -339,7 +339,6 @@ mod tests {
         TerrainShader {
             patch,
             diffuse: 200,
-            parity: 2,
             water: WATER,
             reflection,
         }
@@ -434,10 +433,13 @@ mod tests {
 
     #[test]
     fn spare_bits_mark_parity_or_reflection() {
-        let patch = patch(|_, _| 100);
-        let mut sample = Sample::clear_state();
-        shader(&patch, false).blend(&mut sample, &[60.0, 0.5, 0.5]);
-        assert_eq!(sample.spare, 2);
+        let mut patch = patch(|_, _| 100);
+        for (x, parity) in [(0, 1), (1, 2)] {
+            patch.x = x;
+            let mut sample = Sample::clear_state();
+            shader(&patch, false).blend(&mut sample, &[60.0, 0.5, 0.5]);
+            assert_eq!(sample.spare, parity);
+        }
         let mut sample = Sample::clear_state();
         shader(&patch, true).blend(&mut sample, &[40.0, 0.5, 0.5]);
         assert_eq!(sample.spare, spare_bits::REFLECTION);

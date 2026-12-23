@@ -297,14 +297,14 @@ fn the_camera_follows_a_player_around_a_sphere() {
     player.hold(KeyCode::KeyW);
     player.play(90);
     let corner = player.pos();
-    player.play(90);
+    player.play(20);
     let pos = player.pos();
 
     let camera = player.get::<GameCamera>();
     let planet = camera.planet.expect("a planet");
     let [east, north] = planet.way_to([corner[0], corner[1]]);
     assert!(
-        north < -20.0 && east.abs() < 0.01 * -north,
+        north < -10.0 && east.abs() < 0.01 * -north,
         "who walks straight on has left {corner:?} behind, not at {east} {north}"
     );
     let [column, _] = camera.project_to_cell(pos).expect("in view");

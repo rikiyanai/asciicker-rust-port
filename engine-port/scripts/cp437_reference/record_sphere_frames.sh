@@ -25,7 +25,7 @@ if [ ! -e "$build/render_s3.cpp.o" ]; then
   bash "$here/blended_cells.sh" "$runtime" "$scratch"
   (
     cd "$runtime/numabe"
-    for file in classic_product_adapter.cpp render_world_pass.cpp render_s3.cpp; do
+    for file in classic_product_adapter.cpp render_{resolve,world_pass,s3}.cpp; do
       g++ -std=gnu++17 -O2 -w -DGAME -DPURE_TERM -D_USE_MATH_DEFINES -DNUMABE \
         -DASCIICKER_RENDERER_CLASSIC_CP437=1 \
         -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver \
