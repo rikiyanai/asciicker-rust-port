@@ -2,9 +2,9 @@
 
 use bevy::prelude::Resource;
 
-/// Columns of the two buttons in the lower corners.
+/// Columns of the two buttons in the upper corners.
 pub const BAR_WIDTH: i32 = 7;
-/// Rows of the two buttons in the lower corners.
+/// Rows of the two buttons in the upper corners.
 pub const BAR_HEIGHT: i32 = 6;
 /// Columns at either side of the view that turn the player while they are pressed.
 pub const TURN_WIDTH: i32 = 8;
