@@ -19,6 +19,7 @@ use asciicker_engine::physics::PhysicsPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
 use asciicker_engine::render::assembly::register_repo_asset_source;
 use asciicker_engine::render::camera::GameCamera;
+use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::screenshot::ScreenshotPlugin;
 use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
 use asciicker_engine::terrain::TerrainPlugin;
@@ -95,7 +96,6 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         app.add_plugins(DefaultPlugins.set(window).set(assets));
     }
 
-    let starts_at_once = options.auto_start;
     app.insert_resource(options.clone());
     // IMPORTANT: Each plugin is registered independently.
     // None of these plugins add each other as sub-plugins.
@@ -126,7 +126,10 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         app.add_plugins(GridWindowPlugin);
     }
     app.world_mut().resource_mut::<GameCamera>().perspective = true;
-    if starts_at_once {
+    if options.classic_renderer {
+        app.world_mut().resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
+    }
+    if options.auto_start {
         app.add_systems(Startup, |mut state: ResMut<NextState<GameState>>| {
             state.set(GameState::Loading);
         });

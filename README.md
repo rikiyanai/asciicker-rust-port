@@ -74,11 +74,11 @@ cargo run --manifest-path engine-port/Cargo.toml --release -- play
 One picture without a window, for tests and bug reports:
 
 ```bash
-asciicker --observe-render OUT --view-tuple VIEW.json
+asciicker --observe-render OUT --view-tuple VIEW.json --renderer classic_cp437
 ```
 
 `VIEW.json` holds `camera`, `light` and `water` as in the JSON of a screenshot, which can be
-used directly. `OUT` gets the picture as `.xp`, its cells as `.jsonl` and its view as `.json`.
+used directly. The renderer `classic_cp437` chooses characters as the C++ runtime does. `OUT` gets the picture as `.xp`, its cells as `.jsonl` and its view as `.json`.
 
 ## Testing
 

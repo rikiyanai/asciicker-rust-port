@@ -3,15 +3,18 @@
 use bevy::image::{CompressedImageFormats, ImageLoaderSettings, ImageSampler, ImageType};
 use bevy::input::InputSystems;
 use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode, WindowResolution};
 use bevy::winit::WINIT_WINDOWS;
 
 use crate::cli::{CellSize, LaunchOptions};
+use crate::game::state::GameState;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::output::gpu_plugin::AsciiGpuPlugin;
 use crate::output::gpu_types::AsciiRenderConfig;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
+use crate::screenshot::world_is_loaded;
 
 /// Pixels per side of the characters of `assets/fonts/cp437_<n>x<n>.png`.
 pub const FONT_SIZES: [u32; 14] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40];
@@ -164,7 +167,24 @@ impl Plugin for GridWindowPlugin {
             (obey_display_commands, fit_grid_to_window)
                 .chain()
                 .before(camera_update_system),
+        )
+        .add_systems(
+            Last,
+            capture_frame.run_if(in_state(GameState::MainMenu).or(world_is_loaded)),
         );
+    }
+}
+
+/// Save the pixels of the fifth frame if [`LaunchOptions::capture_frame`] asks for it.
+fn capture_frame(options: Res<LaunchOptions>, mut frames: Local<u32>, mut commands: Commands) {
+    let Some(path) = &options.capture_frame else {
+        return;
+    };
+    *frames += 1;
+    if *frames == 5 {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path.clone()));
     }
 }
 
