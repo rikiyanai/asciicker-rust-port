@@ -188,7 +188,7 @@ fn run(editor: &mut Editor, line: &str) {
 /// The answers without what C++ writes for its developers and without its line breaks in
 /// wrong places.
 fn answers(text: &str) -> Vec<String> {
-    const LOGS: [&str; 8] = [
+    const LOGS: [&str; 10] = [
         "[EDITOR]",
         "[FL",
         "[SPRITE",
@@ -196,6 +196,8 @@ fn answers(text: &str) -> Vec<String> {
         "[RebuildWorld]",
         "[LoadSprite]",
         "[SaveWorld]",
+        "[Test] Running script",
+        "[Test] Script execution complete",
         "'",
     ];
     let lines = text.lines().filter(|line| !line.is_empty());
@@ -247,19 +249,27 @@ fn check(name: &str) {
     let mut editor = Editor::new(Library::new(&assets));
     editor.random = FastRand::new(1);
     let mut text = String::new();
-    for line in script.unwrap().lines() {
+    let script = script.unwrap();
+    // The rest is for --test-script.
+    let (script, test_script) = script.split_once("!test_script\n").unwrap_or((&script, ""));
+    let insert_paths = |text: &str| {
+        text.replace("$OUT", &out_text)
+            .replace("$ASSETS", assets.to_str().unwrap())
+    };
+    for line in script.lines() {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let line = line
-            .replace("$OUT", &out_text)
-            .replace("$ASSETS", assets.to_str().unwrap());
+        let line = insert_paths(line);
         if line.starts_with('!') {
             run(&mut editor, &line);
         } else {
             text += &editor.command(&line, &mut NoWindow).unwrap();
         }
     }
+    editor.run_test_script(&insert_paths(test_script), |line| {
+        text += &format!("[Test] {line}\n");
+    });
     let text = text
         .replace(&out_text, "$OUT")
         .replace(assets.to_str().unwrap(), "$ASSETS");
@@ -303,4 +313,4 @@ macro_rules! scripts {
     ($($name:ident)*) => { $(#[test] fn $name() { check(stringify!($name)); })* };
 }
 
-scripts! { bake game_map game_map_objects generators instances materials merge paint patches sculpt sprites undo view }
+scripts! { bake game_map game_map_objects generators instances materials merge paint patches sculpt sprites test_script undo view }
