@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::sample_buffer::Sample;
 
 // ---------------------------------------------------------------------------
@@ -68,6 +70,18 @@ pub fn rasterize(
     v: [&[i32; 4]; 3],
     double_sided: bool,
 ) {
+    rasterize_rows(buf, w, 0..h, shader, v, double_sided);
+}
+
+/// [`rasterize`] restricted to the screen rows in `rows`; `buf` holds only those.
+pub fn rasterize_rows(
+    buf: &mut [Sample],
+    w: i32,
+    rows: Range<i32>,
+    shader: &impl RasterShader,
+    v: [&[i32; 4]; 3],
+    double_sided: bool,
+) {
     // Cull check: if all 3 vertices share a common cull bit, skip.
     if v[0][3] & v[1][3] & v[2][3] != 0 {
         return;
@@ -80,13 +94,13 @@ pub fn rasterize(
         if area >= 0x10000 {
             return; // degenerate (too large)
         }
-        rasterize_ccw(buf, w, h, shader, v, area);
+        rasterize_ccw(buf, w, rows, shader, v, area);
     } else if area < 0 && double_sided {
         // CW winding (only when double-sided)
         if area <= -0x10000 {
             return; // degenerate
         }
-        rasterize_cw(buf, w, h, shader, v, area);
+        rasterize_cw(buf, w, rows, shader, v, area);
     }
     // area == 0: degenerate (zero-area), skip
 }
@@ -99,7 +113,7 @@ pub fn rasterize(
 fn rasterize_ccw(
     buf: &mut [Sample],
     w: i32,
-    h: i32,
+    rows: Range<i32>,
     shader: &impl RasterShader,
     v: [&[i32; 4]; 3],
     area: i32,
@@ -109,8 +123,8 @@ fn rasterize_ccw(
     // Bounding box clamped to buffer
     let left = 0.max(v[0][0].min(v[1][0]).min(v[2][0]));
     let right = w.min(v[0][0].max(v[1][0]).max(v[2][0]));
-    let bottom = 0.max(v[0][1].min(v[1][1]).min(v[2][1]));
-    let top = h.min(v[0][1].max(v[1][1]).max(v[2][1]));
+    let bottom = rows.start.max(v[0][1].min(v[1][1]).min(v[2][1]));
+    let top = rows.end.min(v[0][1].max(v[1][1]).max(v[2][1]));
 
     if left >= right || bottom >= top {
         return;
@@ -157,7 +171,7 @@ fn rasterize_ccw(
             // Interpolate depth
             let z = nbc[0] * v[0][2] as f32 + nbc[1] * v[1][2] as f32 + nbc[2] * v[2][2] as f32;
 
-            let idx = (w * y + x) as usize;
+            let idx = (w * (y - rows.start) + x) as usize;
             shader.blend(&mut buf[idx], z, nbc);
         }
     }
@@ -170,7 +184,7 @@ fn rasterize_ccw(
 fn rasterize_cw(
     buf: &mut [Sample],
     w: i32,
-    h: i32,
+    rows: Range<i32>,
     shader: &impl RasterShader,
     v: [&[i32; 4]; 3],
     area: i32,
@@ -180,8 +194,8 @@ fn rasterize_cw(
     // Bounding box clamped to buffer
     let left = 0.max(v[0][0].min(v[1][0]).min(v[2][0]));
     let right = w.min(v[0][0].max(v[1][0]).max(v[2][0]));
-    let bottom = 0.max(v[0][1].min(v[1][1]).min(v[2][1]));
-    let top = h.min(v[0][1].max(v[1][1]).max(v[2][1]));
+    let bottom = rows.start.max(v[0][1].min(v[1][1]).min(v[2][1]));
+    let top = rows.end.min(v[0][1].max(v[1][1]).max(v[2][1]));
 
     if left >= right || bottom >= top {
         return;
@@ -227,7 +241,7 @@ fn rasterize_cw(
             // Interpolate depth
             let z = nbc[0] * v[0][2] as f32 + nbc[1] * v[1][2] as f32 + nbc[2] * v[2][2] as f32;
 
-            let idx = (w * y + x) as usize;
+            let idx = (w * (y - rows.start) + x) as usize;
             shader.blend(&mut buf[idx], z, nbc);
         }
     }
@@ -251,6 +265,18 @@ fn rasterize_cw(
 /// * `to` - End point [x, y, z] in sample-buffer integer coordinates
 /// * `or_bits` - Spare bits to OR into each touched sample (e.g., 0x04 for grid)
 pub fn bresenham(buf: &mut [Sample], w: i32, h: i32, from: [i32; 3], to: [i32; 3], or_bits: u8) {
+    bresenham_rows(buf, w, 0..h, from, to, or_bits);
+}
+
+/// [`bresenham`] restricted to the screen rows in `rows`; `buf` holds only those.
+pub fn bresenham_rows(
+    buf: &mut [Sample],
+    w: i32,
+    rows: Range<i32>,
+    from: [i32; 3],
+    to: [i32; 3],
+    or_bits: u8,
+) {
     let sx = to[0] - from[0];
     let sy = to[1] - from[1];
 
@@ -288,9 +314,9 @@ pub fn bresenham(buf: &mut [Sample], w: i32, h: i32, from: [i32; 3], to: [i32; 3
         while x < x1 {
             let a = (x - from[0]) as f32 + 0.5;
             let y = (a * sy as f32 * n + from[1] as f32 + 0.5).floor() as i32;
-            if y >= 0 && y < h {
+            if rows.contains(&y) {
                 let z = a * sz as f32 * n + from[2] as f32;
-                let idx = (w * y + x) as usize;
+                let idx = (w * (y - rows.start) + x) as usize;
                 if buf[idx].depth_test_ro(z) {
                     buf[idx].spare |= or_bits;
                 }
@@ -304,15 +330,15 @@ pub fn bresenham(buf: &mut [Sample], w: i32, h: i32, from: [i32; 3], to: [i32; 3
         // Vertical domain, step by 1
         let n = 1.0_f32 / sy as f32;
 
-        let y0 = 0.max(from[1]);
-        let y1 = h.min(to[1]);
+        let y0 = rows.start.max(from[1]);
+        let y1 = rows.end.min(to[1]);
 
         for y in y0..y1 {
             let a = (y - from[1]) as f32;
             let x = (a * sx as f32 * n + from[0] as f32 + 0.5).floor() as i32;
             if x >= 0 && x < w {
                 let z = a * sz as f32 * n + from[2] as f32;
-                let idx = (w * y + x) as usize;
+                let idx = (w * (y - rows.start) + x) as usize;
                 if buf[idx].depth_test_ro(z) {
                     buf[idx].spare |= or_bits;
                 }

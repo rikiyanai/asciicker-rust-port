@@ -15,6 +15,7 @@ use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, debug_flags};
 use crate::render::mesh_shader::render_mesh;
+use crate::render::parallel::par_rows2;
 use crate::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
 use crate::render::types::AnsiCell;
 use crate::terrain::RuntimeTerrain;
@@ -84,10 +85,7 @@ pub fn render_water_reflections(
         // F242 FIX: Save pre-reflection heights to identify underwater cells.
         // After the reflection render, we can't tell which cells were originally
         // underwater vs above-water, so we save heights before rendering.
-        let pre_heights: Vec<f32> = sample_buffer.samples.iter().map(|s| s.height).collect();
-        let pre_spares: Vec<u8> = sample_buffer.samples.iter().map(|s| s.spare).collect();
-        let pre_visuals: Vec<u16> = sample_buffer.samples.iter().map(|s| s.visual).collect();
-        let pre_diffuse: Vec<u8> = sample_buffer.samples.iter().map(|s| s.diffuse).collect();
+        let before = sample_buffer.samples.clone();
 
         // Build a flipped camera for the terrain shader.
         // F242 FIX: Set perspective=false so render_patch uses the flipped view_tm
@@ -104,19 +102,17 @@ pub fn render_water_reflections(
         flipped_world_camera.update(dw, dh);
         flipped_world_camera.extract_frustum_planes(dw, dh);
 
-        terrain.query_visible(&flipped_planes, |patch| {
-            crate::render::terrain_shader::render_patch(
-                &mut sample_buffer.samples,
-                buf_w,
-                buf_h,
-                patch,
-                patch.x,
-                patch.y,
-                &flipped_camera,
-                Some(water_z),
-                false,
-            );
-        });
+        let mut patches = Vec::new();
+        terrain.query_visible(&flipped_planes, |patch| patches.push(patch));
+        crate::render::terrain_shader::render_patches(
+            &mut sample_buffer.samples,
+            buf_w,
+            buf_h,
+            &patches,
+            &flipped_camera,
+            Some(water_z),
+            false,
+        );
 
         let reflected_camera_pos = [camera.pos[0] as f64, camera.pos[1] as f64, reflected_z];
         for visible in
@@ -145,22 +141,11 @@ pub fn render_water_reflections(
         // Step 5: Keep reflected output only on the original underwater mask.
         // Anything the reflection pass wrote outside the pre-existing underwater
         // region reads like the world folding onto the sky/ceiling.
-        for (i, sample) in sample_buffer.samples.iter_mut().enumerate() {
-            let pre_h = pre_heights[i];
-            let pre_spare = pre_spares[i];
-            let was_underwater = pre_h > Sample::CLEAR_HEIGHT && pre_h <= water_z;
-            let changed = sample.height != pre_h
-                || sample.spare != pre_spare
-                || sample.visual != pre_visuals[i]
-                || sample.diffuse != pre_diffuse[i];
-
-            if was_underwater {
+        for (sample, before) in sample_buffer.samples.iter_mut().zip(&before) {
+            if before.height > Sample::CLEAR_HEIGHT && before.height <= water_z {
                 sample.spare = (sample.spare & !spare_bits::PARITY_MASK) | spare_bits::REFLECTION;
-            } else if changed {
-                sample.height = pre_h;
-                sample.spare = pre_spare;
-                sample.visual = pre_visuals[i];
-                sample.diffuse = pre_diffuse[i];
+            } else {
+                *sample = *before;
             }
         }
     }
@@ -195,21 +180,40 @@ fn extract_frustum_planes_from_tm(
 /// * `samples` - Sample buffer for reflection detection via spare bits
 /// * `cells` - Resolve buffer (AnsiCell with xterm-256 palette indices)
 /// * `grid_w` - ASCII grid width
-/// * `grid_h` - ASCII grid height
 /// * `time` - Animation time for noise offset
 pub fn apply_water_ripple_pass(
     samples: &[Sample],
     cells: &mut [AnsiCell],
     grid_w: i32,
-    grid_h: i32,
     time: f32,
-    mut debug_cells: Option<&mut [RenderDebugCell]>,
+    debug_cells: &mut [RenderDebugCell],
 ) {
     let fbm = Fbm::<Perlin>::default().set_octaves(4);
+    par_rows2(
+        cells,
+        debug_cells,
+        grid_w as usize,
+        4,
+        |row, cells, debug| {
+            ripple_rows(samples, cells, grid_w, row as i32, time, &fbm, debug);
+        },
+    );
+}
 
-    for cy in 0..grid_h {
+/// Ripple the rows starting at `first_row` that `cells` and `debug_cells` hold.
+fn ripple_rows(
+    samples: &[Sample],
+    cells: &mut [AnsiCell],
+    grid_w: i32,
+    first_row: i32,
+    time: f32,
+    fbm: &Fbm<Perlin>,
+    debug_cells: &mut [RenderDebugCell],
+) {
+    let rows = cells.len() as i32 / grid_w;
+    for cy in first_row..first_row + rows {
         for cx in 0..grid_w {
-            let cell_idx = (cy * grid_w + cx) as usize;
+            let cell_idx = ((cy - first_row) * grid_w + cx) as usize;
 
             // Check if corresponding sample has REFLECTION spare bits
             // Sample coordinates: sx = 2 + 2*cx, sy = 2 + 2*cy
@@ -228,12 +232,8 @@ pub fn apply_water_ripple_pass(
             }
 
             // Apply ripple to this cell
-            if apply_water_ripple(&fbm, &mut cells[cell_idx], cx, cy, time) {
-                if let Some(debug_cells) = debug_cells.as_deref_mut()
-                    && let Some(cell) = debug_cells.get_mut(cell_idx)
-                {
-                    cell.flags |= debug_flags::APPLIED_RIPPLE;
-                }
+            if apply_water_ripple(fbm, &mut cells[cell_idx], cx, cy, time) {
+                debug_cells[cell_idx].flags |= debug_flags::APPLIED_RIPPLE;
             }
         }
     }
@@ -428,7 +428,8 @@ mod tests {
 
         let original_fgs: Vec<u8> = cells.iter().map(|c| c.fg).collect();
 
-        apply_water_ripple_pass(&samples, &mut cells, grid_w, grid_h, 1.0, None);
+        let mut debug = vec![RenderDebugCell::default(); cells.len()];
+        apply_water_ripple_pass(&samples, &mut cells, grid_w, 1.0, &mut debug);
 
         // Cell (0,0) should be unchanged (no reflection flag)
         assert_eq!(

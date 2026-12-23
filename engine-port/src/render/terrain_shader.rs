@@ -5,12 +5,18 @@
 //! (not RGB555) with `spare = 0` (no MESH_FLAG) so that the resolve stage
 //! takes the material path.
 
+use std::ops::Range;
+
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 use crate::render::camera::GameCamera;
 use crate::render::math::{transform_vertex, transform_vertex_perspective};
-use crate::render::rasterizer::{RasterShader, bresenham, rasterize};
+use crate::render::parallel::{par_fill_cells, par_rows};
+use crate::render::rasterizer::{RasterShader, bresenham_rows, rasterize_rows};
 use crate::render::sample_buffer::{Sample, spare_bits};
 use crate::terrain::patch_runtime::RuntimePatch;
+
+type ScreenVertex = [i32; 4];
+type ScreenLine = ([i32; 3], [i32; 3]);
 
 /// Default light direction `[lx, ly, lz, ambient]`.
 /// Sun from upper-left, 30% ambient. Matches typical C++ scene setup.
@@ -116,23 +122,111 @@ pub fn render_patch(
     water_z: Option<f32>,
     draw_grid_cross: bool,
 ) {
-    let view_tm = &camera.view_tm;
+    ProjectedPatch::new(
+        patch,
+        patch_x,
+        patch_y,
+        camera,
+        buf_w,
+        buf_h,
+        draw_grid_cross,
+    )
+    .draw_rows(buf, buf_w, 0..buf_h, water_z);
+}
 
-    // Project the (VISUAL_CELLS + 1)^2 visual-cell corners once; adjacent cells
-    // share them. `None` means behind the camera.
-    let vertices: [[Option<[i32; 4]>; VISUAL_CELLS + 1]; VISUAL_CELLS + 1] =
-        std::array::from_fn(|v| {
+/// Render `patches` in order, as repeated [`render_patch`] calls would, using
+/// the compute task pool. Tasks own disjoint bands of rows and each draws all
+/// patches in order, so the output is identical to the sequential loop.
+pub fn render_patches(
+    buf: &mut [Sample],
+    buf_w: i32,
+    buf_h: i32,
+    patches: &[&RuntimePatch],
+    camera: &GameCamera,
+    water_z: Option<f32>,
+    draw_grid_cross: bool,
+) {
+    const PATCHES_PER_ROW: usize = 8;
+    const BAND_ROWS: usize = 16;
+
+    let mut projected: Vec<Option<ProjectedPatch>> = patches.iter().map(|_| None).collect();
+    par_fill_cells(&mut projected, PATCHES_PER_ROW, |x, y| {
+        let patch = patches[y * PATCHES_PER_ROW + x];
+        Some(ProjectedPatch::new(
+            patch,
+            patch.x,
+            patch.y,
+            camera,
+            buf_w,
+            buf_h,
+            draw_grid_cross,
+        ))
+    });
+    par_rows(buf, buf_w as usize, BAND_ROWS, |first_row, band| {
+        let first_row = first_row as i32;
+        let rows = first_row..first_row + band.len() as i32 / buf_w;
+        for patch in projected.iter().flatten() {
+            patch.draw_rows(band, buf_w, rows.clone(), water_z);
+        }
+    });
+}
+
+/// A patch with its vertices in sample-buffer coordinates, ready to rasterize.
+struct ProjectedPatch<'a> {
+    patch: &'a RuntimePatch,
+    /// The visual-cell corners, shared by adjacent cells. `None`: behind the camera.
+    vertices: [[Option<ScreenVertex>; VISUAL_CELLS + 1]; VISUAL_CELLS + 1],
+    /// Screen rows the triangles can cover; empty if they miss the buffer.
+    rows: Range<i32>,
+    grid_cross: [Option<ScreenLine>; 2],
+}
+
+impl<'a> ProjectedPatch<'a> {
+    fn new(
+        patch: &'a RuntimePatch,
+        patch_x: i32,
+        patch_y: i32,
+        camera: &GameCamera,
+        buf_w: i32,
+        buf_h: i32,
+        draw_grid_cross: bool,
+    ) -> Self {
+        let vertices = std::array::from_fn(|v| {
             std::array::from_fn(|u| {
                 let world = visual_corner(patch, patch_x, patch_y, u, v);
                 if camera.perspective {
                     transform_vertex_perspective(world, camera, buf_w, buf_h)
                 } else {
-                    Some(transform_vertex(world, view_tm))
+                    Some(transform_vertex(world, &camera.view_tm))
                 }
             })
         });
+        Self {
+            patch,
+            rows: covered_rows(&vertices, buf_w, buf_h),
+            vertices,
+            grid_cross: if draw_grid_cross {
+                patch_grid_cross(buf_w, buf_h, patch, patch_x, patch_y, camera)
+            } else {
+                [None, None]
+            },
+        }
+    }
 
-    if patch_touches_buffer(&vertices, buf_w, buf_h) {
+    /// Draw the part of the patch inside screen rows `rows`; `buf` holds only those.
+    fn draw_rows(&self, buf: &mut [Sample], buf_w: i32, rows: Range<i32>, water_z: Option<f32>) {
+        if self.rows.start < rows.end && rows.start < self.rows.end {
+            self.draw_cells(buf, buf_w, &rows, water_z);
+        }
+        for (from, to) in self.grid_cross.into_iter().flatten() {
+            bresenham_rows(buf, buf_w, rows.clone(), from, to, spare_bits::GRID);
+        }
+    }
+
+    fn draw_cells(&self, buf: &mut [Sample], buf_w: i32, rows: &Range<i32>, water_z: Option<f32>) {
+        let Self {
+            patch, vertices, ..
+        } = self;
         // Draw height cell by height cell. The order is significant: water clamping
         // gives overlapping underwater fragments equal heights, so the first wins.
         for i in 0..VISUAL_CELLS * VISUAL_CELLS {
@@ -169,13 +263,9 @@ pub fn render_patch(
                 [[sv00, sv10, sv01], [sv10, sv11, sv01]]
             };
             for triangle in triangles {
-                rasterize(buf, buf_w, buf_h, &shader, triangle, false);
+                rasterize_rows(buf, buf_w, rows.clone(), &shader, triangle, false);
             }
         }
-    }
-
-    if draw_grid_cross {
-        draw_patch_grid_cross(buf, buf_w, buf_h, patch, patch_x, patch_y, camera, view_tm);
     }
 }
 
@@ -210,12 +300,13 @@ fn visual_corner(patch: &RuntimePatch, patch_x: i32, patch_y: i32, u: usize, v: 
     [world(patch_x, u), world(patch_y, v), world_z]
 }
 
-/// Whether the screen bounding box of the projected corners covers any pixel.
-fn patch_touches_buffer<const N: usize>(
-    vertices: &[[Option<[i32; 4]>; N]; N],
+/// Buffer rows inside the screen bounding box of the projected corners.
+/// Empty when the box misses the buffer.
+fn covered_rows<const N: usize>(
+    vertices: &[[Option<ScreenVertex>; N]; N],
     buf_w: i32,
     buf_h: i32,
-) -> bool {
+) -> Range<i32> {
     let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
     for vertex in vertices.iter().flatten().flatten() {
         for axis in 0..2 {
@@ -223,7 +314,11 @@ fn patch_touches_buffer<const N: usize>(
             hi[axis] = hi[axis].max(vertex[axis]);
         }
     }
-    hi[0] > 0 && hi[1] > 0 && lo[0] < buf_w && lo[1] < buf_h
+    if hi[0] > 0 && hi[1] > 0 && lo[0] < buf_w && lo[1] < buf_h {
+        lo[1].max(0)..hi[1].min(buf_h)
+    } else {
+        0..0
+    }
 }
 
 fn project_patch_vertex(
@@ -265,45 +360,33 @@ fn project_patch_vertex(
     }
 }
 
-fn draw_patch_grid_cross(
-    buf: &mut [Sample],
+/// Screen lines of the grid cross drawn through the middle of a patch.
+fn patch_grid_cross(
     buf_w: i32,
     buf_h: i32,
     patch: &RuntimePatch,
     patch_x: i32,
     patch_y: i32,
     camera: &GameCamera,
-    view_tm: &[f64; 16],
-) {
+) -> [Option<ScreenLine>; 2] {
     let mid = HEIGHT_CELLS / 2;
     let lift = HEIGHT_SCALE as f64 * 0.5;
 
-    let world_vertex = |vx: usize, vy: usize| -> (f64, f64, f64) {
-        (
-            (patch_x * PATCH_STRIDE + vx as i32 * VISUAL_CELLS as i32) as f64,
-            (patch_y * PATCH_STRIDE + vy as i32 * VISUAL_CELLS as i32) as f64,
+    let project = |vx: usize, vy: usize| {
+        project_patch_vertex(
+            (patch_x * PATCH_STRIDE + (vx * VISUAL_CELLS) as i32) as f64,
+            (patch_y * PATCH_STRIDE + (vy * VISUAL_CELLS) as i32) as f64,
             patch.height[vy][vx] as f64 + lift,
+            camera,
+            &camera.view_tm,
+            buf_w,
+            buf_h,
         )
     };
-
-    let (hx0, hy0, hz0) = world_vertex(0, mid);
-    let (hx1, hy1, hz1) = world_vertex(HEIGHT_CELLS, mid);
-    let (vx0, vy0, vz0) = world_vertex(mid, 0);
-    let (vx1, vy1, vz1) = world_vertex(mid, HEIGHT_CELLS);
-
-    if let (Some(from), Some(to)) = (
-        project_patch_vertex(hx0, hy0, hz0, camera, view_tm, buf_w, buf_h),
-        project_patch_vertex(hx1, hy1, hz1, camera, view_tm, buf_w, buf_h),
-    ) {
-        bresenham(buf, buf_w, buf_h, from, to, spare_bits::GRID);
-    }
-
-    if let (Some(from), Some(to)) = (
-        project_patch_vertex(vx0, vy0, vz0, camera, view_tm, buf_w, buf_h),
-        project_patch_vertex(vx1, vy1, vz1, camera, view_tm, buf_w, buf_h),
-    ) {
-        bresenham(buf, buf_w, buf_h, from, to, spare_bits::GRID);
-    }
+    [
+        project(0, mid).zip(project(HEIGHT_CELLS, mid)),
+        project(mid, 0).zip(project(mid, HEIGHT_CELLS)),
+    ]
 }
 
 #[cfg(test)]

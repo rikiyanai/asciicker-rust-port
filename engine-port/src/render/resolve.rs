@@ -12,6 +12,7 @@
 
 use super::debug_cells::{RenderDebugCell, debug_flags};
 use super::material::{AUTO_MAT, Material};
+use super::parallel::par_rows2;
 use super::quantize::{rgb2pal, rgb555_to_rgb888};
 use super::sample_buffer::{Sample, spare_bits};
 use super::types::AnsiCell;
@@ -42,12 +43,13 @@ pub fn resolve(
     materials: &[Material],
     output: &mut [AnsiCell],
 ) {
-    resolve_impl(
+    debug_assert_eq!(output.len(), (ascii_w * ascii_h) as usize);
+    resolve_rows(
         samples,
         dw,
         dh,
         ascii_w,
-        ascii_h,
+        0,
         materials,
         output,
         None,
@@ -66,45 +68,55 @@ pub fn resolve_with_debug(
     debug_output: &mut [RenderDebugCell],
     water_z: f32,
 ) {
-    resolve_impl(
-        samples,
-        dw,
-        dh,
-        ascii_w,
-        ascii_h,
-        materials,
+    debug_assert_eq!(output.len(), (ascii_w * ascii_h) as usize);
+    par_rows2(
         output,
-        Some(debug_output),
-        water_z,
+        debug_output,
+        ascii_w as usize,
+        4,
+        |row, output, debug| {
+            resolve_rows(
+                samples,
+                dw,
+                dh,
+                ascii_w,
+                row as i32,
+                materials,
+                output,
+                Some(debug),
+                water_z,
+            );
+        },
     );
 }
 
-fn resolve_impl(
+/// Resolve the cell rows starting at `first_row` that `output` holds.
+fn resolve_rows(
     samples: &[Sample],
     dw: i32,
     dh: i32,
     ascii_w: i32,
-    ascii_h: i32,
+    first_row: i32,
     materials: &[Material],
     output: &mut [AnsiCell],
     mut debug_output: Option<&mut [RenderDebugCell]>,
     water_z: f32,
 ) {
     debug_assert_eq!(samples.len(), (dw * dh) as usize);
-    debug_assert_eq!(output.len(), (ascii_w * ascii_h) as usize);
+    let end_row = first_row + output.len() as i32 / ascii_w.max(1);
     debug_assert!(dw >= 2 * ascii_w + 4);
-    debug_assert!(dh >= 2 * ascii_h + 4);
+    debug_assert!(dh >= 2 * end_row + 4);
     if let Some(debug_output) = debug_output.as_ref() {
-        debug_assert_eq!(debug_output.len(), (ascii_w * ascii_h) as usize);
+        debug_assert_eq!(debug_output.len(), output.len());
     }
 
     // Precompute sky palette index (C++ render.cpp:2884 clear color)
     // Sky blue: RGB555(12,12,27) → RGB888(100,100,220)
     let sky_pal = rgb2pal([100, 100, 220]);
 
-    for cy in 0..ascii_h {
+    for cy in first_row..end_row {
         for cx in 0..ascii_w {
-            let out_idx = (cy * ascii_w + cx) as usize;
+            let out_idx = ((cy - first_row) * ascii_w + cx) as usize;
 
             // 2x2 block position in sample buffer (skip +2 border)
             let sx = 2 + 2 * cx;

@@ -6,6 +6,7 @@ pub mod font;
 pub mod material;
 pub mod math;
 pub mod mesh_shader;
+pub mod parallel;
 pub mod pipeline;
 pub mod quantize;
 pub mod rasterizer;

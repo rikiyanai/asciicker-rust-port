@@ -278,15 +278,15 @@ fn test_aabb_frustum(
 ///
 /// `planes` is a slice of frustum planes `[a, b, c, d]` where `ax+by+cz+d >= 0`
 /// means inside.
-pub fn query_terrain_frustum<F>(
-    node: &QuadNode,
+pub fn query_terrain_frustum<'a, F>(
+    node: &'a QuadNode,
     level: i32,
     bx: i32,
     by: i32,
     planes: &[[f64; 4]],
     callback: &mut F,
 ) where
-    F: FnMut(&RuntimePatch),
+    F: FnMut(&'a RuntimePatch),
 {
     // AABB in camera-pos-space (same as the frustum planes), where a patch is
     // VISUAL_CELLS wide. Matches C++ QueryTerrain: origin `x * VISUAL_CELLS`,
@@ -359,9 +359,9 @@ pub fn query_terrain_frustum<F>(
 }
 
 /// Visit all patches in a subtree (no frustum testing).
-fn visit_all<F>(node: &QuadNode, callback: &mut F)
+fn visit_all<'a, F>(node: &'a QuadNode, callback: &mut F)
 where
-    F: FnMut(&RuntimePatch),
+    F: FnMut(&'a RuntimePatch),
 {
     match node {
         QuadNode::Leaf(patch) => callback(patch),

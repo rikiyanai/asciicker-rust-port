@@ -73,9 +73,9 @@ impl RuntimeTerrain {
     ///
     /// Clones `planes` into a local `Vec` to allow plane elimination during
     /// traversal. Calls `callback` for each visible `RuntimePatch`.
-    pub fn query_visible<F>(&self, planes: &[[f64; 4]], mut callback: F)
+    pub fn query_visible<'a, F>(&'a self, planes: &[[f64; 4]], mut callback: F)
     where
-        F: FnMut(&RuntimePatch),
+        F: FnMut(&'a RuntimePatch),
     {
         if let Some(ref root) = self.root {
             let planes_vec: Vec<[f64; 4]> = planes.to_vec();

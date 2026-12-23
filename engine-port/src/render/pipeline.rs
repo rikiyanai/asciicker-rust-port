@@ -10,7 +10,6 @@
 use std::time::Instant;
 
 use bevy::prelude::*;
-use bevy::tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
 
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::WaterConfig;
@@ -19,6 +18,7 @@ use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::debug_cells::{RenderDebugGrid, debug_flags};
 use crate::render::mesh_shader::render_mesh;
+use crate::render::parallel::par_fill_cells;
 use crate::render::quantize::rgb2pal;
 use crate::render::resolve::resolve_with_debug;
 use crate::render::resolve_bridge::XTERM_256_PALETTE;
@@ -296,21 +296,6 @@ fn choose_final_colors(
         XTERM_256_PALETTE[fg_pal as usize],
         XTERM_256_PALETTE[bg_pal as usize],
     )
-}
-
-/// Fill `out` (row-major, `width` wide) with `f(x, y)`, splitting rows across the
-/// compute task pool. `f` must be pure; the result does not depend on scheduling.
-fn par_fill_cells<T: Send>(mut out: &mut [T], width: usize, f: impl Fn(usize, usize) -> T + Sync) {
-    if out.is_empty() {
-        return;
-    }
-    const ROWS_PER_TASK: usize = 4;
-    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-    out.par_chunk_map_mut(pool, width * ROWS_PER_TASK, |chunk, cells| {
-        for (i, cell) in cells.iter_mut().enumerate() {
-            *cell = f(i % width, chunk * ROWS_PER_TASK + i / width);
-        }
-    });
 }
 
 /// Final look of one cell after glyph selection.
@@ -626,20 +611,12 @@ pub fn render_pipeline_system(
 
         // Stage 2: TERRAIN (real rasterization with frustum culling)
         let t1 = Instant::now();
-        let mut _terrain_patch_count = 0u32;
-        if terrain.root.is_some() {
-            terrain.query_visible(&camera.frustum_planes, |patch| {
-                _terrain_patch_count += 1;
-                let wz = if water_config.water_z > f32::NEG_INFINITY {
-                    Some(water_config.water_z)
-                } else {
-                    None
-                };
-                crate::render::terrain_shader::render_patch(
-                    buf, buf_w, buf_h, patch, patch.x, patch.y, &camera, wz, true,
-                );
-            });
-        }
+        let water_z = (water_config.water_z > f32::NEG_INFINITY).then_some(water_config.water_z);
+        let mut patches = Vec::new();
+        terrain.query_visible(&camera.frustum_planes, |patch| patches.push(patch));
+        crate::render::terrain_shader::render_patches(
+            buf, buf_w, buf_h, &patches, &camera, water_z, true,
+        );
         timing.terrain_us = t1.elapsed().as_micros() as u64;
 
         // Stage 3: WORLD (real rasterization for meshes, placeholder for sprites)
@@ -818,9 +795,8 @@ pub fn render_pipeline_system(
                 &sample_buffer.samples,
                 &mut resolve_buf,
                 ascii_w as i32,
-                ascii_h as i32,
                 water_config.ripple_time,
-                Some(&mut debug_grid.cells),
+                &mut debug_grid.cells,
             );
         }
 
