@@ -12,7 +12,7 @@ use crate::template::{self, Template};
 use crate::{Error, glyphs};
 
 /// The program that opens a finished sheet; it lies beside this one.
-const EDITOR: &str = "xp_tool";
+const EDITOR: &str = "xp_sprite_editor";
 
 /// The layout of a sheet names a number by one digit up to Z.
 const MAX_ANGLES: usize = 35;
@@ -38,7 +38,7 @@ pub struct Wizard<'a> {
     pub staging: PathBuf,
     /// Lets the user pick a file, if there is a dialog for that; `None` means none was picked.
     pub browse: Option<fn(&Files) -> Option<PathBuf>>,
-    /// Opens a file in a program that lies beside this one, and waits for its end.
+    /// Opens a file in a program that lies beside this one.
     pub open: fn(&str, &Path) -> std::io::Result<()>,
 }
 
@@ -358,10 +358,11 @@ impl Wizard<'_> {
         self.line(&format!("  {text}"))?;
         let bytes = path.metadata()?.len();
         self.line(&format!("  Size:   {:.1} KB", bytes as f64 / 1024.0))?;
-        if self.ask_yes("\n  Open in XP Tool?", true)?
-            && let Err(error) = (self.open)(EDITOR, path)
-        {
-            let text = self.yellow(&format!("Could not launch XP Tool: {error}"));
+        if self.ask_yes("\n  Open in XP Tool?", true)? {
+            let text = match (self.open)(EDITOR, path) {
+                Ok(()) => self.green("Launched XP Tool."),
+                Err(error) => self.yellow(&format!("Could not launch XP Tool: {error}")),
+            };
             self.line(&format!("  {text}"))?;
         }
         let rule = "=".repeat(50);

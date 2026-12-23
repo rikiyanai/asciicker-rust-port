@@ -23,7 +23,7 @@ fn talk(staging: &Path, answers: &[&str]) -> (String, Result<(), Stop>) {
         staging: staging.into(),
         browse: None,
         open: |program, path| {
-            assert_eq!(program, "xp_tool");
+            assert_eq!(program, "xp_sprite_editor");
             assert!(path.is_absolute() && path.is_file());
             Err(std::io::Error::other("not here"))
         },

@@ -34,7 +34,7 @@ checksum() {
 }
 
 download() {
-  local system machine archive
+  local system machine archive file item
   case "$(uname -s)" in Linux) system=linux ;; Darwin) system=macos ;; *) return 1 ;; esac
   case "$(uname -m)" in x86_64) machine=x86_64 ;; arm64 | aarch64) machine=aarch64 ;; *) return 1 ;; esac
   archive="asciicker-$system-$machine.tar.gz"
@@ -47,8 +47,10 @@ download() {
   fi
   mkdir -p "$scratch/game" "$game"
   tar -xzf "$scratch/$archive" -C "$scratch/game"
-  rm -rf -- "$game/assets" "$game/asciicker"
-  mv -- "$scratch/game/assets" "$scratch/game/asciicker" "$game/"
+  for item in "$scratch/game"/*; do
+    rm -rf -- "$game/${item##*/}"
+    mv -- "$item" "$game/"
+  done
 }
 
 compile() {

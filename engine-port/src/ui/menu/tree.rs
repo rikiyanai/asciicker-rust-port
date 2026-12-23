@@ -45,6 +45,8 @@ pub enum Command {
     GamepadScreen,
     MapEditor,
     ContractViewer,
+    SpriteEditor,
+    AssetGenerator,
     /// To the level above.
     Back,
     Exit,
@@ -113,6 +115,8 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
             vec![
                 action("MAP EDITOR", Command::MapEditor),
                 action("CONTRACT VIEWER", Command::ContractViewer),
+                action("XP SPRITE EDITOR", Command::SpriteEditor),
+                action("ASSET GENERATOR", Command::AssetGenerator),
             ],
         ),
         switch("MUTE SOUND", settings.mute, Command::Mute),

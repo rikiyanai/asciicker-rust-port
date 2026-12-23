@@ -86,6 +86,20 @@ used directly. The renderer `classic_cp437` chooses characters as the C++ runtim
 cargo test --manifest-path engine-port/Cargo.toml
 ```
 
+## Asset generator
+
+Turns a picture, a sheet of sprites or a Blender scene into a sprite sheet of the game (`.xp`). It asks for everything in
+the console and writes into the folder `staging`. The game starts it under TOOLS. Ported from `scripts/pipeline` of the C++
+version. Scenes need an installed [Blender](https://www.blender.org) (or `BLENDER_BIN`). Run it in `engine-port`:
+
+```bash
+cargo run --release -p asciicker-assetgen
+```
+
+A template (`crates/assetgen/templates/*.json`) names the layout of a common sheet. `ASSET_PIPELINE_ENABLE_AUTO_DOWNSCALE=1`
+reduces a larger picture to its size. `cargo test -p asciicker-assetgen` compares whole sheets with those of the Python
+pipeline; `crates/assetgen/scripts/record_reference.py` records them again.
+
 ## Sprite viewers
 
 Two read-only terminal programs in `engine-port/crates/viewer` (no Bevy, quick to build), ported from the Python tools of

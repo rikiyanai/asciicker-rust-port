@@ -67,11 +67,10 @@ fn shows_color() -> bool {
     supported && set("NO_COLOR").is_empty() && set("TERM") != "dumb" && io::stdout().is_terminal()
 }
 
-/// The editor uses this console, so the wizard waits for its end.
 fn open_beside(program: &str, file: &Path) -> io::Result<()> {
     let program = std::env::current_exe()?
         .with_file_name(program)
         .with_extension(std::env::consts::EXE_EXTENSION);
-    std::process::Command::new(program).arg(file).status()?;
+    std::process::Command::new(program).arg(file).spawn()?;
     Ok(())
 }
