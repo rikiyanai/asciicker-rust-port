@@ -33,7 +33,7 @@ The bindings are those of the Classic CP437 runtime. Input turns all of them int
 | `[` `]` | place it lower or higher, on servers that allow to fly |
 | `K` | next skin |
 | `M` | minimap |
-| `Tab` | talk; sends the text, or closes the empty talk box; the list of players while held |
+| `Tab` | talk; sends the text, or closes the empty talk box; the list of players while held. Text that starts with `\` runs as a [script](../README.md#scripts) |
 | `F5` to `F8` | say a stored phrase; in the talk box store it, with `Shift` recall it |
 | `F3` `~` | weather: clear, light snow, heavy snow, blizzard |
 | `F9` | clean view |

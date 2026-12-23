@@ -20,6 +20,7 @@ use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
+use asciicker_engine::script::ScriptPlugin;
 use asciicker_engine::session::{Game, SessionPlugin};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
@@ -27,6 +28,7 @@ use asciicker_engine::ui::data::{
     ActorKind, ConnectionState, LocalVitals, OwnedItems, PickupItems, RemoteActors, SpeechFeed,
 };
 use asciicker_engine::ui::menu::{HasGame, MenuNotice, Session};
+use asciicker_engine::ui::talk::SayText;
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_sim::a3d::Geometry;
 use asciicker_sim::appearance::Life;
@@ -131,6 +133,7 @@ impl Player {
                 ActorsPlugin,
                 GamePlugin,
                 SessionPlugin,
+                ScriptPlugin,
             ));
         let mut player = Self(app);
         player.0.update();
@@ -216,6 +219,27 @@ impl Player {
         }
     }
 
+    /// Types into the talk box.
+    fn say(&mut self, text: &str) {
+        self.tap(KeyCode::Tab, "\t");
+        for i in 0..text.len() {
+            self.tap(KeyCode::KeyA, &text[i..=i]);
+        }
+        self.tap(KeyCode::Tab, "\t");
+        self.tap(KeyCode::Escape, "");
+    }
+
+    fn heard(&self) -> Vec<String> {
+        let texts = self.get::<SpeechFeed>().0.iter().map(|speech| &speech.text);
+        texts.map(|text| String::from_utf8_lossy(text).into()).collect()
+    }
+
+    fn sees_text(&self, text: &str) -> bool {
+        let glyphs = &self.get::<AsciiCellGrid>().char_indices;
+        let screen: String = glyphs.iter().map(|&gl| gl as u8 as char).collect();
+        screen.contains(text)
+    }
+
     /// Looks so that forward leads to a place.
     fn face(&mut self, [x, y]: [f32; 2]) {
         let [from_x, from_y, _] = self.pos();
@@ -278,6 +302,63 @@ fn a_player_walks_with_the_keys() {
     player.play(1);
     assert_ne!(player.get::<Intent>().yaw, turned);
     assert_eq!(player.get::<GameCamera>().yaw, player.get::<Intent>().yaw);
+}
+
+#[test]
+fn a_script_moves_the_player_instead_of_the_keys() {
+    let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
+    player.begin();
+    player.say("\\ak.requestMove([0, 1, 1])");
+    player.hold(KeyCode::KeyS);
+    player.wait("walk forward", 10, |player| player.pos()[1] > 10.0);
+    assert!(player.heard().is_empty(), "scripts are not said");
+
+    // Without a share of its own the script and the key cancel each other out.
+    player.say("\\ak.requestMove([0, 1, 0])");
+    player.play(30);
+    let place = player.pos();
+    player.play(30);
+    assert_eq!(player.pos(), place);
+    player.say("\\ak.requestMove([0, 0, 0])");
+    player.wait("walk back", 10, |player| player.pos()[1] < 5.0);
+    player.release(KeyCode::KeyS);
+
+    player.say("\\ak.requestJump()");
+    player.wait("jump", 2, |player| player.pos()[2] > GROUND + 10.0);
+    player.wait("land", 5, |player| player.pos()[2] == GROUND);
+
+    player.say("\\ak.requestMove([0, 1, 1])");
+    player.start();
+    player.play(1);
+    player.begin();
+    player.play(30);
+    assert_eq!(player.pos(), [0.0, 0.0, GROUND], "a new game");
+}
+
+#[test]
+fn a_script_sees_the_game_and_decides_what_is_said() {
+    let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
+    player.begin();
+    player.say("\\this.p=[]; ak.getPos(this.p); akPrint('at', this.p, ak.getName(), ak.getWater())");
+    assert!(player.sees_text("at 0,0,100 player 55"));
+    player.say("\\this.p=[]; ak.getLight(this.p); akPrint(this.p, ak.isGrounded(), ak.getMount())");
+    assert!(player.sees_text("1,0,1,0.5 true 0"));
+    player.say("\\nothing");
+    assert!(player.sees_text("Exception: ReferenceError: nothing is not defined"));
+
+    player.say("\\ak.onSay(t => t != 'secret')");
+    player.say("secret");
+    player.say("hello");
+    assert_eq!(player.heard(), ["hello"]);
+    player.say("\\ak.requestSay('secret')");
+    assert_eq!(player.heard(), ["hello", "secret"], "only what is typed is asked for");
+
+    player.say("\\this.n=0; ak.onFrame(() => { if (++this.n == 30) akPrint('thirty frames') })");
+    assert!(!player.sees_text("thirty frames"));
+    player.play(30);
+    assert!(player.sees_text("thirty frames"));
+    player.play(300);
+    assert!(!player.sees_text("thirty frames"), "old lines go");
 }
 
 #[test]
@@ -473,6 +554,14 @@ fn two_players_meet_over_the_network() {
         let hears = |player: &Player| !player.get::<SpeechFeed>().0.is_empty();
         players.iter().all(hears)
     });
+
+    // What others say is never run.
+    let script = SayText(b"\\ak.requestMove([0, 1, 1])".to_vec());
+    players[1].0.world_mut().write_message(script);
+    wait_together(&mut players, "hear a script", |players| {
+        players[0].heard().iter().any(|text| text.starts_with('\\'))
+    });
+    assert_eq!(players[0].get::<Intent>().scripted, [0.0; 3]);
 
     // The third one finds no room.
     let third = named("eve", Session::Join { address });
