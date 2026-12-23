@@ -21,7 +21,7 @@ use crate::character::state_machine::Character;
 use crate::physics::{PhysicsIO, PhysicsState};
 use crate::render::WaterConfig;
 use crate::render::camera::GameCamera;
-use crate::system_sets::{CharacterSet, RenderSet, debug_keys_enabled};
+use crate::system_sets::{CharacterSet, RenderSet};
 use crate::terrain::RuntimeTerrain;
 use crate::ui::UiSet;
 
@@ -263,23 +263,17 @@ impl Plugin for GamePlugin {
         );
 
         // ---------------------------------------------------------------
-        // Weather systems (Phase 7 Plan 05)
+        // Weather
         // ---------------------------------------------------------------
-        // weather_update_system: spawns/updates particles in Update (before PostUpdate render)
-        // cycle_weather_debug_system: F5 cycles weather states for testing (gap closure 07-06)
         app.add_systems(
             Update,
-            (
-                weather::cycle_weather_debug_system.run_if(debug_keys_enabled),
-                weather::weather_update_system,
-            )
+            (weather::change_weather, weather::update_weather)
                 .chain()
                 .run_if(in_state(GameState::Playing)),
         );
-
         app.add_systems(
             PostUpdate,
-            weather::weather_composite_system
+            weather::draw_weather
                 .in_set(UiSet::Weather)
                 .run_if(in_state(GameState::Playing)),
         );

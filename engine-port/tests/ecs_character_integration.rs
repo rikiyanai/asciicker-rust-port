@@ -3,12 +3,16 @@
 //! These tests verify character systems work correctly when wired through Bevy's
 //! scheduler, catching silent scheduling failures that unit tests miss.
 
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
+use bevy::window::WindowEvent;
 
 use asciicker_engine::actors::GameTick;
 use asciicker_engine::character::equipment::Shield;
 use asciicker_engine::character::{ActionState, AnimationState, Character, SpriteReq};
-use asciicker_engine::physics::PhysicsIO;
+use asciicker_engine::input::{InputPlugin, LocalPlayerPlugin};
+use asciicker_engine::physics::{PhysicsIO, PhysicsState};
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::effects::Effects;
 use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
@@ -19,9 +23,9 @@ use asciicker_engine::render::sprite_blit::SpriteQueue;
 fn make_character_test_app() -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
-    app.init_resource::<ButtonInput<KeyCode>>();
     app.init_resource::<GameCamera>();
     app.insert_resource(PhysicsIO::default());
+    app.insert_resource(PhysicsState::standing());
     app.init_resource::<SpriteQueue>();
     app.init_resource::<GameTick>();
     app.init_resource::<Effects>();
@@ -32,10 +36,7 @@ fn make_character_test_app() -> App {
 
     // Register character systems manually (cannot use CharacterPlugin because
     // it calls spawn_player which requires RuntimeTerrain)
-    app.add_systems(
-        PreUpdate,
-        (asciicker_engine::character::input::accumulate_player_input,),
-    );
+    app.add_plugins((InputPlugin, LocalPlayerPlugin));
     app.add_systems(
         PostUpdate,
         (
@@ -116,30 +117,18 @@ fn test_decoy_entity_excluded_from_character_queries() {
 fn test_input_system_modifies_physics_io() {
     let mut app = make_character_test_app();
 
-    // Spawn character for block input query
-    app.world_mut().spawn((
-        Character,
-        SpriteReq {
-            shield: Shield::RegularShield,
-            ..Default::default()
-        },
-        AnimationState::default(),
-        ActionState::None,
-        Transform::default(),
-    ));
+    app.world_mut().spawn(Character);
 
-    // Press W to set y_force
-    {
-        let mut cam = app.world_mut().get_resource_mut::<GameCamera>().unwrap();
-        cam.yaw = 0.0;
-    }
-    {
-        let mut input = app
-            .world_mut()
-            .get_resource_mut::<ButtonInput<KeyCode>>()
-            .unwrap();
-        input.press(KeyCode::KeyW);
-    }
+    let window = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .write_message(WindowEvent::KeyboardInput(KeyboardInput {
+            key_code: KeyCode::KeyW,
+            logical_key: Key::Character("w".into()),
+            state: ButtonState::Pressed,
+            text: Some("w".into()),
+            repeat: false,
+            window,
+        }));
 
     app.update();
 

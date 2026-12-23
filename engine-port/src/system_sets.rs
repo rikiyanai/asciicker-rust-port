@@ -28,7 +28,7 @@ pub fn debug_keys_enabled(keys: Option<Res<ButtonInput<KeyCode>>>) -> bool {
 /// Character system sets.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CharacterSet {
-    /// PreUpdate: accumulate_player_input
+    /// PreUpdate: everything of `input`
     PreUpdateInput,
     /// PostUpdate: actors, items and shots are queued for the renderer
     SpritePush,

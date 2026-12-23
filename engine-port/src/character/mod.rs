@@ -1,4 +1,4 @@
-//! Character module: state machine, equipment, animation, input.
+//! Character module: state machine, equipment, animation.
 //!
 //! Port of C++ game.cpp/game.h character subsystem. Provides CharacterPlugin
 //! that registers all character systems and components.
@@ -9,7 +9,6 @@
 pub mod actor;
 pub mod animation;
 pub mod equipment;
-pub mod input;
 pub mod state_machine;
 
 use bevy::prelude::*;
@@ -24,7 +23,6 @@ use crate::system_sets::CharacterSet;
 use crate::terrain::RuntimeTerrain;
 
 use actor::sync_actor;
-use input::accumulate_player_input;
 
 /// Leave actions whose animation is over.
 fn update_character_state(mut q: Query<(&mut ActionState, &AnimationState), With<Character>>) {
@@ -93,12 +91,6 @@ impl Plugin for CharacterPlugin {
     fn build(&self, app: &mut App) {
         // Startup: spawn player
         app.add_systems(Startup, spawn_player);
-
-        // PreUpdate (input consumed by FixedUpdate in same frame)
-        app.add_systems(
-            PreUpdate,
-            accumulate_player_input.in_set(CharacterSet::PreUpdateInput),
-        );
 
         // PostUpdate (after physics, before render)
         app.add_systems(
