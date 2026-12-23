@@ -1,0 +1,22 @@
+[package]
+name = "asciicker-editor-window"
+version = "0.1.0"
+edition = "2024"
+description = "The map editor of Asciicker: its window, its command line and the game that runs in it"
+default-run = "asciiid"
+
+[[bin]]
+name = "asciiid"
+path = "src/main.rs"
+
+[dependencies]
+asciicker-editor = { path = "../editor" }
+asciicker-engine = { path = "../.." }
+asciicker-sim = { path = "../sim" }
+# The features are those of the engine, so that Bevy is not built twice.
+bevy = { version = "0.18.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+
+[dev-dependencies]
+flate2 = "1.0"
