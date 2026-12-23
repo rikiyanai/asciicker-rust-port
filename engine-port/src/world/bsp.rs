@@ -416,87 +416,6 @@ pub fn query_world_frustum<F>(
     }
 }
 
-// --- Sphere query (for physics geometry collection) ---
-
-/// Test whether an AABB intersects a sphere.
-///
-/// For each axis, find the closest point on the AABB to the sphere center,
-/// then check if the squared distance is within radius^2.
-fn bbox_intersects_sphere(bbox: &Bbox, center: [f64; 3], radius_sq: f64) -> bool {
-    let mut dist_sq = 0.0;
-
-    // X axis: bbox[0]=xmin, bbox[1]=xmax
-    let closest_x = center[0].clamp(bbox[0], bbox[1]);
-    let dx = center[0] - closest_x;
-    dist_sq += dx * dx;
-
-    // Y axis: bbox[2]=ymin, bbox[3]=ymax
-    let closest_y = center[1].clamp(bbox[2], bbox[3]);
-    let dy = center[1] - closest_y;
-    dist_sq += dy * dy;
-
-    // Z axis: bbox[4]=zmin, bbox[5]=zmax
-    let closest_z = center[2].clamp(bbox[4], bbox[5]);
-    let dz = center[2] - closest_z;
-    dist_sq += dz * dz;
-
-    dist_sq <= radius_sq
-}
-
-/// Sphere query on the BSP tree for physics geometry collection.
-///
-/// Traverses the BSP, pruning branches whose AABB does not intersect the
-/// query sphere. Returns `InstanceId`s of instances within the sphere.
-/// O(log n) average case via BSP pruning (F034 FIX).
-pub fn query_bsp_sphere(
-    node: &BspNode,
-    center: [f64; 3],
-    radius_sq: f64,
-    results: &mut Vec<InstanceId>,
-) {
-    match node {
-        BspNode::Node { children, bbox, .. } | BspNode::NodeShare { children, bbox, .. } => {
-            if !bbox_intersects_sphere(bbox, center, radius_sq) {
-                return;
-            }
-
-            // For NodeShare, also collect straddling instances
-            if let BspNode::NodeShare { instances, .. } = node {
-                for inst_id in instances {
-                    results.push(*inst_id);
-                }
-            }
-
-            if let Some(c) = &children[0] {
-                query_bsp_sphere(c, center, radius_sq, results);
-            }
-            if let Some(c) = &children[1] {
-                query_bsp_sphere(c, center, radius_sq, results);
-            }
-        }
-
-        BspNode::Leaf {
-            bbox, instances, ..
-        } => {
-            if !bbox_intersects_sphere(bbox, center, radius_sq) {
-                return;
-            }
-            // Node bbox passed -- but individual instances may still be outside.
-            // Caller must provide instance bboxes for per-instance filtering.
-            // At this level we collect all candidates; per-instance filtering
-            // happens in RuntimeWorld::query_sphere which has access to instance data.
-            results.extend_from_slice(instances);
-        }
-
-        BspNode::Inst { bbox, instance, .. } => {
-            if !bbox_intersects_sphere(bbox, center, radius_sq) {
-                return;
-            }
-            results.push(*instance);
-        }
-    }
-}
-
 // --- Ray query ---
 
 /// Test whether a ray intersects an AABB.
@@ -870,37 +789,6 @@ mod tests {
             results.len() < 10,
             "Frustum culling should exclude some items, got {}",
             results.len()
-        );
-    }
-
-    #[test]
-    fn test_sphere_query() {
-        // Need enough items to force a tree split (> MAX_LEAF_SIZE)
-        // so the BSP prunes at the node level
-        let mut items: Vec<BspItem> = (0..10)
-            .map(|i| make_item(i, (i as f64) * 20.0, 0.0, 0.0, 1.0))
-            .collect();
-        // Items at x=0, 20, 40, 60, 80, 100, 120, 140, 160, 180
-        let root = build_bsp(&mut items);
-
-        // Sphere centered at origin with radius^2 = 100 (r=10)
-        // Should find item at x=0 (dist=0) but NOT items at x=20+ (dist >= 19)
-        let mut results = Vec::new();
-        query_bsp_sphere(&root, [0.0, 0.0, 0.0], 100.0, &mut results);
-
-        // Item 0 at x=0 should definitely be found
-        assert!(
-            results.contains(&InstanceId(0)),
-            "Near instance should be found"
-        );
-        // Items at x=60+ should definitely NOT be found (bbox at [59,61])
-        assert!(
-            !results.contains(&InstanceId(5)),
-            "Far instance at x=100 should not be found"
-        );
-        assert!(
-            !results.contains(&InstanceId(9)),
-            "Far instance at x=180 should not be found"
         );
     }
 

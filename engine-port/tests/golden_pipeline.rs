@@ -3,34 +3,11 @@
 //! Exercises the full rendering pipeline and validates output correctness.
 //! Tests determinism, comparison function accuracy, and frame budget.
 //!
-//! R14-SYNTH-BAN: ALL synthetic/fake test baselines are BANNED.
-//! VIS-02 requires <1% diff against C++ reference output.
-//! C++ reference data capture requires a utility that compiles the C++
-//! engine to dump AnsiCell output for a specific scene + camera position.
-//! This utility does NOT yet exist.
+//! The comparison with real frames of the C++ runtime is in `runtime_parity.rs`.
 //!
 //! BANNED: Do NOT create synthetic "known-good baselines" that make tests
 //! pass without real C++ data. Such tests prove nothing about compatibility.
-//!
-//! Tests that need C++ reference data MUST be #[ignore] with this message:
-//!   "Requires C++ reference data in engine-port/tests/fixtures/cpp_reference/"
-//!
-//! Phase 4 execution audit gaps addressed here:
-//! - R35 (GAP-01): Golden-file infrastructure built; C++ data is HARD BLOCKER
-//! - R36 (GAP-02): RGB555 exhaustive test added in Phase 3.1 Task 3
-//! - R37 (GAP-03): auto_mat LUT consistency test added in Phase 3.1 Task 3
-//!   Full C++ comparison deferred until dump utility exists
-//! - R38 (GAP-04): Budget assertion test below validates release-mode perf
-//! - R39 (GAP-05): <1% threshold testable ONLY against real C++ output
-//!
-//! REQUIRED steps to unblock golden-file tests:
-//! 1. Build C++ dump utility (HARD BLOCKER for Phase 5 completion)
-//! 2. Capture reference output for game_map_y8.a3d at fixed camera
-//! 3. Also capture: rgb2pal() output for all 32768 RGB555 values
-//! 4. Also capture: auto_mat LUT dump (32768 entries x 3 bytes)
-//! 5. Store reference in engine-port/tests/fixtures/cpp_reference/
-//! 6. Update test_golden_vs_cpp_reference to load and compare
-//! 7. Add test_rgb2pal_vs_cpp and test_auto_mat_vs_cpp
+//! `scripts/cp437_reference/record.sh` records the data with the C++ runtime.
 
 use asciicker_engine::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
 use asciicker_engine::asset_loader::constants::{HEIGHT_CELLS_PLUS_ONE, VISUAL_CELLS};
@@ -182,7 +159,6 @@ fn rgba_to_nearest_xterm256(rgba: [u8; 4]) -> u8 {
 /// C++ reference output (which is natively in xterm-256 palette indices).
 ///
 /// Returns (diff_count, total_cells, diff_percentage).
-/// Reserved for `test_golden_vs_cpp_reference` (#[ignore] until C++ data exists).
 fn compare_ansi_grids(
     grid: &AsciiCellGrid,
     ref_gl: &[u8],
@@ -365,6 +341,7 @@ fn test_pipeline_budget_240x135() {
         &mut terrain,
         &Default::default(),
         &Default::default(),
+        &Default::default(),
         LIGHT_DIR,
     );
 
@@ -430,50 +407,7 @@ fn test_load_a3d_full_pipeline() {
 }
 
 // ===========================================================================
-// Golden-file vs C++ reference test
-// ===========================================================================
-
-#[test]
-#[ignore] // R14-SYNTH-BAN: Requires real C++ reference data
-fn test_golden_vs_cpp_reference() {
-    // VIS-02 UNBLOCK CHECKLIST:
-    //
-    // 1. BUILD C++ DUMP UTILITY:
-    //    In /Users/r/Downloads/asciicker-Y9-2/, create a small program that:
-    //    - Loads game_map_y8.a3d
-    //    - Sets camera to: pos=[0,0,0], yaw=0, perspective=true, zoom=1.0
-    //    - Renders one frame at 240x135 ASCII resolution
-    //    - Dumps AnsiCell grid as binary: [gl:u8, fg_pal:u8, bk_pal:u8] per cell, row-major
-    //    - Output to: game_map_y8_ref.bin (240*135*3 = 97200 bytes)
-    //
-    // 2. CAPTURE REFERENCE DATA:
-    //    Run the C++ dump utility, save output to:
-    //    engine-port/tests/fixtures/cpp_reference/game_map_y8_ref.bin
-    //
-    // 3. ENABLE THIS TEST:
-    //    - Remove this assertion
-    //    - Load reference data from fixture path
-    //    - Run pipeline at same camera position
-    //    - Call compare_ansi_grids() and assert < 1% diff
-    //
-    // 4. UPDATE REQUIREMENTS:
-    //    Change VIS-02 status to [x] Complete in REQUIREMENTS.md
-    //
-    // Expected reference file size: 97200 bytes (240 * 135 * 3)
-    // Camera: pos=[0,0,0], yaw=0, perspective=true, zoom=1.0
-    // Resolution: 240x135 ASCII cells
-
-    let ref_path = std::path::Path::new("tests/fixtures/cpp_reference/game_map_y8_ref.bin");
-    assert!(
-        ref_path.exists(),
-        "VIS-02 BLOCKED: C++ reference data not found at {:?}. \
-         See test comments for the 4-step unblock checklist.",
-        ref_path
-    );
-}
-
-// ===========================================================================
-// Unit tests for compare_ansi_grids (xterm round-trip, #[ignore] path)
+// Unit tests for compare_ansi_grids (xterm round-trip)
 // ===========================================================================
 
 #[test]

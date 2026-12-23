@@ -19,7 +19,9 @@ use crate::asset_loader::a3d_terrain::MaterialTable;
 use crate::asset_loader::a3d_world::A3dWorld;
 use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::asset_loader::bevy_loaders::A3dFile;
+use crate::asset_loader::xp_sprite::XpSprite;
 use crate::render::material::{MatCell as RenderMatCell, Material};
+use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use crate::terrain::RuntimeTerrain;
 use crate::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use crate::world::RuntimeWorld;
@@ -118,6 +120,7 @@ pub fn a3d_assembly_system(
     asset_server: Res<AssetServer>,
     _akm_assets: Res<Assets<AkmMesh>>,
     mut mesh_registry: ResMut<MeshRegistry>,
+    mut sprite_registry: ResMut<SpriteRegistry>,
 ) {
     // Guard 1: already assembled
     if assembly.assembled {
@@ -154,25 +157,32 @@ pub fn a3d_assembly_system(
     let built_world = RuntimeWorld::build_from_parsed(world, Some(&asset_server));
     let instance_count = built_world.instances.len();
     for instance in &built_world.instances {
-        if let RuntimeInstance::Mesh {
-            mesh_id,
-            mesh_handle,
-            ..
-        } = instance
-        {
-            mesh_registry
-                .meshes
-                .entry(mesh_id.clone())
-                .or_insert_with(|| mesh_handle.clone());
+        match instance {
+            RuntimeInstance::Mesh {
+                mesh_id,
+                mesh_handle,
+                ..
+            } => {
+                mesh_registry
+                    .meshes
+                    .entry(mesh_id.clone())
+                    .or_insert_with(|| mesh_handle.clone());
+            }
+            RuntimeInstance::Sprite { sprite_name, .. } => {
+                sprite_registry.request(sprite_name, &asset_server);
+            }
+            // Items are not drawn, as in C++.
+            RuntimeInstance::Item { .. } => {}
         }
     }
     *runtime_world = built_world;
 
-    // Mesh shadows follow in `poll_akm_meshes`.
+    // Other shadows follow in `update_shadows_when_loaded`.
     update_terrain_dark(
         &mut runtime_terrain,
         &runtime_world,
         &mesh_registry.loaded,
+        &sprite_registry.loaded,
         LIGHT_DIR,
     );
 
@@ -197,14 +207,12 @@ pub fn a3d_assembly_system(
 /// into `MeshRegistry.loaded` for the render pipeline to consume.
 ///
 /// Runs each frame until no mesh is pending. World instances get their real
-/// bounds as their meshes arrive. Meshes that fail to load are dropped. Once
-/// none is pending, terrain shadows are recomputed with all meshes in place.
+/// bounds as their meshes arrive. Meshes that fail to load are dropped.
 pub fn poll_akm_meshes(
     mut mesh_registry: ResMut<MeshRegistry>,
     akm_assets: Res<Assets<AkmMesh>>,
     asset_server: Option<Res<AssetServer>>,
     mut runtime_world: ResMut<RuntimeWorld>,
-    mut runtime_terrain: ResMut<RuntimeTerrain>,
 ) {
     if mesh_registry.meshes.is_empty() {
         return;
@@ -235,16 +243,67 @@ pub fn poll_akm_meshes(
     if registry.loaded.len() != loaded_before {
         runtime_world.fit_mesh_bounds(&registry.loaded);
     }
-    if registry.meshes.is_empty() {
-        let started = std::time::Instant::now();
-        update_terrain_dark(
-            &mut runtime_terrain,
-            &runtime_world,
-            &registry.loaded,
-            LIGHT_DIR,
-        );
-        info!("Terrain shadows computed in {:?}", started.elapsed());
+}
+
+/// System that turns loaded XP files into sprite atlases. Sprites that fail to load
+/// are dropped.
+pub fn poll_sprites(
+    mut registry: ResMut<SpriteRegistry>,
+    files: Option<Res<Assets<XpSprite>>>,
+    asset_server: Option<Res<AssetServer>>,
+    mut runtime_world: ResMut<RuntimeWorld>,
+) {
+    let (Some(files), false) = (files, registry.pending.is_empty()) else {
+        return;
+    };
+    let SpriteRegistry { pending, loaded } = &mut *registry;
+    pending.retain(|name, handle| {
+        if let Some(file) = files.get(&*handle) {
+            match SpriteAtlas::from_xp(file) {
+                Ok(atlas) => {
+                    loaded.insert(name.clone(), atlas);
+                }
+                Err(error) => warn!("Sprite '{name}' will not be drawn: {error}"),
+            }
+            return false;
+        }
+        let failed = asset_server
+            .as_ref()
+            .is_some_and(|server| server.load_state(&*handle).is_failed());
+        if failed {
+            warn!("Sprite '{name}' is missing and will not be drawn");
+        }
+        !failed
+    });
+    if pending.is_empty() {
+        info!("{} sprites loaded", loaded.len());
+        runtime_world.fit_sprite_bounds(loaded);
     }
+}
+
+/// System that computes the terrain shadows once every mesh and sprite is in place.
+pub fn update_shadows_when_loaded(
+    assembly: Res<AssemblyState>,
+    mesh_registry: Res<MeshRegistry>,
+    sprite_registry: Res<SpriteRegistry>,
+    runtime_world: Res<RuntimeWorld>,
+    mut runtime_terrain: ResMut<RuntimeTerrain>,
+    mut is_done: Local<bool>,
+) {
+    let is_loading = !mesh_registry.meshes.is_empty() || !sprite_registry.pending.is_empty();
+    if *is_done || !assembly.assembled || is_loading {
+        return;
+    }
+    let started = std::time::Instant::now();
+    update_terrain_dark(
+        &mut runtime_terrain,
+        &runtime_world,
+        &mesh_registry.loaded,
+        &sprite_registry.loaded,
+        LIGHT_DIR,
+    );
+    *is_done = true;
+    info!("Terrain shadows computed in {:?}", started.elapsed());
 }
 
 // ---------------------------------------------------------------------------

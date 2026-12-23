@@ -103,6 +103,25 @@ impl SpriteReq {
         (self.kind, armor_idx, helmet_idx, shield_idx, weapon_idx)
     }
 
+    /// The sprite that shows this character, with a digit each for armor, helmet,
+    /// shield and weapon. `None` if there is no picture of it.
+    pub fn sprite_name(&self) -> Option<String> {
+        if self.kind != SpriteKind::Human {
+            return None;
+        }
+        let set = match (self.action, self.mount) {
+            (ActionState::Fall | ActionState::Stand | ActionState::Dead, _) => "plydie",
+            // Only sword attacks have been drawn, and none on a bee.
+            (ActionState::Attack, Mount::None) if self.weapon == Weapon::RegularSword => "attack",
+            (ActionState::Attack, Mount::Wolf) if self.weapon == Weapon::RegularSword => "wolack",
+            (_, Mount::None) => "player",
+            (_, Mount::Wolf) => "wolfie",
+            (_, Mount::Bee) => "bigbee",
+        };
+        let (_, armor, helmet, shield, weapon) = self.sprite_index();
+        Some(format!("{set}-{armor}{helmet}{shield}{weapon}"))
+    }
+
     /// Whether equipment can be changed in the current action state (TRAP-G01).
     ///
     /// False during Attack or Block.

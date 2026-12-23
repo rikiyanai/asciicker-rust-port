@@ -49,60 +49,53 @@ pub const STAND_FRAME_COUNT: u32 = 5;
 pub struct AnimationState {
     /// Current frame index for the active animation.
     pub frame_index: u32,
-    /// Elapsed frames (incremented per advance call).
+    /// Whole frames shown since the action began.
     pub elapsed_frames: u32,
+    /// Time since the action began.
+    pub elapsed_us: u64,
+    /// The action being shown.
+    pub action: ActionState,
 }
 
 impl AnimationState {
-    /// Advance the animation based on current action and elapsed microseconds.
-    ///
-    /// When `action` changes from the previous frame, resets elapsed_frames.
-    /// Walk frame derived from player_stp (physics output), not elapsed time.
-    ///
-    /// R19-M05: player_stp increment uses 0x7FFFFFFF mask (in physics), but
-    /// frame extraction here uses STEP_MASK (8191) only.
+    /// Advance the animation of `action` by `delta_us`, from the start if the action
+    /// is new. Walking follows `player_stp`, the distance walked, instead of time.
     pub fn advance(&mut self, action: ActionState, player_stp: i32, delta_us: u64) {
-        match action {
-            ActionState::None => {
-                // Walk or idle based on player_stp
-                if player_stp == -1 {
-                    // Idle
-                    self.frame_index = 0;
-                    self.elapsed_frames = 0;
-                } else {
-                    // Walk: frame from player_stp
-                    self.frame_index =
-                        (((player_stp + STEP_OFFSET) & STEP_MASK) / STEP_DIVISOR) as u32;
-                    self.elapsed_frames = 0; // reset for any subsequent action
-                }
-            }
-            ActionState::Attack => {
-                self.elapsed_frames += (delta_us / ATTACK_US_PER_FRAME) as u32;
-                self.frame_index = self.elapsed_frames.min(ATTACK_FRAME_COUNT);
-            }
-            ActionState::Block => {
-                self.elapsed_frames += (delta_us / BLOCK_US_PER_FRAME) as u32;
-                // Hold on last frame while blocking (no cap, visual stays on last)
-                self.frame_index = self.elapsed_frames;
-            }
-            ActionState::Fall => {
-                self.elapsed_frames += (delta_us / FALL_US_PER_FRAME) as u32;
-                self.frame_index = self.elapsed_frames;
-            }
-            ActionState::Stand => {
-                self.elapsed_frames += (delta_us / STAND_US_PER_FRAME) as u32;
-                self.frame_index = self.elapsed_frames.min(STAND_FRAME_COUNT);
-            }
-            ActionState::Dead => {
-                // Frozen at last frame
-            }
+        if action != self.action {
+            // Standing up continues a fall where it is, and the other way around.
+            let frames_done = match (self.action, action) {
+                (ActionState::Fall, ActionState::Stand) => self.frame_index,
+                (ActionState::Stand, ActionState::Fall) => STAND_FRAME_COUNT - 1 - self.frame_index,
+                _ => 0,
+            };
+            *self = Self {
+                action,
+                elapsed_us: frames_done as u64 * STAND_US_PER_FRAME,
+                ..Self::default()
+            };
         }
-    }
-
-    /// Reset animation state (e.g. when action changes).
-    pub fn reset(&mut self) {
-        self.frame_index = 0;
-        self.elapsed_frames = 0;
+        self.elapsed_us += delta_us;
+        let us_per_frame = match action {
+            ActionState::None => {
+                self.elapsed_us = 0;
+                self.elapsed_frames = 0;
+                self.frame_index = (player_stp.max(0) & STEP_MASK) as u32 / STEP_DIVISOR as u32;
+                return;
+            }
+            ActionState::Dead => return,
+            ActionState::Attack => ATTACK_US_PER_FRAME,
+            ActionState::Block => BLOCK_US_PER_FRAME,
+            ActionState::Fall => FALL_US_PER_FRAME,
+            ActionState::Stand => STAND_US_PER_FRAME,
+        };
+        self.elapsed_frames = (self.elapsed_us / us_per_frame) as u32;
+        self.frame_index = match action {
+            ActionState::Attack => self.elapsed_frames.min(ATTACK_FRAME_COUNT - 1),
+            // Falling is standing up in reverse.
+            ActionState::Fall => (STAND_FRAME_COUNT - 1).saturating_sub(self.elapsed_frames),
+            ActionState::Stand => self.elapsed_frames.min(STAND_FRAME_COUNT - 1),
+            _ => self.elapsed_frames,
+        };
     }
 
     /// Whether the attack animation has completed.
@@ -128,20 +121,38 @@ mod tests {
     }
 
     #[test]
-    fn test_walk_frame_from_player_stp() {
+    fn walking_follows_the_distance_walked() {
         let mut anim = AnimationState::default();
-        // player_stp=0, STEP_OFFSET=3072, STEP_MASK=8191
-        // (0 + 3072) & 8191 = 3072, 3072 / 1024 = 3
-        anim.advance(ActionState::None, 0, 16_000);
+        for (player_stp, frame) in [(0, 0), (1023, 0), (3 * 1024, 3), (9 * 1024, 1)] {
+            anim.advance(ActionState::None, player_stp, 16_000);
+            assert_eq!(anim.frame_index, frame);
+        }
+    }
+
+    #[test]
+    fn short_updates_add_up() {
+        let mut anim = AnimationState::default();
+        for _ in 0..12 {
+            anim.advance(ActionState::Attack, -1, 5_000);
+        }
         assert_eq!(anim.frame_index, 3);
     }
 
     #[test]
-    fn test_walk_frame_wraps_with_step_mask() {
+    fn a_new_action_starts_over_but_standing_up_continues_a_fall() {
         let mut anim = AnimationState::default();
-        // player_stp=6*1024=6144, (6144+3072) & 8191 = 9216 & 8191 = 1025, 1025/1024 = 1
-        anim.advance(ActionState::None, 6 * 1024, 16_000);
-        assert_eq!(anim.frame_index, 1);
+        anim.advance(ActionState::Attack, -1, 100_000);
+        anim.advance(ActionState::Block, -1, 0);
+        assert_eq!(anim.elapsed_frames, 0);
+
+        anim.advance(ActionState::Fall, -1, 60_000);
+        assert_eq!(anim.frame_index, 2);
+        anim.advance(ActionState::Stand, -1, 30_000);
+        assert_eq!(anim.frame_index, 3);
+        anim.advance(ActionState::Fall, -1, 30_000);
+        assert_eq!(anim.frame_index, 2);
+        anim.advance(ActionState::Dead, -1, 30_000);
+        assert_eq!(anim.frame_index, 0);
     }
 
     #[test]
@@ -158,7 +169,7 @@ mod tests {
         let mut anim = AnimationState::default();
         // Feed enough for 12 frames (240_000us at 20_000/frame)
         anim.advance(ActionState::Attack, -1, 240_000);
-        assert_eq!(anim.frame_index, ATTACK_FRAME_COUNT);
+        assert_eq!(anim.frame_index, ATTACK_FRAME_COUNT - 1);
     }
 
     #[test]
@@ -172,7 +183,7 @@ mod tests {
     fn test_fall_frame_advance() {
         let mut anim = AnimationState::default();
         anim.advance(ActionState::Fall, -1, 90_000);
-        assert_eq!(anim.frame_index, 3);
+        assert_eq!(anim.frame_index, 1, "played backwards");
     }
 
     #[test]
@@ -180,17 +191,14 @@ mod tests {
         let mut anim = AnimationState::default();
         // Feed enough for 10 frames = 300_000us, capped at STAND_FRAME_COUNT=5
         anim.advance(ActionState::Stand, -1, 300_000);
-        assert_eq!(anim.frame_index, STAND_FRAME_COUNT);
+        assert_eq!(anim.frame_index, STAND_FRAME_COUNT - 1);
     }
 
     #[test]
     fn test_dead_frozen() {
-        let mut anim = AnimationState {
-            frame_index: 3,
-            elapsed_frames: 3,
-        };
+        let mut anim = AnimationState::default();
         anim.advance(ActionState::Dead, -1, 1_000_000);
-        assert_eq!(anim.frame_index, 3, "Dead should freeze at last frame");
+        assert_eq!(anim.frame_index, 0, "the dead lie still");
     }
 
     #[test]
@@ -198,6 +206,7 @@ mod tests {
         let anim = AnimationState {
             frame_index: 8,
             elapsed_frames: 8,
+            ..Default::default()
         };
         assert!(anim.is_attack_complete());
     }
@@ -207,18 +216,8 @@ mod tests {
         let anim = AnimationState {
             frame_index: 5,
             elapsed_frames: 5,
+            ..Default::default()
         };
         assert!(anim.is_stand_complete());
-    }
-
-    #[test]
-    fn test_reset() {
-        let mut anim = AnimationState {
-            frame_index: 5,
-            elapsed_frames: 10,
-        };
-        anim.reset();
-        assert_eq!(anim.frame_index, 0);
-        assert_eq!(anim.elapsed_frames, 0);
     }
 }

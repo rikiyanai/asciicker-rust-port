@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 
 use super::animation::AnimationState;
-use super::equipment::SpriteReq;
+use super::equipment::{SpriteReq, Weapon};
 
 /// Marker component for character entities.
 ///
@@ -30,7 +30,7 @@ pub enum ActionState {
     Attack,
     /// Shield block (movement-locked). Added per CHAR-01 (C++ lacks explicit block state).
     Block,
-    /// Falling (not grounded, vel_z < -Z_THRESH).
+    /// Dying. Not used for falling through the air, which looks like walking.
     Fall,
     /// Standing up from fall or death.
     Stand,
@@ -74,7 +74,7 @@ impl ActionState {
     /// Returns true if an auto-transition occurred:
     /// - Attack -> None (attack animation finished)
     /// - Stand -> None (stand-up animation finished)
-    /// - Fall: does NOT auto-transition (stays until grounded)
+    /// - Fall -> Dead (the character lies on the ground)
     /// - Block: does NOT auto-transition (stays until key released)
     /// - Dead: does NOT auto-transition (permanent)
     ///   // TODO: Dead state needs respawn/menu-return flow -- currently permanent.
@@ -92,15 +92,22 @@ impl ActionState {
                 *self = ActionState::None;
                 true
             }
+            // The same animation backwards.
+            ActionState::Fall if anim.is_stand_complete() => {
+                *self = ActionState::Dead;
+                true
+            }
             _ => false,
         }
     }
 
-    /// Whether the character is movement-locked in this state.
-    ///
-    /// True for Attack, Block, Dead, Stand, Fall.
-    pub fn is_movement_locked(&self) -> bool {
-        !matches!(self, ActionState::None)
+    /// Whether the character can neither walk nor jump in this state.
+    pub fn is_movement_locked(&self, weapon: Weapon) -> bool {
+        match self {
+            ActionState::None => false,
+            ActionState::Attack => weapon == Weapon::RegularCrossbow,
+            ActionState::Block | ActionState::Fall | ActionState::Stand | ActionState::Dead => true,
+        }
     }
 }
 
@@ -219,6 +226,7 @@ mod tests {
         let anim = AnimationState {
             frame_index: 8,
             elapsed_frames: 8,
+            ..Default::default()
         };
         assert!(state.check_animation_complete(&anim));
         assert_eq!(state, ActionState::None);
@@ -230,30 +238,35 @@ mod tests {
         let anim = AnimationState {
             frame_index: 5,
             elapsed_frames: 5,
+            ..Default::default()
         };
         assert!(state.check_animation_complete(&anim));
         assert_eq!(state, ActionState::None);
     }
 
     #[test]
-    fn test_fall_no_auto_transition() {
+    fn test_fall_auto_transitions_to_dead() {
         let mut state = ActionState::Fall;
-        let anim = AnimationState {
-            frame_index: 100,
-            elapsed_frames: 100,
+        let mut anim = AnimationState {
+            elapsed_frames: 4,
+            ..Default::default()
         };
         assert!(!state.check_animation_complete(&anim));
-        assert_eq!(state, ActionState::Fall);
+        anim.elapsed_frames = 5;
+        assert!(state.check_animation_complete(&anim));
+        assert_eq!(state, ActionState::Dead);
     }
 
     #[test]
     fn test_is_movement_locked() {
-        assert!(!ActionState::None.is_movement_locked());
-        assert!(ActionState::Attack.is_movement_locked());
-        assert!(ActionState::Block.is_movement_locked());
-        assert!(ActionState::Fall.is_movement_locked());
-        assert!(ActionState::Stand.is_movement_locked());
-        assert!(ActionState::Dead.is_movement_locked());
+        let sword = Weapon::RegularSword;
+        assert!(!ActionState::None.is_movement_locked(sword));
+        assert!(!ActionState::Attack.is_movement_locked(sword));
+        assert!(ActionState::Attack.is_movement_locked(Weapon::RegularCrossbow));
+        assert!(ActionState::Block.is_movement_locked(sword));
+        assert!(ActionState::Fall.is_movement_locked(sword));
+        assert!(ActionState::Stand.is_movement_locked(sword));
+        assert!(ActionState::Dead.is_movement_locked(sword));
     }
 
     #[test]

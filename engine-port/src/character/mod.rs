@@ -24,42 +24,20 @@ use crate::system_sets::CharacterSet;
 use crate::terrain::RuntimeTerrain;
 
 use input::accumulate_player_input;
-use sprite_query::query_character_sprites;
+use sprite_query::{load_character_sprites, query_character_sprites};
 
 /// Clear the sprite queue each frame before new entries are pushed.
 ///
 /// OWNERSHIP: Registered by CharacterPlugin only. CpuRasterizerPlugin and
-/// GamePlugin do NOT register it. The render pipeline Stage 3 WORLD only
-/// APPENDS world sprites, never clears.
+/// GamePlugin do NOT register it.
 fn clear_sprite_queue_system(mut sprite_queue: ResMut<SpriteQueue>) {
     sprite_queue.clear();
 }
 
-/// Update character state from physics output.
-///
-/// Handles animation-complete auto-transitions (Attack->None, Stand->None),
-/// fall detection (not grounded + vel_z < threshold), and landing
-/// recovery (Fall + grounded -> Stand).
-fn update_character_state(
-    physics_io: Res<PhysicsIO>,
-    mut q: Query<(&mut ActionState, &AnimationState, &SpriteReq), With<Character>>,
-) {
-    use crate::physics::constants::Z_THRESH;
-
-    for (mut action_state, anim_state, _sprite_req) in &mut q {
-        // Auto-transition on animation complete (Attack->None, Stand->None)
+/// Leave actions whose animation is over.
+fn update_character_state(mut q: Query<(&mut ActionState, &AnimationState), With<Character>>) {
+    for (mut action_state, anim_state) in &mut q {
         action_state.check_animation_complete(anim_state);
-
-        // Fall detection: not grounded AND moving downward
-        if !physics_io.grounded && physics_io.vel_z < -Z_THRESH {
-            action_state.try_transition(ActionState::Fall);
-        }
-        // Jump arc (vel_z > 0, not grounded) does NOT enter Fall
-
-        // R19-M09 FIX: Fall -> Stand transition when character lands
-        if *action_state == ActionState::Fall && physics_io.grounded {
-            action_state.try_transition(ActionState::Stand);
-        }
     }
 }
 
@@ -122,7 +100,7 @@ pub struct CharacterPlugin;
 impl Plugin for CharacterPlugin {
     fn build(&self, app: &mut App) {
         // Startup: spawn player
-        app.add_systems(Startup, spawn_player);
+        app.add_systems(Startup, (spawn_player, load_character_sprites));
 
         // PreUpdate (input consumed by FixedUpdate in same frame)
         app.add_systems(

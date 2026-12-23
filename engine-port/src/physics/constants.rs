@@ -1,57 +1,58 @@
-//! Physics constants matching C++ physics.cpp values.
+//! Physics constants of C++ physics.cpp. Speeds are per 60 Hz frame.
 
-/// Physics simulation frequency in Hz.
-pub const PHYSICS_HZ: f64 = 66.667;
+/// Physics simulation frequency in Hz: one step every 15 ms.
+pub const PHYSICS_HZ: f64 = 1000.0 / 15.0;
 
-/// Maximum substeps per FixedUpdate tick to prevent infinite loops.
+/// Length of a step in 60 Hz frames.
+pub const STEP_FRAMES: f32 = 15_000.0 * (60.0 / 1_000_000.0);
+
+/// How many surfaces a character can hit in one step.
 pub const MAX_SUBSTEPS: u32 = 10;
 
-/// Maximum velocity magnitude in air (world units/s).
-pub const MAX_VEL_AIR: f32 = 27.0;
+/// Limit of the horizontal speed, squared. Lowered by up to 17 under water.
+pub const MAX_SPEED_SQUARED: f32 = 27.0;
 
-/// Maximum velocity magnitude in water (world units/s).
-pub const MAX_VEL_WATER: f32 = 10.0;
+/// Least value the water can lower `MAX_SPEED_SQUARED` to.
+pub const MAX_SPEED_SQUARED_WATER: f32 = 10.0;
 
-/// Jump velocity impulse (vertical, world units/s).
+/// Upward speed added by a jump.
 pub const JUMP_VELOCITY: f32 = 10.0;
 
-/// Baseline downward acceleration in air (world units/s^2).
-///
-/// The original buoyancy formula clamps a normalized acceleration in the
-/// range `[-0.78, 0.22]`. Rust previously applied that value directly,
-/// which made jumps float for far too long. We scale the normalized
-/// buoyancy/gravity term so dry-air downward acceleration is about 9.8.
-pub const GRAVITY_ACCEL_AIR: f32 = 9.8;
+/// Fastest upward speed.
+pub const MAX_RISE: f32 = 20.0;
 
-/// Baseline center-of-mass fraction used by the original buoyancy formula.
-pub const BUOYANCY_CENTER_BASE: f32 = 0.78;
+/// How far a bee can fly above everything around it.
+pub const BEE_CEILING: f32 = 100.0;
 
-/// Velocity damping factor per second (applied as powf(dt)).
+/// Center of mass as a fraction of the height. Gravity in air is the same number.
+pub const BUOYANCY_CENTER: f32 = 0.78;
+
+/// Fastest turn of the camera.
+pub const MAX_YAW_VEL: f32 = 10.0;
+
+/// What is left of a speed after one frame.
 pub const VEL_DAMPING: f32 = 0.9;
 
-/// Impulse drain rate per tick.
+/// What is left of an impulse after one step.
 pub const IMPULSE_DRAIN: f32 = 0.5;
 
-/// Grounded detection threshold: accum_contact must be >= this to be grounded.
+/// Accumulated ground contact from which a character stands on the ground.
 pub const GROUNDED_THRESHOLD: f32 = 1.0;
 
-/// Maximum accumulated contact normal value.
+/// Most ground contact that can accumulate.
 pub const GROUNDED_MAX_ACCUM: f32 = 5.0;
 
-/// Grounded accumulator decay rate per tick.
+/// What is left of the ground contact after one step.
 pub const GROUNDED_DECAY: f32 = 0.9;
 
-/// XY movement speed scaling factor.
+/// World units per frame at a horizontal speed of 1.
 pub const XY_SPEED: f32 = 0.13;
 
-/// XY velocity threshold below which movement is considered idle.
+/// Horizontal motion too small to matter, relative to the radius of the character.
 pub const XY_THRESH: f32 = 0.002;
 
-/// Z velocity threshold below which vertical movement is considered idle.
+/// Vertical motion too small to matter, relative to half the height of the character.
 pub const Z_THRESH: f32 = 0.001;
 
-/// Safe distance maintained from collision surfaces to prevent penetration.
+/// Distance kept from surfaces, relative to the radius of the character.
 pub const SAFE_DISTANCE: f32 = 0.01;
-
-/// Step mask for player_stp animation counter (8*1024 - 1).
-pub const STEP_MASK: i32 = 8 * 1024 - 1;

@@ -360,7 +360,6 @@ pub fn baseline_apply_replay_system(
         io.x_impulse = 0.0;
         io.y_impulse = 0.0;
         io.jump = false;
-        io.vel_z = 0.0;
         io.grounded = false;
     }
     if let Some(ref mut state) = physics_state {

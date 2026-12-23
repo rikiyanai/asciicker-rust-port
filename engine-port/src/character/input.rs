@@ -41,7 +41,7 @@ pub fn accumulate_player_input(
     physics_io.y_force = 0.0;
     physics_io.torque = 0.0;
     // jump uses just_pressed (one-shot) -- cleared by physics after consumption
-    // Do NOT write physics-owned fields: pos, vel_z, grounded
+    // Do NOT write physics-owned fields: pos, grounded
 
     // Step 2: WASD/Arrows raw input
     let mut raw_x = 0.0f32;
@@ -81,16 +81,26 @@ pub fn accumulate_player_input(
     }
 
     // Q/E -> torque (CRITICAL: goes through PhysicsIO.torque exclusively)
-    if keyboard.pressed(KeyCode::KeyQ) {
+    if keyboard.pressed(KeyCode::KeyE) {
         physics_io.torque += 1.0;
     }
-    if keyboard.pressed(KeyCode::KeyE) {
+    if keyboard.pressed(KeyCode::KeyQ) {
         physics_io.torque -= 1.0;
     }
 
     // Space -> jump (just_pressed = one-shot)
     if keyboard.just_pressed(KeyCode::Space) {
         physics_io.jump = true;
+    }
+
+    // Attacks and the like root the character to the spot.
+    if query
+        .iter()
+        .any(|(action, req)| action.is_movement_locked(req.weapon))
+    {
+        physics_io.x_force = 0.0;
+        physics_io.y_force = 0.0;
+        physics_io.jump = false;
     }
 
     // Block: F key when shield equipped (checked via player query)
@@ -222,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn test_q_sets_positive_torque() {
+    fn test_q_sets_negative_torque() {
         let mut app = make_input_app();
         {
             let mut input = app
@@ -234,14 +244,14 @@ mod tests {
         app.update();
         let io = app.world().get_resource::<PhysicsIO>().unwrap();
         assert!(
-            (io.torque - 1.0).abs() < 0.01,
-            "Q -> torque=1.0, got {}",
+            (io.torque + 1.0).abs() < 0.01,
+            "Q -> torque=-1.0, got {}",
             io.torque
         );
     }
 
     #[test]
-    fn test_e_sets_negative_torque() {
+    fn test_e_sets_positive_torque() {
         let mut app = make_input_app();
         {
             let mut input = app
@@ -253,8 +263,8 @@ mod tests {
         app.update();
         let io = app.world().get_resource::<PhysicsIO>().unwrap();
         assert!(
-            (io.torque - (-1.0)).abs() < 0.01,
-            "E -> torque=-1.0, got {}",
+            (io.torque - 1.0).abs() < 0.01,
+            "E -> torque=1.0, got {}",
             io.torque
         );
     }

@@ -1,258 +1,443 @@
-//! Deferred sprite blit system.
-//!
-//! Sprites are queued during the WORLD stage and blitted after RESOLVE
-//! in far-to-near order. This matches the C++ engine's deferred sprite
-//! rendering pattern.
-
-use std::cmp::Ordering;
+//! Sprites, drawn over the resolved cells from the farthest to the nearest.
+//! Ported from C++ `render_sprite_blit.cpp`.
 
 use bevy::prelude::*;
 
-use crate::output::ascii_cell_grid::AsciiCellGrid;
-use crate::render::sample_buffer::SampleBuffer;
+use crate::asset_loader::constants::{
+    HEIGHT_CELLS, HEIGHT_SCALE, SPRITE_MASK_FULL, SPRITE_MASK_LEFT, SPRITE_MASK_LOWER,
+    SPRITE_MASK_RIGHT, SPRITE_MASK_UPPER, SPRITE_SWOOSH_INDEX, SPRITE_TRANSPARENT_INDEX,
+};
+use crate::render::camera::{COS30, GameCamera};
+use crate::render::glyph_coverage::{average_glyph, lighten_color};
+use crate::render::sample_buffer::{Sample, SampleBuffer};
+use crate::render::sprite_atlas::SpriteAtlas;
+use crate::render::types::AnsiCell;
 
-/// A single sprite render entry queued during the WORLD stage.
-#[derive(Debug, Clone)]
+const FULL_BLOCK: u8 = 219;
+const LOWER_HALF: u8 = 220;
+const LEFT_HALF: u8 = 221;
+const RIGHT_HALF: u8 = 222;
+const UPPER_HALF: u8 = 223;
+
+/// Perspective views hide sprites farther or nearer than this factor of the focal
+/// distance, except characters.
+const MAX_SCALE: f32 = 1.33;
+
+/// Raw height covered by one row of sprite cells.
+pub const SPRITE_CELL_HEIGHT: f32 =
+    (HEIGHT_SCALE as f64 / (COS30 * HEIGHT_CELLS as f64 * 0.375)) as f32;
+
+/// Sprites stand this much above their position (raw height).
+const LIFT: i32 = HEIGHT_SCALE as i32 / 2;
+
+/// A sprite to draw this frame.
+#[derive(Debug, Clone, Default)]
 pub struct SpriteRenderEntry {
-    /// Distance along the camera view direction (for far-to-near sort).
-    pub dist: f32,
-    /// Screen X position (ASCII cell coordinate).
-    pub screen_x: i32,
-    /// Screen Y position (ASCII cell coordinate).
-    pub screen_y: i32,
-    /// Sprite name (for asset lookup).
+    /// Name in the `SpriteRegistry`.
     pub sprite_name: String,
-    /// World-space position.
+    /// World position. The height is raw, as in the terrain.
     pub pos: [f32; 3],
-    /// Yaw angle.
+    /// Facing in degrees: 0 = south, 90 = east.
     pub yaw: f32,
-    /// Animation index.
-    pub anim: u32,
-    /// Frame index.
-    pub frame: u32,
+    pub anim: usize,
+    pub frame: usize,
+    /// Characters are drawn at any distance.
+    pub is_character: bool,
 }
 
-/// Queue of deferred sprite render entries.
-///
-/// Sprites are pushed during the WORLD stage, sorted far-to-near after
-/// RESOLVE, then blitted onto the AsciiCellGrid.
-///
-/// Phase 5: SpriteQueue is cleared at Stage 3 WORLD start.
-/// Phase 6 migration: clear moves to PreUpdate (clear_sprite_queue_system).
-///
-/// ORDERING CONTRACT: SpriteQueue
-///
-/// WRITERS (ResMut<SpriteQueue>):
-///   PreUpdate:  clear_sprite_queue_system   [CharacterPlugin, Phase 6]
-///   PostUpdate: query_character_sprites     [CharacterPlugin, Phase 6]
-///   PostUpdate: render_pipeline_system      [CpuRasterizerPlugin, Phase 5]
-///     Stage 3 WORLD: appends world sprite instances
-///
-/// READERS (Res<SpriteQueue>):
-///   PostUpdate: render_pipeline_system post-RESOLVE blit
-///
-/// PHASE 5 -> PHASE 6 MIGRATION:
-///   Phase 5: sprite_queue.clear() inside Stage 3 WORLD.
-///   Phase 6: REMOVE Stage 3 clear, add clear_sprite_queue_system in PreUpdate.
+/// Sprites to draw this frame. Cleared in PreUpdate, filled with the characters in
+/// PostUpdate and with the world's sprites by `render_pipeline_system`, which drains it.
 #[derive(Resource, Default)]
 pub struct SpriteQueue {
     entries: Vec<SpriteRenderEntry>,
 }
 
 impl SpriteQueue {
-    /// Push a sprite entry onto the queue.
     pub fn push(&mut self, entry: SpriteRenderEntry) {
-        debug_assert!(
-            !entry.dist.is_nan(),
-            "SpriteRenderEntry.dist must not be NaN"
-        );
         self.entries.push(entry);
     }
 
-    /// Sort entries by descending distance (far-to-near).
-    pub fn sort_far_to_near(&mut self) {
-        self.entries
-            .sort_by(|a, b| b.dist.partial_cmp(&a.dist).unwrap_or(Ordering::Equal));
-    }
-
-    /// Drain all entries from the queue.
     pub fn drain(&mut self) -> std::vec::Drain<'_, SpriteRenderEntry> {
         self.entries.drain(..)
     }
 
-    /// Number of entries in the queue.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Whether the queue is empty.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Remove all entries.
     pub fn clear(&mut self) {
         self.entries.clear();
     }
 }
 
-/// Phase 5 placeholder sprite blit.
-///
-/// Marks the sprite's screen position with a visible 'S' character.
-/// `_sample_buffer` parameter is for future depth testing (Phase 6+ scope).
-/// Full XP frame blit is deferred to Phase 7.
-pub fn blit_sprite(
-    cell_grid: &mut AsciiCellGrid,
-    entry: &SpriteRenderEntry,
-    _sample_buffer: &SampleBuffer,
-) {
-    let x = entry.screen_x;
-    let y = entry.screen_y;
+/// A sprite, or its reflection, projected to the screen.
+pub struct ProjectedSprite<'a> {
+    atlas: &'a SpriteAtlas,
+    anim: usize,
+    frame: usize,
+    angle: usize,
+    /// Cell of the anchor.
+    cell: [i32; 2],
+    /// Raw height of the anchor.
+    height: i32,
+    pub is_reflection: bool,
+    /// Distance along the view direction, for the drawing order.
+    pub dist: f32,
+}
 
-    // Bounds check
-    if x < 0 || y < 0 || x >= cell_grid.width as i32 || y >= cell_grid.height as i32 {
-        return;
+impl<'a> ProjectedSprite<'a> {
+    /// Project `entry`. `None` if it can not be seen or has no reflection.
+    ///
+    /// For a reflection pass the mirrored camera and the water surface.
+    pub fn new(
+        entry: &SpriteRenderEntry,
+        atlas: &'a SpriteAtlas,
+        camera: &GameCamera,
+        mirror: Option<f32>,
+    ) -> Option<Self> {
+        if mirror.is_some() && !atlas.has_reflection {
+            return None;
+        }
+        let [x, y, z] = entry.pos;
+        let hc = HEIGHT_CELLS as f32;
+        let point = [x * hc, y * hc, z].map(f64::from);
+        let dist = camera.view_distance(point);
+        let in_range = (1.0 / MAX_SCALE..=MAX_SCALE).contains(&dist);
+        if camera.perspective && !entry.is_character && !in_range {
+            return None;
+        }
+        let sample = camera.project_to_sample(point)?;
+        let anim = if entry.anim < atlas.anims.len() {
+            entry.anim
+        } else {
+            0
+        };
+        let above = (z + 0.5).floor() as i32 + LIFT;
+        Some(Self {
+            atlas,
+            anim,
+            frame: entry.frame % atlas.anims[anim],
+            angle: angle_index(entry.yaw - camera.yaw, atlas.angles),
+            cell: sample.map(|v| (v - 1) >> 1),
+            height: mirror.map_or(above, |water| (2.0 * water) as i32 - above),
+            is_reflection: mirror.is_some(),
+            dist,
+        })
     }
 
-    let ux = x as u32;
-    let uy = y as u32;
+    /// Draw into `cells`, a grid of `width` columns that belongs to `samples`.
+    /// Only samples behind the sprite and on its side of the water are covered.
+    /// Calls `on_drawn` with the index of each changed cell.
+    pub fn blit(
+        &self,
+        cells: &mut [AnsiCell],
+        width: usize,
+        samples: &mut SampleBuffer,
+        water: f32,
+        mut on_drawn: impl FnMut(usize),
+    ) {
+        let [frame_w, frame_h] = self.atlas.frame_size.map(|v| v as i32);
+        let [anchor_x, anchor_y, anchor_z] = self.atlas.anchors[self.is_reflection as usize];
+        let frame = self
+            .atlas
+            .frame(self.anim, self.frame, self.angle, self.is_reflection);
+        let left = self.cell[0] - anchor_x / 2;
+        let bottom = self.cell[1] - anchor_y / 2;
+        let stride = samples.width as usize;
+        let rows = (cells.len() / width) as i32;
 
-    // Placeholder: mark sprite position with 'S'
-    cell_grid.set_cell(
-        ux,
-        uy,
-        b'S' as u16,
-        [255, 255, 0, 255], // yellow foreground
-        [64, 0, 64, 255],   // dark purple background
-    );
+        for y in bottom.max(0)..(bottom + frame_h).min(rows) {
+            for x in left.max(0)..(left + frame_w).min(width as i32) {
+                let src = &frame[((y - bottom) * frame_w + x - left) as usize];
+                let height = (2 * src.spare as i32 + anchor_z) as f32 * 0.5 * SPRITE_CELL_HEIGHT
+                    + self.height as f32;
+                let is_above = height >= water;
+                let is_below = height <= water;
+                if !(if self.is_reflection {
+                    is_below
+                } else {
+                    is_above
+                }) {
+                    continue;
+                }
+                let first = (2 + 2 * x as usize) + (2 + 2 * y as usize) * stride;
+                let quadrants = [first, first + 1, first + stride, first + stride + 1];
+                let cell = y as usize * width + x as usize;
+                if blit_cell(
+                    &mut cells[cell],
+                    src,
+                    &mut samples.samples,
+                    quadrants,
+                    height,
+                ) {
+                    on_drawn(cell);
+                }
+            }
+        }
+    }
+}
+
+/// Sheet row for a facing relative to the camera, in degrees.
+fn angle_index(mut degrees: f32, angles: usize) -> usize {
+    while degrees <= -180.0 {
+        degrees += 360.0;
+    }
+    while degrees > 180.0 {
+        degrees -= 360.0;
+    }
+    let index = (degrees * angles as f32 / 360.0 + 0.5).floor() as i32;
+    index.rem_euclid(angles as i32) as usize
+}
+
+/// The glyph whose foreground covers the quadrants in `mask`, if there is one.
+fn half_block(mask: u8) -> Option<u8> {
+    match mask {
+        SPRITE_MASK_LOWER => Some(LOWER_HALF),
+        SPRITE_MASK_UPPER => Some(UPPER_HALF),
+        SPRITE_MASK_LEFT => Some(LEFT_HALF),
+        SPRITE_MASK_RIGHT => Some(RIGHT_HALF),
+        _ => None,
+    }
+}
+
+/// A shade as dense as the quadrants in `mask`.
+fn shade(mask: u8) -> u8 {
+    match mask {
+        1 | 2 | 4 | 8 => 176,
+        6 | 9 => 177,
+        _ => 178,
+    }
+}
+
+/// Draw one sprite cell. Returns whether anything was visible.
+fn blit_cell(
+    dst: &mut AnsiCell,
+    src: &AnsiCell,
+    samples: &mut [Sample],
+    quadrants: [usize; 4],
+    height: f32,
+) -> bool {
+    const CLEAR: u8 = SPRITE_TRANSPARENT_INDEX;
+    let is_blank = src.gl == b' ' || src.gl == 0;
+    if (src.bk == CLEAR && (src.fg == CLEAR || is_blank))
+        || (src.gl == FULL_BLOCK && src.fg == CLEAR)
+    {
+        return false;
+    }
+
+    // Swooshes in the foreground do not hide what comes later.
+    let is_fg_swoosh = src.fg == SPRITE_SWOOSH_INDEX;
+    let is_half_block = !is_fg_swoosh
+        && src.bk != SPRITE_SWOOSH_INDEX
+        && (src.fg == CLEAR || src.bk == CLEAR)
+        && !(is_blank && src.bk != CLEAR)
+        && (LOWER_HALF..=UPPER_HALF).contains(&src.gl);
+    let drawn_quadrants = match (is_half_block, src.gl, src.bk == CLEAR) {
+        (false, ..) => SPRITE_MASK_FULL,
+        (_, LOWER_HALF, true) | (_, UPPER_HALF, false) => SPRITE_MASK_LOWER,
+        (_, LEFT_HALF, true) | (_, RIGHT_HALF, false) => SPRITE_MASK_LEFT,
+        (_, RIGHT_HALF, true) | (_, LEFT_HALF, false) => SPRITE_MASK_RIGHT,
+        _ => SPRITE_MASK_UPPER,
+    };
+    let mut mask = 0;
+    for (i, &quadrant) in quadrants.iter().enumerate() {
+        let sample = &mut samples[quadrant];
+        if drawn_quadrants & (1 << i) != 0 && height >= sample.height {
+            mask |= 1 << i;
+            if !is_fg_swoosh {
+                sample.height = height;
+            }
+        }
+    }
+    if mask == 0 {
+        return false;
+    }
+    let is_full = mask == SPRITE_MASK_FULL;
+    let rest = SPRITE_MASK_FULL ^ mask;
+
+    if is_fg_swoosh {
+        if src.gl == FULL_BLOCK && is_full {
+            dst.bk = lighten_color(dst.bk);
+            dst.fg = lighten_color(dst.fg);
+            return true;
+        }
+        let fg = lighten_color(average_glyph(dst, mask));
+        dst.bk = if src.bk == CLEAR {
+            average_glyph(dst, rest)
+        } else {
+            src.bk
+        };
+        dst.fg = fg;
+        dst.gl = src.gl;
+    } else if src.bk == SPRITE_SWOOSH_INDEX {
+        if is_blank && is_full {
+            dst.bk = lighten_color(dst.bk);
+            dst.fg = lighten_color(dst.fg);
+            return true;
+        }
+        let bk = lighten_color(average_glyph(dst, rest));
+        dst.fg = if src.fg == CLEAR {
+            average_glyph(dst, mask)
+        } else {
+            src.fg
+        };
+        dst.bk = bk;
+        dst.gl = src.gl;
+    } else if is_half_block {
+        let color = if src.bk == CLEAR { src.fg } else { src.bk };
+        dst.bk = average_glyph(dst, rest);
+        (dst.gl, dst.fg) = match half_block(mask) {
+            Some(glyph) => (glyph, color),
+            None => (shade(mask), src.fg),
+        };
+    } else if src.bk != CLEAR && src.fg == CLEAR && is_blank {
+        if is_full {
+            dst.gl = FULL_BLOCK;
+        } else {
+            dst.bk = average_glyph(dst, rest);
+            dst.gl = half_block(mask).unwrap_or(shade(mask));
+        }
+        dst.fg = src.bk;
+    } else if src.bk == CLEAR && src.gl == FULL_BLOCK {
+        if is_full {
+            *dst = AnsiCell {
+                gl: b' ',
+                fg: src.bk,
+                bk: src.fg,
+                ..*dst
+            };
+        } else {
+            dst.bk = average_glyph(dst, rest);
+            dst.fg = src.fg;
+            dst.gl = half_block(mask).unwrap_or(shade(mask));
+        }
+    } else if is_full {
+        if src.bk != CLEAR && src.fg != CLEAR {
+            *dst = *src;
+        } else {
+            dst.bk = average_glyph(dst, SPRITE_MASK_FULL);
+            dst.fg = src.fg;
+            dst.gl = src.gl;
+        }
+    } else {
+        dst.bk = average_glyph(dst, rest);
+        (dst.gl, dst.fg) = match half_block(mask) {
+            Some(glyph) => (glyph, average_glyph(src, mask)),
+            // As in C++, from the cell whose background has just changed.
+            None => (shade(mask), average_glyph(dst, mask)),
+        };
+    }
+    true
+}
+
+/// The frame a world sprite shows at `time_us`. `reps` are the ticks it holds the
+/// first frame, plays forwards (per frame), holds the last and plays backwards (per
+/// frame). Port of C++ `AnimateSpriteInst`.
+pub fn animate(length: usize, frame: i32, reps: [i32; 4], time_us: u64) -> usize {
+    let len = length as i32;
+    let total = reps[0] + reps[1] * len + reps[2] + reps[3] * len;
+    if total <= 0 {
+        return (frame % len).max(0) as usize;
+    }
+    let time = ((time_us >> 14) % total as u64) as i32;
+    let forward_end = reps[0] + reps[1] * len;
+    let reverse_start = forward_end + reps[2];
+    let frame = if time < reps[0] {
+        0
+    } else if reps[1] > 0 && time < forward_end {
+        (time - reps[0]) / reps[1]
+    } else if time >= reverse_start && reps[3] > 0 {
+        len - 1 - (time - reverse_start) / reps[3]
+    } else {
+        len - 1
+    };
+    frame.clamp(0, len - 1) as usize
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_sprite_sort_far_to_near() {
-        let mut queue = SpriteQueue::default();
+    const CLEAR: u8 = SPRITE_TRANSPARENT_INDEX;
 
-        // Push entries with varying distances
-        for (i, dist) in [5.0_f32, 20.0, 1.0, 15.0, 10.0].iter().enumerate() {
-            queue.push(SpriteRenderEntry {
-                dist: *dist,
-                screen_x: i as i32,
-                screen_y: 0,
-                sprite_name: format!("sprite_{i}"),
-                pos: [0.0; 3],
-                yaw: 0.0,
-                anim: 0,
-                frame: 0,
-            });
+    fn cell(gl: u8, fg: u8, bk: u8) -> AnsiCell {
+        AnsiCell {
+            fg,
+            bk,
+            gl,
+            spare: 0,
         }
-
-        queue.sort_far_to_near();
-
-        // Verify descending order
-        let dists: Vec<f32> = queue.entries.iter().map(|e| e.dist).collect();
-        assert_eq!(dists, vec![20.0, 15.0, 10.0, 5.0, 1.0]);
     }
 
-    #[test]
-    fn test_sprite_queue_push_drain() {
-        let mut queue = SpriteQueue::default();
-        assert!(queue.is_empty());
-        assert_eq!(queue.len(), 0);
-
-        queue.push(SpriteRenderEntry {
-            dist: 10.0,
-            screen_x: 5,
-            screen_y: 5,
-            sprite_name: "test".to_string(),
-            pos: [0.0; 3],
-            yaw: 0.0,
-            anim: 0,
-            frame: 0,
-        });
-
-        assert_eq!(queue.len(), 1);
-        assert!(!queue.is_empty());
-
-        let drained: Vec<_> = queue.drain().collect();
-        assert_eq!(drained.len(), 1);
-        assert!(queue.is_empty());
-    }
-
-    #[test]
-    fn test_sprite_queue_clear() {
-        let mut queue = SpriteQueue::default();
-        for i in 0..5 {
-            queue.push(SpriteRenderEntry {
-                dist: i as f32,
-                screen_x: 0,
-                screen_y: 0,
-                sprite_name: String::new(),
-                pos: [0.0; 3],
-                yaw: 0.0,
-                anim: 0,
-                frame: 0,
-            });
+    /// Draw `src` at height 10 over a '#' where the quadrants in `hidden` are nearer.
+    fn draw(src: AnsiCell, hidden: u8) -> (bool, AnsiCell, [f32; 4]) {
+        let mut samples = vec![Sample::clear_state(); 4];
+        for (i, sample) in samples.iter_mut().enumerate() {
+            sample.height = if hidden & (1 << i) != 0 { 20.0 } else { 0.0 };
         }
-        assert_eq!(queue.len(), 5);
-        queue.clear();
-        assert!(queue.is_empty());
+        let mut dst = cell(b' ', 40, 50);
+        let drawn = blit_cell(&mut dst, &src, &mut samples, [0, 1, 2, 3], 10.0);
+        (drawn, dst, std::array::from_fn(|i| samples[i].height))
     }
 
     #[test]
-    fn test_blit_sprite_placeholder() {
-        let mut grid = AsciiCellGrid::new(10, 10);
-        let buf = SampleBuffer::new(10, 10);
-
-        let entry = SpriteRenderEntry {
-            dist: 10.0,
-            screen_x: 5,
-            screen_y: 5,
-            sprite_name: "test".to_string(),
-            pos: [0.0; 3],
-            yaw: 0.0,
-            anim: 0,
-            frame: 0,
-        };
-
-        blit_sprite(&mut grid, &entry, &buf);
-
-        let (ch, fg, _bg) = grid.cell_at(5, 5);
-        assert_eq!(ch, b'S' as u16, "Sprite placeholder should be 'S'");
-        assert_eq!(fg, [255, 255, 0, 255], "Sprite fg should be yellow");
+    fn opaque_cells_replace_what_they_cover() {
+        let src = cell(b'x', 20, 30);
+        assert_eq!(draw(src, 0), (true, src, [10.0; 4]));
+        let (drawn, dst, heights) = draw(src, SPRITE_MASK_UPPER);
+        assert!(drawn);
+        assert_eq!((dst.gl, dst.bk), (LOWER_HALF, 50));
+        assert_eq!(heights, [10.0, 10.0, 20.0, 20.0]);
+        assert_eq!(draw(src, SPRITE_MASK_FULL).0, false);
     }
 
     #[test]
-    fn test_blit_sprite_out_of_bounds() {
-        let mut grid = AsciiCellGrid::new(10, 10);
-        let buf = SampleBuffer::new(10, 10);
+    fn transparent_cells_draw_nothing() {
+        for src in [
+            cell(b'x', CLEAR, CLEAR),
+            cell(b' ', 20, CLEAR),
+            cell(FULL_BLOCK, CLEAR, 30),
+        ] {
+            let (drawn, dst, heights) = draw(src, 0);
+            assert!(!drawn);
+            assert_eq!((dst, heights), (cell(b' ', 40, 50), [0.0; 4]));
+        }
+    }
 
-        // Out of bounds -- should not panic
-        let entry = SpriteRenderEntry {
-            dist: 10.0,
-            screen_x: -1,
-            screen_y: 5,
-            sprite_name: "test".to_string(),
-            pos: [0.0; 3],
-            yaw: 0.0,
-            anim: 0,
-            frame: 0,
-        };
-        blit_sprite(&mut grid, &entry, &buf);
+    #[test]
+    fn half_blocks_leave_their_transparent_half() {
+        let (_, dst, heights) = draw(cell(UPPER_HALF, 20, CLEAR), 0);
+        assert_eq!(dst, cell(UPPER_HALF, 20, 50));
+        assert_eq!(heights, [0.0, 0.0, 10.0, 10.0]);
+        // The same half given as the background of the lower one.
+        assert_eq!(draw(cell(LOWER_HALF, CLEAR, 20), 0).1, dst);
+    }
 
-        let entry2 = SpriteRenderEntry {
-            dist: 10.0,
-            screen_x: 100,
-            screen_y: 5,
-            sprite_name: "test".to_string(),
-            pos: [0.0; 3],
-            yaw: 0.0,
-            anim: 0,
-            frame: 0,
-        };
-        blit_sprite(&mut grid, &entry2, &buf);
-        // No panic = pass
+    #[test]
+    fn swooshes_brighten_without_hiding() {
+        let (_, dst, heights) = draw(cell(FULL_BLOCK, SPRITE_SWOOSH_INDEX, CLEAR), 0);
+        assert_eq!(dst, cell(b' ', lighten_color(40), lighten_color(50)));
+        assert_eq!(heights, [0.0; 4]);
+    }
+
+    #[test]
+    fn angles_wrap_around() {
+        let indices = [0.0, 22.0, 23.0, 180.0, -180.0, -90.0, 350.0, 720.0];
+        assert_eq!(indices.map(|a| angle_index(a, 8)), [0, 0, 1, 4, 4, 6, 0, 0]);
+        assert_eq!(angle_index(123.0, 1), 0);
+    }
+
+    #[test]
+    fn world_sprites_play_forwards_and_backwards() {
+        let at = |tick: u64| animate(3, 0, [2, 1, 1, 1], tick << 14);
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6, 7, 8].map(at),
+            [0, 0, 0, 1, 2, 2, 2, 1, 0]
+        );
+        assert_eq!(animate(3, 4, [0; 4], 123_456_789), 1);
     }
 }

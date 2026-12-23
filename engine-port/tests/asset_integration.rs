@@ -7,7 +7,8 @@
 use asciicker_engine::asset_loader::a3d_terrain::{parse_material_section, parse_terrain_section};
 use asciicker_engine::asset_loader::a3d_world::parse_world_section;
 use asciicker_engine::asset_loader::akm_mesh::parse_akm;
-use asciicker_engine::asset_loader::xp_sprite::{merge_layers, parse_xp};
+use asciicker_engine::asset_loader::xp_sprite::parse_xp;
+use asciicker_engine::render::sprite_atlas::SpriteAtlas;
 
 // ---------------------------------------------------------------------------
 // XP integration tests
@@ -64,9 +65,13 @@ fn test_xp_layer_data_integrity() {
         "layer 2 (visual) should have non-transparent cells"
     );
 
-    // Merge should produce valid results without panic
-    let merged = merge_layers(&sprite);
-    assert_eq!(merged.len(), (sprite.width * sprite.height) as usize);
+    // An item is a single picture without view angles.
+    let atlas = SpriteAtlas::from_xp(&sprite).expect("atlas should build");
+    assert_eq!(atlas.frames.len(), 1);
+    assert_eq!(
+        atlas.frame_size,
+        [sprite.width, sprite.height].map(|v| v as usize)
+    );
 }
 
 // ---------------------------------------------------------------------------

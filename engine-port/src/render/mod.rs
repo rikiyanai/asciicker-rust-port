@@ -3,6 +3,7 @@ pub mod camera;
 pub mod config;
 pub mod debug_cells;
 pub mod font;
+pub mod glyph_coverage;
 pub mod material;
 pub mod math;
 pub mod mesh_shader;
@@ -15,6 +16,7 @@ pub mod resolve;
 pub mod resolve_bridge;
 pub mod sample_buffer;
 pub mod shape_vector;
+pub mod sprite_atlas;
 pub mod sprite_blit;
 pub mod terrain_shader;
 pub mod types;
@@ -22,7 +24,10 @@ pub mod water;
 
 use bevy::prelude::*;
 
-use assembly::{AssemblyState, MeshRegistry, a3d_assembly_system, load_a3d_scene, poll_akm_meshes};
+use assembly::{
+    AssemblyState, MeshRegistry, a3d_assembly_system, load_a3d_scene, poll_akm_meshes,
+    poll_sprites, update_shadows_when_loaded,
+};
 use camera::{GameCamera, camera_input_system, camera_update_system, has_characters};
 use config::RenderConfig;
 use debug_cells::RenderDebugGrid;
@@ -33,6 +38,7 @@ use shape_vector::{
     ShapeVectorAlphabetRegistry, ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMatcher,
     shape_vector_tuning_input_system,
 };
+use sprite_atlas::SpriteRegistry;
 use sprite_blit::SpriteQueue;
 
 use crate::system_sets::RenderSet;
@@ -89,6 +95,7 @@ impl Plugin for CpuRasterizerPlugin {
             .init_resource::<PipelineTiming>()
             .init_resource::<MeshRegistry>()
             .init_resource::<SpriteQueue>()
+            .init_resource::<SpriteRegistry>()
             .init_resource::<RenderDebugGrid>()
             .init_resource::<Font1>()
             .init_resource::<ShapeVectorConfig>()
@@ -112,6 +119,8 @@ impl Plugin for CpuRasterizerPlugin {
                 shape_vector_tuning_input_system,
                 a3d_assembly_system.run_if(|assembly: Res<AssemblyState>| !assembly.assembled),
                 poll_akm_meshes,
+                poll_sprites,
+                update_shadows_when_loaded,
                 camera_terrain_init_system,
             )
                 .chain(),

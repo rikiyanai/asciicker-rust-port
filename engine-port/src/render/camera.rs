@@ -25,7 +25,7 @@ const DBL_SCALE: f32 = 3.0;
 const SIN30: f64 = 0.5;
 
 /// cos(30 degrees), used for height scaling in the base view matrix.
-const COS30: f64 = 0.866_025_403_784_438_6;
+pub(crate) const COS30: f64 = 0.866_025_403_784_438_6;
 
 /// Camera resource encapsulating position, orientation, and derived view state.
 ///
@@ -265,6 +265,29 @@ impl GameCamera {
             std::array::from_fn(|i| {
                 let ofs = self.view_ofs[i];
                 (sample[i] - ofs as f64) as f32 / dist + ofs
+            })
+        })
+    }
+
+    /// Sample nearest to a render-space point, rounded as sprites are in C++.
+    /// `None` if it is behind a perspective camera.
+    pub fn project_to_sample(&self, world: [f64; 3]) -> Option<[i32; 2]> {
+        let [x, y, z] = world;
+        let point = [
+            self.mul[0] * x + self.mul[2] * y,
+            self.mul[1] * x + self.mul[3] * y + self.mul[5] * z,
+        ];
+        if !self.perspective {
+            return Some(std::array::from_fn(|i| {
+                (point[i] + 0.5 + self.add[i]).floor() as i32
+            }));
+        }
+        let dist = self.view_distance(world);
+        (dist > 0.0).then(|| {
+            std::array::from_fn(|i| {
+                let ofs = self.view_ofs[i];
+                let sample = ((point[i] + self.add[i]) as f32 - ofs) * (1.0 / dist) + ofs;
+                (sample + 0.5).floor() as i32
             })
         })
     }

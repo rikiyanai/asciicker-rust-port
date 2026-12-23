@@ -13,22 +13,20 @@ use bevy::prelude::*;
 pub mod bsp;
 pub mod instance;
 
-use bsp::{
-    BspItem, BspNode, VisibleInstance, build_bsp, query_bsp_ray, query_bsp_sphere,
-    query_world_frustum,
-};
+use bsp::{BspItem, BspNode, VisibleInstance, build_bsp, query_bsp_ray, query_world_frustum};
 use instance::{InstanceId, RuntimeInstance};
 
 use crate::asset_loader::a3d_world::A3dWorld;
 use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::physics::collision::ray_triangle_intersection;
+use crate::render::sprite_atlas::SpriteAtlas;
 use crate::terrain::RuntimeTerrain;
 
 /// The runtime world resource holding all instances and the BSP tree.
 ///
 /// Built from parsed `A3dWorld` via `build_from_parsed`. Provides:
 /// - `query_visible`: frustum-culled BSP traversal with near-child-first ordering
-/// - `query_sphere`: sphere query for physics geometry collection
+/// - `query_area`: what is around a character, for physics
 #[derive(Resource, Default)]
 pub struct RuntimeWorld {
     /// BSP tree root (built from instances with USE_TREE flag).
@@ -65,6 +63,24 @@ impl RuntimeWorld {
                 && let Some(mesh) = meshes.get(mesh_id)
             {
                 instance.fit_bbox(mesh);
+            }
+        }
+        *self = Self::index(instances);
+    }
+
+    /// Give every instance of a loaded sprite its real bounds and rebuild the BSP tree.
+    pub fn fit_sprite_bounds(&mut self, sprites: &HashMap<String, SpriteAtlas>) {
+        let mut instances = std::mem::take(&mut self.instances);
+        for instance in &mut instances {
+            if let RuntimeInstance::Sprite {
+                sprite_name,
+                pos,
+                bbox,
+                ..
+            } = instance
+                && let Some(sprite) = sprites.get(sprite_name)
+            {
+                *bbox = sprite.bounds(*pos);
             }
         }
         *self = Self::index(instances);
@@ -153,50 +169,21 @@ impl RuntimeWorld {
         results
     }
 
-    /// Sphere query for physics geometry collection (F034 FIX).
-    ///
-    /// Traverses the BSP tree, pruning branches whose AABB does not intersect
-    /// the query sphere. Returns references to instances within the sphere.
-    /// O(log n) average case via BSP pruning.
-    ///
-    /// **XP-047 NOTE:** Use entity position (`PhysicsIO.pos`) for the center,
-    /// NOT the camera position. Camera position is for `query_visible` only.
-    pub fn query_sphere(&self, center: [f64; 3], radius: f64) -> Vec<&RuntimeInstance> {
-        let radius_sq = radius * radius;
-        let mut candidate_ids = Vec::new();
-
-        // Query BSP tree for candidates
+    /// Instances whose bounds are not outside one of the planes, visible or not.
+    pub fn query_area(&self, planes: &[[f64; 4]]) -> Vec<&RuntimeInstance> {
+        let mut ids = Vec::new();
         if let Some(ref root) = self.bsp_root {
-            query_bsp_sphere(root, center, radius_sq, &mut candidate_ids);
+            query_world_frustum(root, planes, [0.0; 3], &mut |id| ids.push(id));
         }
-
-        // Also check flat_list instances
-        for &id in &self.flat_list {
-            if let Some(inst) = self.instances.get(id.0) {
-                let bbox = inst.bbox();
-                if Self::bbox_intersects_sphere(bbox, center, radius_sq) {
-                    candidate_ids.push(id);
-                }
-            }
-        }
-
-        // Per-instance bbox filtering (leaf nodes may contain instances outside sphere)
-        candidate_ids
-            .into_iter()
-            .filter_map(|id| {
-                let inst = self.instances.get(id.0)?;
-                let bbox = inst.bbox();
-                if Self::bbox_intersects_sphere(bbox, center, radius_sq) {
-                    Some(inst)
-                } else {
-                    None
-                }
-            })
+        ids.extend(&self.flat_list);
+        ids.into_iter()
+            .filter_map(|id| self.instances.get(id.0))
+            .filter(|instance| Self::bbox_inside_frustum(instance.bbox(), planes))
             .collect()
     }
 
     /// Test whether an AABB is not fully outside any frustum plane.
-    fn bbox_inside_frustum(bbox: &[f64; 6], planes: &[[f64; 4]]) -> bool {
+    pub fn bbox_inside_frustum(bbox: &[f64; 6], planes: &[[f64; 4]]) -> bool {
         let corners = [
             [bbox[0], bbox[2], bbox[4]],
             [bbox[1], bbox[2], bbox[4]],
@@ -217,18 +204,6 @@ impl RuntimeWorld {
             }
         }
         true
-    }
-
-    /// Test whether an AABB intersects a sphere.
-    pub fn bbox_intersects_sphere(bbox: &[f64; 6], center: [f64; 3], radius_sq: f64) -> bool {
-        let mut dist_sq = 0.0;
-        let closest_x = center[0].clamp(bbox[0], bbox[1]);
-        dist_sq += (center[0] - closest_x).powi(2);
-        let closest_y = center[1].clamp(bbox[2], bbox[3]);
-        dist_sq += (center[1] - closest_y).powi(2);
-        let closest_z = center[2].clamp(bbox[4], bbox[5]);
-        dist_sq += (center[2] - closest_z).powi(2);
-        dist_sq <= radius_sq
     }
 
     /// Raycast against the world geometry (meshes in BSP tree and flat list).
@@ -559,8 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn test_query_sphere_returns_nearby_instances() {
-        // R17-F219 FIX: Place two instances, one inside and one outside sphere radius
+    fn test_query_area_returns_nearby_instances() {
         let world = A3dWorld {
             format_version: 1,
             instances: vec![
@@ -570,15 +544,15 @@ mod tests {
         };
 
         let rt = RuntimeWorld::build_from_parsed(&world, None);
-        let results = rt.query_sphere([0.0, 0.0, 0.0], 5.0); // radius 5
+        let results = rt.query_area(&[[1.0, 0.0, 0.0, 5.0], [-1.0, 0.0, 0.0, 5.0]]);
 
-        // Instance at origin (bbox [-1,1]^3) should be inside sphere of radius 5
+        // Instance at origin (bbox [-1,1]^3) should be inside the area
         assert!(
             results.len() >= 1,
             "At least the near instance should be found"
         );
 
-        // Instance at x=100 (bbox [99,101]^3) should NOT be inside sphere of radius 5
+        // Instance at x=100 (bbox [99,101]^3) should NOT be
         let has_far = results.iter().any(|inst| match inst {
             RuntimeInstance::Mesh { tm, .. } => tm[12] > 50.0,
             _ => false,

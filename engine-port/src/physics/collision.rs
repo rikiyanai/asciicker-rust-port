@@ -60,15 +60,18 @@ pub fn check_collision(
     pos: &[f32; 3],
     vel: &[f32; 3],
 ) -> CollisionResult {
+    // Turn the normal against the motion. The test for hits inside the triangle below
+    // then fails from behind, so there, as in C++, only edges and corners block.
+    let approach = -(vel[0] * nrm[0] + vel[1] * nrm[1] + vel[2] * nrm[2]);
+    let side = if approach >= 0.0 { 1.0 } else { -1.0 };
+    let nrm = &nrm.map(|n| n * side);
+    let vel_dot_nrm = approach.abs();
+    if vel_dot_nrm == 0.0 {
+        return CollisionResult::Miss; // parallel
+    }
+
     // Point on sphere surface closest to plane at t=0
     let col = [pos[0] - nrm[0], pos[1] - nrm[1], pos[2] - nrm[2]];
-
-    let vel_dot_nrm = -(vel[0] * nrm[0] + vel[1] * nrm[1] + vel[2] * nrm[2]);
-
-    if vel_dot_nrm <= 0.0 {
-        // Backface or parallel: velocity not approaching plane
-        return CollisionResult::Miss;
-    }
 
     let dist = dot4(nrm, &col) + nrm[3];
     let mut contact = [0.0f32; 3];
@@ -324,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn test_backface_miss() {
+    fn test_moving_away_misses() {
         let (tri, nrm) = flat_triangle();
         // Moving away from plane (upward from above)
         let pos = [3.0, 3.0, 2.0];
@@ -333,6 +336,15 @@ mod tests {
             check_collision(&tri, &nrm, &pos, &vel),
             CollisionResult::Miss
         ));
+    }
+
+    #[test]
+    fn only_edges_block_from_behind() {
+        let (tri, nrm) = flat_triangle();
+        let rise_at = |x, y| check_collision(&tri, &nrm, &[x, y, -2.0], &[0.0, 0.0, 4.0]);
+        assert!(matches!(rise_at(3.0, 3.0), CollisionResult::Miss));
+        let hit = rise_at(3.0, 0.0);
+        assert!(matches!(hit, CollisionResult::Hit { toi, .. } if (toi - 0.25).abs() < 1e-6));
     }
 
     #[test]

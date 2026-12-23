@@ -9,6 +9,7 @@
 
 use std::time::Instant;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::output::ascii_cell_grid::AsciiCellGrid;
@@ -29,11 +30,13 @@ use crate::render::shape_vector::{
     ShapeVectorDecision, ShapeVectorFrameStats, ShapeVectorMatcher, ShapeVectorMode,
     ShapeVectorSkipReason, optimize_glyph_colors,
 };
-use crate::render::sprite_blit::{SpriteQueue, blit_sprite};
+use crate::render::sprite_atlas::SpriteRegistry;
+use crate::render::sprite_blit::{ProjectedSprite, SpriteQueue, SpriteRenderEntry, animate};
 use crate::render::types::AnsiCell;
 use crate::render::water;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
+use crate::world::instance::{Bbox, RuntimeInstance};
 
 // ---------------------------------------------------------------------------
 // PipelineTiming Resource
@@ -468,7 +471,7 @@ pub fn render_pipeline_system(
     mut config: ResMut<RenderConfig>,
     mut sample_buffer: ResMut<SampleBuffer>,
     mut cell_grid: ResMut<AsciiCellGrid>,
-    mut sprite_queue: ResMut<SpriteQueue>,
+    mut sprites: SpriteParams,
     mut timing: ResMut<PipelineTiming>,
     water_config: Res<WaterConfig>,
     shape_vector_config: Res<ShapeVectorConfig>,
@@ -588,8 +591,7 @@ pub fn render_pipeline_system(
         );
         timing.terrain_us = t1.elapsed().as_micros() as u64;
 
-        // Stage 3: WORLD (real rasterization for meshes, placeholder for sprites)
-        // Cleared by clear_sprite_queue_system in PreUpdate (Phase 6)
+        // Stage 3: WORLD (meshes; sprites follow after RESOLVE)
         let t2 = Instant::now();
 
         let visible_instances = world_data.query_visible(
@@ -602,68 +604,15 @@ pub fn render_pipeline_system(
         );
         let mut meshes = Vec::new();
         for visible in visible_instances {
-            match visible {
-                crate::world::bsp::VisibleInstance::Mesh(id) => {
-                    let Some(crate::world::instance::RuntimeInstance::Mesh { mesh_id, tm, .. }) =
-                        world_data.instances.get(id.0)
-                    else {
-                        continue;
-                    };
-                    if let Some(mesh) = mesh_registry.loaded.get(mesh_id) {
-                        meshes.push((mesh, tm));
-                    }
-                }
-                crate::world::bsp::VisibleInstance::Sprite(id) => {
-                    let Some(inst) = world_data.instances.get(id.0) else {
-                        continue;
-                    };
-                    match inst {
-                        crate::world::instance::RuntimeInstance::Sprite {
-                            sprite_name,
-                            pos,
-                            yaw,
-                            anim,
-                            frame,
-                            ..
-                        } => {
-                            let dx = pos[0] - camera.view_pos[0];
-                            let dy = pos[1] - camera.view_pos[1];
-                            let dist = dx * camera.view_dir[0] + dy * camera.view_dir[1];
-
-                            if let Some((sx, sy)) = project_world_to_screen(pos, &camera) {
-                                sprite_queue.push(crate::render::sprite_blit::SpriteRenderEntry {
-                                    dist,
-                                    screen_x: sx,
-                                    screen_y: sy,
-                                    sprite_name: sprite_name.clone(),
-                                    pos: *pos,
-                                    yaw: *yaw,
-                                    anim: *anim as u32,
-                                    frame: *frame as u32,
-                                });
-                            }
-                        }
-                        crate::world::instance::RuntimeInstance::Item { pos, yaw, .. } => {
-                            let dx = pos[0] - camera.view_pos[0];
-                            let dy = pos[1] - camera.view_pos[1];
-                            let dist = dx * camera.view_dir[0] + dy * camera.view_dir[1];
-
-                            if let Some((sx, sy)) = project_world_to_screen(pos, &camera) {
-                                sprite_queue.push(crate::render::sprite_blit::SpriteRenderEntry {
-                                    dist,
-                                    screen_x: sx,
-                                    screen_y: sy,
-                                    sprite_name: "item".to_string(),
-                                    pos: *pos,
-                                    yaw: *yaw,
-                                    anim: 0,
-                                    frame: 0,
-                                });
-                            }
-                        }
-                        crate::world::instance::RuntimeInstance::Mesh { .. } => {}
-                    }
-                }
+            let crate::world::bsp::VisibleInstance::Mesh(id) = visible else {
+                continue;
+            };
+            let Some(RuntimeInstance::Mesh { mesh_id, tm, .. }) = world_data.instances.get(id.0)
+            else {
+                continue;
+            };
+            if let Some(mesh) = mesh_registry.loaded.get(mesh_id) {
+                meshes.push((mesh, tm));
             }
         }
         render_meshes(buf, [buf_w, buf_h], &meshes, &camera, water_z, false);
@@ -725,12 +674,13 @@ pub fn render_pipeline_system(
     // DO NOT call resolve_to_grid as single function (ripple must run between
     // resolve and RGBA conversion, in the palette-index domain).
     let t5 = Instant::now();
+    let mut resolve_buf = Vec::new();
     if let Some(mats) = materials.as_ref() {
         let ascii_w = config.ascii_width as usize;
         let ascii_h = config.ascii_height as usize;
         let dw = sample_buffer.width as i32;
         let dh = sample_buffer.height as i32;
-        let mut resolve_buf = vec![AnsiCell::default(); ascii_w * ascii_h];
+        resolve_buf.resize(ascii_w * ascii_h, AnsiCell::default());
         debug_grid.ensure_size(ascii_w as u32, ascii_h as u32);
         shape_vector_stats.begin_frame(ascii_w * ascii_h);
 
@@ -928,12 +878,110 @@ pub fn render_pipeline_system(
 
     // STEP 6: Post-RESOLVE Deferred Sprite Blit
     let t6 = Instant::now();
-    sprite_queue.sort_far_to_near();
-    for entry in sprite_queue.drain() {
-        blit_sprite(&mut cell_grid, &entry, &sample_buffer);
+    let mut entries: Vec<_> = sprites.queue.drain().collect();
+    if !resolve_buf.is_empty() {
+        let time_us = sprites
+            .time
+            .as_ref()
+            .map_or(0, |time| time.elapsed().as_micros() as u64);
+        let first_world_sprite = entries.len();
+        let bounds = queue_world_sprites(&world_data, time_us, &sprites.registry, &mut entries);
+        let mirrored = (water_level > f32::NEG_INFINITY).then(|| camera.reflected(water_level));
+        let passes = [
+            Some((&*camera, None)),
+            mirrored.as_ref().map(|mirror| (mirror, Some(water_level))),
+        ];
+        let mut visible = Vec::new();
+        for (camera, mirror) in passes.into_iter().flatten() {
+            let planes = camera.planes_above_water(water_level);
+            for (i, entry) in entries.iter().enumerate() {
+                let is_culled = i >= first_world_sprite
+                    && !RuntimeWorld::bbox_inside_frustum(bounds[i - first_world_sprite], &planes);
+                if !is_culled && let Some(atlas) = sprites.registry.loaded.get(&entry.sprite_name) {
+                    visible.extend(ProjectedSprite::new(entry, atlas, camera, mirror));
+                }
+            }
+        }
+        // Sprites are as far away as their reflections, which go below them.
+        visible.sort_by(|a, b| {
+            let order = b.dist.total_cmp(&a.dist);
+            order.then(b.is_reflection.cmp(&a.is_reflection))
+        });
+
+        let mut drawn = Vec::new();
+        for sprite in &visible {
+            sprite.blit(
+                &mut resolve_buf,
+                config.ascii_width as usize,
+                &mut sample_buffer,
+                water_level,
+                |cell| drawn.push(cell),
+            );
+        }
+        for i in drawn {
+            let cell = resolve_buf[i];
+            let rgba = |color: u8| {
+                let [r, g, b] = XTERM_256_PALETTE[color as usize];
+                [r, g, b, 255]
+            };
+            cell_grid.char_indices[i] = cell.gl as u16;
+            cell_grid.fg_colors[i] = rgba(cell.fg);
+            cell_grid.bg_colors[i] = rgba(cell.bk);
+            debug_grid.cells[i].final_glyph = cell.gl as u16;
+        }
     }
     timing.sprite_us = t6.elapsed().as_micros() as u64;
     timing.total_us = frame_start.elapsed().as_micros() as u64;
+}
+
+/// The sprites to draw and the data they need.
+#[derive(SystemParam)]
+pub struct SpriteParams<'w> {
+    queue: ResMut<'w, SpriteQueue>,
+    registry: Res<'w, SpriteRegistry>,
+    time: Option<Res<'w, Time>>,
+}
+
+/// Append the visible sprites of the world to `entries` and return their bounds.
+fn queue_world_sprites<'a>(
+    world: &'a RuntimeWorld,
+    time_us: u64,
+    registry: &SpriteRegistry,
+    entries: &mut Vec<SpriteRenderEntry>,
+) -> Vec<&'a Bbox> {
+    let mut bounds = Vec::new();
+    for instance in &world.instances {
+        let RuntimeInstance::Sprite {
+            sprite_name,
+            pos,
+            yaw,
+            anim,
+            frame,
+            reps,
+            bbox,
+            ..
+        } = instance
+        else {
+            continue;
+        };
+        if !instance.is_visible() {
+            continue;
+        }
+        let Some(atlas) = registry.loaded.get(sprite_name) else {
+            continue;
+        };
+        let anim = atlas.anim_or_first(*anim);
+        entries.push(SpriteRenderEntry {
+            sprite_name: sprite_name.clone(),
+            pos: *pos,
+            yaw: *yaw,
+            anim,
+            frame: animate(atlas.anims[anim], *frame, *reps, time_us),
+            is_character: false,
+        });
+        bounds.push(bbox);
+    }
+    bounds
 }
 
 // ---------------------------------------------------------------------------

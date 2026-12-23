@@ -7,8 +7,12 @@
 use std::collections::HashMap;
 
 use crate::asset_loader::akm_mesh::AkmMesh;
+use crate::asset_loader::constants::SPRITE_TRANSPARENT_INDEX;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 use crate::render::parallel::par_fill_cells;
+use crate::render::sprite_atlas::SpriteAtlas;
+use crate::render::sprite_blit::SPRITE_CELL_HEIGHT;
+use crate::render::types::AnsiCell;
 use crate::world::RuntimeWorld;
 use crate::world::bsp::ray_intersects_bbox;
 use crate::world::instance::{Bbox, RuntimeInstance};
@@ -33,11 +37,12 @@ struct Occluder {
 /// Recompute the `dark` bits of every patch.
 ///
 /// `light_dir` points toward the light and must point up. Meshes missing from
-/// `meshes` cast no shadow.
+/// `meshes` and sprites missing from `sprites` cast no shadow.
 pub fn update_terrain_dark(
     terrain: &mut RuntimeTerrain,
     world: &RuntimeWorld,
     meshes: &HashMap<String, AkmMesh>,
+    sprites: &HashMap<String, SpriteAtlas>,
     light_dir: [f64; 3],
 ) {
     assert!(light_dir[2] > 0.0, "the light must be above the terrain");
@@ -47,6 +52,7 @@ pub fn update_terrain_dark(
         light_dir[2] * HEIGHT_SCALE as f64,
     ];
     let occluders = collect_occluders(world, meshes);
+    let sprites = collect_sprites(world, sprites, dir);
 
     let mut patches = Vec::new();
     let mut top = 0;
@@ -59,7 +65,7 @@ pub fn update_terrain_dark(
     par_fill_cells(&mut dark, 1, |_, i| {
         let (x, y) = patches[i];
         shared.get_patch_at(x, y).map_or(0, |patch| {
-            patch_dark(shared, patch, &occluders, dir, top as f64)
+            patch_dark(shared, patch, &occluders, &sprites, dir, top as f64)
         })
     });
 
@@ -97,10 +103,102 @@ fn collect_occluders(world: &RuntimeWorld, meshes: &HashMap<String, AkmMesh>) ->
         .collect()
 }
 
+/// A sprite as the light sees it: upright and facing the light.
+struct SpriteOccluder<'a> {
+    pos: [f64; 3],
+    /// From the anchor to the right edge.
+    half_width: [f64; 2],
+    /// Lower and upper edge.
+    z: [f64; 2],
+    frame_size: [usize; 2],
+    anchor_z: i32,
+    cells: &'a [AnsiCell],
+}
+
+fn collect_sprites<'a>(
+    world: &RuntimeWorld,
+    sprites: &'a HashMap<String, SpriteAtlas>,
+    dir: [f64; 3],
+) -> Vec<SpriteOccluder<'a>> {
+    // C++ looks along the light, away from its source.
+    let light_yaw = (-dir[1]).atan2(-dir[0]).to_degrees() - 90.0;
+    let visible = world.instances.iter().filter(|inst| inst.is_visible());
+    visible
+        .filter_map(|instance| {
+            let RuntimeInstance::Sprite {
+                sprite_name,
+                pos,
+                yaw,
+                anim,
+                frame,
+                ..
+            } = instance
+            else {
+                return None;
+            };
+            let atlas = sprites.get(sprite_name)?;
+            let anim = atlas.anim_or_first(*anim);
+            let frame = (*frame).max(0) as usize % atlas.anims[anim];
+            let turn = (*yaw as f64 - light_yaw) * atlas.angles as f64 / 360.0;
+            let angle = ((turn + 0.5).floor() as i32).rem_euclid(atlas.angles as i32);
+            let bounds = atlas.bounds(*pos);
+            let half_width = (bounds[1] - bounds[0]) / 2.0;
+            let (sin, cos) = light_yaw.to_radians().sin_cos();
+            Some(SpriteOccluder {
+                pos: pos.map(f64::from),
+                half_width: [half_width * cos, half_width * sin],
+                z: [bounds[4], bounds[5]],
+                frame_size: atlas.frame_size,
+                anchor_z: atlas.anchors[0][2],
+                cells: atlas.frame(anim, frame, angle as usize, false),
+            })
+        })
+        .collect()
+}
+
+impl SpriteOccluder<'_> {
+    /// Whether lines along `dir` that pass `point` within `distance` can meet the
+    /// sprite, seen from above.
+    fn is_near_line(&self, point: [f64; 2], dir: [f64; 3], distance: f64) -> bool {
+        let to_sprite = [self.pos[0] - point[0], self.pos[1] - point[1]];
+        let offset = to_sprite[0] * dir[1] - to_sprite[1] * dir[0];
+        let reach = distance + self.half_width[0].hypot(self.half_width[1]);
+        offset.abs() <= reach * dir[0].hypot(dir[1])
+    }
+
+    /// Port of C++ `HitSprite` as the shadow pass uses it: the line through `origin`
+    /// has to cross a cell that stands above `origin`, on either side of it.
+    fn blocks(&self, origin: [f64; 3], dir: [f64; 3]) -> bool {
+        let facing = dir[0] * dir[0] + dir[1] * dir[1];
+        if facing < 0.001 {
+            return false;
+        }
+        let to_sprite = [self.pos[0] - origin[0], self.pos[1] - origin[1]];
+        let t = (to_sprite[0] * dir[0] + to_sprite[1] * dir[1]) / facing;
+        let across = [t * dir[0] - to_sprite[0], t * dir[1] - to_sprite[1]];
+        let [half_x, half_y] = self.half_width;
+        let squared = half_x * half_x + half_y * half_y;
+        let x = (across[0] * half_x + across[1] * half_y + squared) / (2.0 * squared);
+        let y = (origin[2] + t * dir[2] - self.z[0]) / (self.z[1] - self.z[0]);
+        if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
+            return false;
+        }
+        let [width, height] = self.frame_size;
+        let [column, row] = [(x * width as f64) as usize, (y * height as f64) as usize];
+        let cell = self.cells[column + row * width];
+        let has_background = cell.bk != SPRITE_TRANSPARENT_INDEX && cell.gl != 219;
+        let has_ink = cell.fg != SPRITE_TRANSPARENT_INDEX && cell.gl != 0 && cell.gl != b' ';
+        let cells_up = (2.0 * cell.spare as f64 + self.anchor_z as f64) * 0.5;
+        let top = HEIGHT_SCALE as f64 / 4.0 + self.pos[2] + cells_up * SPRITE_CELL_HEIGHT as f64;
+        (has_background || has_ink) && top > origin[2]
+    }
+}
+
 fn patch_dark(
     terrain: &RuntimeTerrain,
     patch: &RuntimePatch,
     occluders: &[Occluder],
+    sprites: &[SpriteOccluder],
     dir: [f64; 3],
     top: f64,
 ) -> u64 {
@@ -123,6 +221,12 @@ fn patch_dark(
         })
         .collect();
 
+    let middle = [corner[0] + size / 2.0, corner[1] + size / 2.0];
+    let nearby_sprites: Vec<_> = sprites
+        .iter()
+        .filter(|sprite| sprite.is_near_line(middle, dir, size))
+        .collect();
+
     let mut dark = 0;
     for v in 0..VISUAL_CELLS {
         for u in 0..VISUAL_CELLS {
@@ -132,6 +236,9 @@ fn patch_dark(
                     ray_intersects_bbox(&occluder.bbox, center, inv_dir, f64::INFINITY).is_some()
                         && blocks(occluder.triangles.iter().copied(), center, dir, 0.0)
                 })
+                || nearby_sprites
+                    .iter()
+                    .any(|sprite| sprite.blocks(center, dir))
             {
                 dark |= 1u64 << (u + v * VISUAL_CELLS);
             }
@@ -258,7 +365,13 @@ mod tests {
     fn terrain_dark(patches: Vec<TerrainPatch>) -> impl Fn(i32, i32) -> u64 {
         let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain { patches });
         let world = RuntimeWorld::default();
-        update_terrain_dark(&mut terrain, &world, &HashMap::new(), LIGHT_DIR);
+        update_terrain_dark(
+            &mut terrain,
+            &world,
+            &HashMap::new(),
+            &HashMap::new(),
+            LIGHT_DIR,
+        );
         move |x, y| terrain.get_patch_at(x, y).expect("patch").dark
     }
 
@@ -331,7 +444,7 @@ mod tests {
             let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
                 patches: vec![flat(0, 0, 0)],
             });
-            update_terrain_dark(&mut terrain, &world, &meshes, LIGHT_DIR);
+            update_terrain_dark(&mut terrain, &world, &meshes, &HashMap::new(), LIGHT_DIR);
             terrain.get_patch_at(0, 0).unwrap().dark
         };
         use crate::world::instance::INST_VISIBLE;
