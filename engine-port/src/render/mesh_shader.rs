@@ -10,10 +10,11 @@ use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::render::camera::GameCamera;
 use crate::render::math::cull_flags;
-use crate::render::parallel::{par_fill_cells, par_rows};
+use crate::render::parallel::{overlap, par_each, par_rows};
 use crate::render::quantize::{pack_rgb555, rgb8_to_rgb5};
-use crate::render::rasterizer::{RasterShader, bresenham_rows, rasterize_rows};
+use crate::render::rasterizer::{RasterShader, bresenham_rows, is_drawn, rasterize_rows};
 use crate::render::sample_buffer::{Sample, spare_bits};
+use crate::render::scene_pass::Strips;
 
 /// Shades one mesh face. Interpolates depth and the vertex color (0-255).
 struct MeshShader {
@@ -25,6 +26,7 @@ struct MeshShader {
 }
 
 impl RasterShader<4> for MeshShader {
+    #[inline(always)]
     fn blend(&self, sample: &mut Sample, &[z, r, g, b]: &[f32; 4]) {
         // Higher geometry is on top of lower geometry; at equal height the first wins.
         if sample.height >= z {
@@ -46,7 +48,7 @@ impl RasterShader<4> for MeshShader {
             sample.spare =
                 (sample.spare & !(spare_bits::PARITY_MASK | lines)) | spare_bits::MESH_FLAG | 1;
         }
-        let channel = |v: f32| rgb8_to_rgb5((v.floor() as i32).clamp(0, 255) as u8);
+        let channel = |v: f32| rgb8_to_rgb5((v as i32).clamp(0, 255) as u8);
         sample.visual = pack_rgb555(channel(r), channel(g), channel(b));
         sample.diffuse = self.diffuse;
     }
@@ -54,12 +56,14 @@ impl RasterShader<4> for MeshShader {
 
 /// Transform `v` by a column-major 4x4 matrix, rounding the result to `f32` like
 /// C++ `Product`.
+#[inline(always)]
 fn transform(m: &[f64; 16], v: [f32; 4]) -> [f32; 3] {
     let [x, y, z, w] = v.map(f64::from);
     std::array::from_fn(|i| (m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i] * w) as f32)
 }
 
 /// Brightness (0-255) of a face, from its model-space corners.
+#[inline(always)]
 fn compute_face_diffuse(
     [a, b, c]: [[f32; 3]; 3],
     instance_tm: &[f64; 16],
@@ -109,6 +113,7 @@ struct ProjectedShape {
 
 impl ProjectedShape {
     /// `None` if it is entirely off one side of the buffer.
+    #[inline(always)]
     fn new(vertices: [[i32; 4]; 3], shape: Shape) -> Option<Self> {
         let [a, b, c] = &vertices;
         (a[3] & b[3] & c[3] == 0).then(|| Self {
@@ -118,6 +123,14 @@ impl ProjectedShape {
         })
     }
 
+    /// Edges mark samples of any height, so they count for all strips.
+    #[inline(always)]
+    fn touches(&self, strips: &Strips) -> bool {
+        let [a, b, c] = self.vertices.map(|v| v[0]);
+        matches!(self.shape, Shape::Edge) || strips.touch(&(a.min(b).min(c)..a.max(b).max(c)))
+    }
+
+    #[inline(always)]
     fn draw_rows(
         &self,
         buf: &mut [Sample],
@@ -126,7 +139,7 @@ impl ProjectedShape {
         water: f32,
         reflection: bool,
     ) {
-        if self.rows.start >= rows.end || rows.start >= self.rows.end {
+        if !overlap(&self.rows, &rows) {
             return;
         }
         match self.shape {
@@ -205,6 +218,7 @@ impl<'a> MeshProjection<'a> {
     }
 
     /// `None` if the vertex is behind a perspective camera.
+    #[inline(always)]
     fn project(&self, [x, y, z]: [f32; 3]) -> Option<[i32; 4]> {
         let model = [x, y, z, 1.0];
         let [mut sx, mut sy, depth] = transform(&self.view_instance_tm, model);
@@ -227,43 +241,93 @@ impl<'a> MeshProjection<'a> {
     }
 }
 
-/// Transform a mesh from model space to screen space.
-///
-/// Faces with a vertex behind the camera are dropped.
-fn project_mesh(
-    (mesh, instance_tm): MeshInstance,
-    camera: &GameCamera,
-    size: [i32; 2],
-) -> Vec<ProjectedShape> {
-    let projection = MeshProjection::new(camera, instance_tm, size);
-    let vertices: Vec<Option<[i32; 4]>> = mesh
-        .vertices
-        .iter()
-        .map(|v| projection.project([v.x, v.y, v.z]))
-        .collect();
-    let vertex = |i: u32| vertices.get(i as usize).copied().flatten();
+/// The faces and edges of a mesh instance that can be seen.
+#[derive(Default)]
+pub(super) struct ProjectedMesh {
+    vertices: Vec<Option<[i32; 4]>>,
+    shapes: Vec<ProjectedShape>,
+    /// Screen rows the shapes can touch.
+    rows: Range<i32>,
+}
 
-    let mut shapes = Vec::new();
-    for face in &mesh.faces {
-        let [Some(a), Some(b), Some(c)] = face.indices.map(vertex) else {
-            continue;
-        };
-        let model = face.indices.map(|i| &mesh.vertices[i as usize]);
-        shapes.extend(ProjectedShape::new(
-            [a, b, c],
-            Shape::Face {
-                colors: model.map(|v| [v.r, v.g, v.b]),
-                diffuse: compute_face_diffuse(model.map(|v| [v.x, v.y, v.z]), instance_tm, camera),
-                double_sided: face.freestyle,
-            },
-        ));
+impl ProjectedMesh {
+    /// Replace the content by the shapes of `mesh`, seen with `camera`.
+    ///
+    /// Faces with a vertex behind the camera are dropped.
+    #[inline(always)]
+    pub fn project(
+        &mut self,
+        (mesh, instance_tm): MeshInstance,
+        camera: &GameCamera,
+        size: [i32; 2],
+        reflection: bool,
+    ) {
+        let projection = MeshProjection::new(camera, instance_tm, size);
+        self.vertices.clear();
+        let vertices = mesh.vertices.iter();
+        let vertices = vertices.map(|v| projection.project([v.x, v.y, v.z]));
+        self.vertices.extend(vertices);
+        let vertex = |i: u32| self.vertices.get(i as usize).copied().flatten();
+
+        self.shapes.clear();
+        for face in &mesh.faces {
+            let [Some(a), Some(b), Some(c)] = face.indices.map(vertex) else {
+                continue;
+            };
+            let order = if reflection {
+                [&c, &b, &a]
+            } else {
+                [&a, &b, &c]
+            };
+            if !is_drawn(order, face.freestyle) {
+                continue;
+            }
+            let model = face.indices.map(|i| &mesh.vertices[i as usize]);
+            self.shapes.extend(ProjectedShape::new(
+                [a, b, c],
+                Shape::Face {
+                    colors: model.map(|v| [v.r, v.g, v.b]),
+                    diffuse: compute_face_diffuse(
+                        model.map(|v| [v.x, v.y, v.z]),
+                        instance_tm,
+                        camera,
+                    ),
+                    double_sided: face.freestyle,
+                },
+            ));
+        }
+        for edge in &mesh.edges {
+            if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
+                self.shapes
+                    .extend(ProjectedShape::new([a, b, b], Shape::Edge));
+            }
+        }
+        let rows = || self.shapes.iter().map(|shape| &shape.rows);
+        let start = rows().map(|rows| rows.start).min().unwrap_or(0);
+        self.rows = start..rows().map(|rows| rows.end).max().unwrap_or(0);
     }
-    for edge in &mesh.edges {
-        if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
-            shapes.extend(ProjectedShape::new([a, b, b], Shape::Edge));
+
+    /// Draw what lies in the screen rows `rows`; `buf` holds only those. Faces that touch none
+    /// of `strips` are left out.
+    #[inline(always)]
+    pub fn draw_rows(
+        &self,
+        buf: &mut [Sample],
+        buf_w: i32,
+        rows: Range<i32>,
+        water: f32,
+        reflection: bool,
+        strips: &Strips,
+    ) {
+        if !overlap(&self.rows, &rows) {
+            return;
+        }
+        for shape in &self.shapes {
+            if overlap(&shape.rows, &rows) && shape.touches(strips) {
+                shape.draw_rows(buf, buf_w, rows.clone(), water, reflection);
+            }
         }
     }
-    shapes
 }
 
 /// Rasterize mesh instances, in order, into the sample buffer.
@@ -289,19 +353,19 @@ pub fn render_meshes(
     const BAND_ROWS: usize = 16;
 
     let water = water_z.unwrap_or(f32::NEG_INFINITY);
-    let mut projected: Vec<Vec<ProjectedShape>> = instances.iter().map(|_| Vec::new()).collect();
-    par_fill_cells(&mut projected, 1, |_, i| {
-        project_mesh(instances[i], camera, size)
+    let mut projected: Vec<ProjectedMesh> = Vec::new();
+    projected.resize_with(instances.len(), ProjectedMesh::default);
+    let mut tasks: Vec<_> = instances.iter().zip(&mut projected).collect();
+    par_each(&mut tasks, |(instance, mesh)| {
+        mesh.project(**instance, camera, size, reflection);
     });
-    if projected.iter().all(Vec::is_empty) {
-        return;
-    }
     let buf_w = size[0];
+    let strips = Strips::all(buf_w);
     par_rows(buf, buf_w as usize, BAND_ROWS, |first_row, band| {
         let first_row = first_row as i32;
         let rows = first_row..first_row + band.len() as i32 / buf_w;
-        for shape in projected.iter().flatten() {
-            shape.draw_rows(band, buf_w, rows.clone(), water, reflection);
+        for mesh in &projected {
+            mesh.draw_rows(band, buf_w, rows.clone(), water, reflection, &strips);
         }
     });
 }

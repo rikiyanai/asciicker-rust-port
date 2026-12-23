@@ -17,9 +17,8 @@ use image::{RgbaImage, load_from_memory};
 use serde::Deserialize;
 
 use crate::render::material::Material;
-use crate::render::parallel::par_rows2;
 use crate::render::quantize::rgb555_to_rgb888;
-use crate::render::sample_buffer::{SampleBuffer, spare_bits};
+use crate::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
 
 const DEFAULT_ALPHABET_JSON: &str = include_str!("alphabets/default.json");
 const RUNTIME_FONT_PNG: &[u8] = include_bytes!("../../assets/fonts/cp437_10x16.png");
@@ -332,61 +331,77 @@ fn sample_runtime_font_region(
     total / quality as f32
 }
 
+/// One value of each of several neighboring cells, which are computed side by side.
+type Lanes = [f32; LANES];
+
+/// Cells that are sampled at once.
+const LANES: usize = 8;
+
 /// `x.powf(exponent)` for `x >= 0`, much faster if the exponent is a small multiple of 0.5.
-#[inline]
-fn fast_powf(x: f32, exponent: f32) -> f32 {
+#[inline(always)]
+fn fast_powf(x: Lanes, exponent: f32) -> Lanes {
     let halves = exponent * 2.0;
     if !(0.0..=64.0).contains(&halves) || halves.fract() != 0.0 {
-        return x.powf(exponent);
+        return x.map(|x| x.powf(exponent));
     }
     let mut halves = halves as u32;
-    let mut result = if halves & 1 == 1 { x.sqrt() } else { 1.0 };
+    let mut result = if halves & 1 == 1 {
+        x.map(f32::sqrt)
+    } else {
+        [1.0; LANES]
+    };
     halves >>= 1;
     let mut square = x;
     while halves > 0 {
         if halves & 1 == 1 {
-            result *= square;
+            result = std::array::from_fn(|i| result[i] * square[i]);
         }
-        square *= square;
+        square = square.map(|square| square * square);
         halves >>= 1;
     }
     result
 }
 
-fn crunch_vector(v: &mut [f32; 6], exponent: f32) {
-    let max = v.iter().copied().fold(0.0f32, f32::max);
-    if max <= 1e-6 {
-        return;
+/// Strengthen the differences between the components of each cell.
+#[inline(always)]
+fn crunch_vectors(vectors: &mut [Lanes; 6], exponent: f32) {
+    let mut max = [0.0f32; LANES];
+    for component in vectors.iter() {
+        max = std::array::from_fn(|i| max[i].max(component[i]));
     }
-    for component in v.iter_mut() {
-        let normalized = *component / max;
+    for component in vectors {
+        let normalized = std::array::from_fn(|i| component[i] / max[i]);
         let enhanced = fast_powf(normalized, exponent);
-        *component = enhanced * max;
+        for i in 0..LANES {
+            if max[i] > 1e-6 {
+                component[i] = enhanced[i] * max[i];
+            }
+        }
     }
 }
 
-fn directional_crunch_vector(
-    vector: &mut [f32; 6],
-    external_vector: &[f32],
+/// Weaken the components that have brighter surroundings.
+#[inline(always)]
+fn directional_crunch_vectors(
+    vectors: &mut [Lanes; 6],
+    external: &[Lanes],
     affects_mapping: &[Vec<usize>; 6],
     exponent: f32,
 ) {
-    for idx in 0..vector.len() {
-        let value = vector[idx];
-        let mut context_value = 0.0f32;
-        for &external_idx in &affects_mapping[idx] {
-            if let Some(&external) = external_vector.get(external_idx) {
-                context_value = context_value.max(external);
+    for (component, affecting) in vectors.iter_mut().zip(affects_mapping) {
+        let mut context = [0.0f32; LANES];
+        for &index in affecting {
+            if let Some(external) = external.get(index) {
+                context = std::array::from_fn(|i| context[i].max(external[i]));
             }
         }
-
-        if context_value <= value || context_value <= 1e-6 {
-            continue;
-        }
-
-        let normalized = value / context_value;
+        let normalized = std::array::from_fn(|i| component[i] / context[i]);
         let enhanced = fast_powf(normalized, exponent);
-        vector[idx] = enhanced * context_value;
+        for i in 0..LANES {
+            if context[i] > component[i] && context[i] > 1e-6 {
+                component[i] = enhanced[i] * context[i];
+            }
+        }
     }
 }
 
@@ -529,6 +544,7 @@ impl ShapeVectorFrameStats {
         };
     }
 
+    #[inline(always)]
     pub fn note_selection(
         &mut self,
         decision: ShapeVectorDecision,
@@ -578,6 +594,30 @@ impl ShapeVectorFrameStats {
         } else {
             self.final_non_space_cells += 1;
         }
+    }
+
+    /// Add the cells that `other` counted.
+    pub fn add(&mut self, other: &Self) {
+        self.semantic_gate_cells += other.semantic_gate_cells;
+        self.clear_skip_cells += other.clear_skip_cells;
+        self.underwater_skip_cells += other.underwater_skip_cells;
+        self.threshold_skip_cells += other.threshold_skip_cells;
+        self.selector_match_cells += other.selector_match_cells;
+        self.selector_override_cells += other.selector_override_cells;
+        self.resolve_fallback_cells += other.resolve_fallback_cells;
+        self.fallback_space_cells += other.fallback_space_cells;
+        self.fallback_structural_cells += other.fallback_structural_cells;
+        self.final_space_cells += other.final_space_cells;
+        self.final_non_space_cells += other.final_non_space_cells;
+        self.colored_space_cells += other.colored_space_cells;
+        self.matched_distance_count += other.matched_distance_count;
+        self.threshold_distance_count += other.threshold_distance_count;
+        self.matched_distance_sum += other.matched_distance_sum;
+        self.threshold_distance_sum += other.threshold_distance_sum;
+        self.matched_distance_max = self.matched_distance_max.max(other.matched_distance_max);
+        self.threshold_distance_max = self
+            .threshold_distance_max
+            .max(other.threshold_distance_max);
     }
 
     pub fn percent_of_total(&self, value: u32) -> f32 {
@@ -651,8 +691,11 @@ impl ShapeVectorMatcher {
     }
 
     /// The nearest glyph and its squared distance. The first glyph wins ties.
+    #[inline(always)]
     pub fn find_glyph_with_distance(&self, vector: [f32; 6]) -> (u8, f32) {
-        let mut nearest = (0, f32::INFINITY);
+        // The nearest glyph of every lane, then of all of them.
+        let mut nearest = [f32::INFINITY; MATCH_LANES];
+        let mut nearest_block = [0u32; MATCH_LANES];
         for (block_index, block) in self.blocks.iter().enumerate() {
             let mut distances = [0.0f32; MATCH_LANES];
             for (components, value) in block.iter().zip(vector) {
@@ -661,13 +704,28 @@ impl ShapeVectorMatcher {
                     *distance += difference * difference;
                 }
             }
-            for (lane, distance) in distances.into_iter().enumerate() {
-                if distance < nearest.1 {
-                    nearest = (block_index * MATCH_LANES + lane, distance);
-                }
+            for lane in 0..MATCH_LANES {
+                let is_nearer = distances[lane] < nearest[lane];
+                nearest[lane] = if is_nearer {
+                    distances[lane]
+                } else {
+                    nearest[lane]
+                };
+                nearest_block[lane] = if is_nearer {
+                    block_index as u32
+                } else {
+                    nearest_block[lane]
+                };
             }
         }
-        (self.glyphs[nearest.0], nearest.1)
+        let mut best = (0, f32::INFINITY);
+        for lane in 0..MATCH_LANES {
+            let index = nearest_block[lane] as usize * MATCH_LANES + lane;
+            if nearest[lane] < best.1 || (nearest[lane] == best.1 && index < best.0) {
+                best = (index, nearest[lane]);
+            }
+        }
+        (self.glyphs[best.0], best.1)
     }
 
     pub fn find_glyph(&self, vector: [f32; 6]) -> u8 {
@@ -794,19 +852,15 @@ pub fn shape_vector_tuning_input_system(
     }
 }
 
-pub fn sample_to_lightness(
+fn sample_to_lightness(
     sample: &crate::render::sample_buffer::Sample,
     materials: &[Material],
 ) -> f32 {
     if sample.spare & spare_bits::MESH_FLAG != 0 {
-        let r5 = (sample.visual & 0x1F) as f32;
-        let g5 = ((sample.visual >> 5) & 0x1F) as f32;
-        let b5 = ((sample.visual >> 10) & 0x1F) as f32;
-        let diffuse_scale = sample.diffuse as f32 / 255.0;
-        let r = (r5 * 255.0 / 31.0) * diffuse_scale;
-        let g = (g5 * 255.0 / 31.0) * diffuse_scale;
-        let b = (b5 * 255.0 / 31.0) * diffuse_scale;
-        (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        let value = |shift: u32| sample.visual >> shift & 0x1F;
+        let [r, g, b] =
+            [0, 1, 2].map(|i| channel_lightness(i, value(5 * i as u32), sample.diffuse));
+        (r + g + b) / 255.0
     } else {
         let mat_idx = (sample.visual & 0x00FF) as usize;
         let Some(material) = materials.get(mat_idx) else {
@@ -820,6 +874,7 @@ pub fn sample_to_lightness(
     }
 }
 
+#[inline(always)]
 pub fn sample_to_rgb(
     sample: &crate::render::sample_buffer::Sample,
     materials: &[Material],
@@ -854,39 +909,64 @@ pub fn sample_to_rgb(
     ]
 }
 
-/// Per-frame sample colors, computed once so that the many overlapping taps of
-/// the shape-vector pass do not redo material lookups.
-pub struct FrameSamples {
-    width: u32,
-    height: u32,
-    lightness: Vec<f32>,
-    rgb: Vec<[f32; 3]>,
+/// [`sample_to_lightness`] of every possible sample.
+#[derive(Default)]
+pub struct LightnessTable {
+    /// Terrain, as `[material][light level]`.
+    materials: Vec<[f32; 16]>,
+    /// Meshes, as `[diffuse][channel][value]`: what a color channel adds.
+    channels: Vec<[[f32; 32]; 3]>,
 }
 
-impl FrameSamples {
-    pub fn new(buffer: &SampleBuffer, materials: &[Material]) -> Self {
-        let mut lightness = vec![0.0; buffer.samples.len()];
-        let mut rgb = vec![[0.0; 3]; buffer.samples.len()];
-        let width = buffer.width as usize;
-        par_rows2(&mut lightness, &mut rgb, width, 8, |row, lightness, rgb| {
-            let samples = &buffer.samples[row * width..];
-            for ((sample, lightness), rgb) in samples.iter().zip(lightness).zip(rgb) {
-                *lightness = sample_to_lightness(sample, materials);
-                *rgb = sample_to_rgb(sample, materials);
-            }
-        });
+impl LightnessTable {
+    pub fn new(materials: &[Material]) -> Self {
+        let sample = |visual: usize, diffuse: usize, spare| Sample {
+            visual: visual as u16,
+            diffuse: diffuse as u8,
+            spare,
+            height: 0.0,
+        };
         Self {
-            width: buffer.width,
-            height: buffer.height,
-            lightness,
-            rgb,
+            materials: (0..256)
+                .map(|i| {
+                    std::array::from_fn(|level| {
+                        sample_to_lightness(&sample(i, 17 * level, 0), materials)
+                    })
+                })
+                .collect(),
+            channels: (0..256)
+                .map(|diffuse| {
+                    std::array::from_fn(|channel| {
+                        std::array::from_fn(|value| {
+                            channel_lightness(channel, value as u16, diffuse as u8)
+                        })
+                    })
+                })
+                .collect(),
         }
     }
 
-    fn lightness_row(&self, y: u32) -> &[f32] {
-        let width = self.width as usize;
-        &self.lightness[y as usize * width..][..width]
+    pub fn is_empty(&self) -> bool {
+        self.materials.is_empty()
     }
+
+    #[inline(always)]
+    fn get(&self, sample: &Sample) -> f32 {
+        if sample.is_mesh() {
+            let [r, g, b] = &self.channels[sample.diffuse as usize];
+            let value = |shift: u32| (sample.visual >> shift & 0x1F) as usize;
+            (r[value(0)] + g[value(5)] + b[value(10)]) / 255.0
+        } else {
+            self.materials[(sample.visual & 0x00FF) as usize][sample.diffuse as usize / 17]
+        }
+    }
+}
+
+/// What one color channel of a mesh sample adds to its lightness, in 0-255.
+fn channel_lightness(channel: usize, value: u16, diffuse: u8) -> f32 {
+    let weight = [0.2126, 0.7152, 0.0722][channel];
+    let diffuse_scale = diffuse as f32 / 255.0;
+    weight * ((value as f32 * 255.0 / 31.0) * diffuse_scale)
 }
 
 fn glyph_ink(pixel: image::Rgba<u8>) -> f32 {
@@ -960,8 +1040,10 @@ fn glyph_color_fits() -> &'static [GlyphColorFit] {
 }
 
 /// Foreground and background that make `glyph` look most like the cell's samples.
+#[inline(always)]
 pub fn optimize_glyph_colors(
-    frame: &FrameSamples,
+    buffer: &SampleBuffer,
+    materials: &[Material],
     cell_x: usize,
     cell_y: usize,
     glyph: u8,
@@ -977,10 +1059,12 @@ pub fn optimize_glyph_colors(
 
     let mut ink = [0.0f32; 3];
     let mut paper = [0.0f32; 3];
-    let corner = (2 + 2 * cell_y) * frame.width as usize + 2 + 2 * cell_x;
+    let stride = buffer.width as usize;
+    let corner = (2 + 2 * cell_y) * stride + 2 + 2 * cell_x;
     for (row, weights) in fit.texels.iter().enumerate() {
-        let colors = &frame.rgb[corner + row * frame.width as usize..][..3];
-        for (color, [ink_weight, paper_weight]) in colors.iter().zip(weights) {
+        let samples = &buffer.samples[corner + row * stride..][..3];
+        for (sample, [ink_weight, paper_weight]) in samples.iter().zip(weights) {
+            let color = sample_to_rgb(sample, materials);
             for channel in 0..3 {
                 ink[channel] += ink_weight * color[channel];
                 paper[channel] += paper_weight * color[channel];
@@ -1013,15 +1097,18 @@ fn circle_taps(circle_radius: f32, quality: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
-/// Averages lightness inside sampling circles for whole cell rows.
+/// Averages lightness inside sampling circles.
 ///
 /// Cells are two samples apart, so a tap hits the same bilinear position in every
 /// cell. All taps of a circle therefore add up to one small kernel of texel weights.
 struct CircleSampler {
     kernels: Vec<Vec<KernelTexel>>,
-    columns: usize,
-    /// Furthest kernel column from the cell origin, in samples.
-    reach: usize,
+    /// First sample row and column that a kernel reads, from the first sample of a cell.
+    first: [i32; 2],
+    /// Sample rows that the kernels read for one row of cells.
+    rows: usize,
+    /// Values in half a row of [`LightnessRows`].
+    half: usize,
 }
 
 /// Weight of the texel at `(dx, dy)` from a cell's first sample.
@@ -1029,67 +1116,92 @@ struct KernelTexel {
     dx: i32,
     dy: i32,
     weight: f32,
+    /// Where [`LightnessRows`] has it for the first cell of a row.
+    index: usize,
+}
+
+/// Lightness around a band of cell rows, as [`CircleSampler`] reads it.
+///
+/// Each row of samples is split by parity, so that one texel of neighboring cells is contiguous.
+#[derive(Default)]
+pub struct LightnessRows {
+    first_cell_row: usize,
+    values: Vec<f32>,
 }
 
 impl CircleSampler {
     fn new(points: &[SamplingPoint], taps: &[[f32; 2]], columns: usize) -> Self {
-        let kernels: Vec<_> = points
+        let mut kernels: Vec<_> = points
             .iter()
             .map(|point| circle_kernel(point, taps))
             .collect();
-        let reach = kernels
-            .iter()
-            .flatten()
-            .map(|texel| texel.dx.unsigned_abs() as usize)
-            .max()
-            .unwrap_or(0);
+        let bounds = |axis: fn(&KernelTexel) -> i32| {
+            let values = kernels.iter().flatten().map(axis);
+            values.fold((0, 0), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        };
+        let (left, right) = bounds(|texel| texel.dx);
+        let (bottom, top) = bounds(|texel| texel.dy);
+        let half = columns.next_multiple_of(LANES) + (right - left) as usize / 2 + 1;
+        for texel in kernels.iter_mut().flatten() {
+            let (x, y) = ((texel.dx - left) as usize, (texel.dy - bottom) as usize);
+            texel.index = (2 * y + x % 2) * half + x / 2;
+        }
         Self {
             kernels,
-            columns,
-            reach,
+            first: [bottom, left],
+            rows: (top - bottom) as usize + 1,
+            half,
         }
     }
 
-    /// Averages for cell row `cell_y`, laid out as `[point * columns + column]`.
-    fn sample_row(&self, frame: &FrameSamples, cell_y: usize) -> Vec<f32> {
-        let mut averages = vec![0.0f32; self.kernels.len() * self.columns];
-        let mut rows: BTreeMap<i32, [Vec<f32>; 2]> = BTreeMap::new();
-        for (kernel, totals) in self
-            .kernels
-            .iter()
-            .zip(averages.chunks_exact_mut(self.columns))
-        {
+    /// Look up the lightness around the cell rows `cell_rows`. Past the edge of the buffer it
+    /// continues with the last sample.
+    #[inline(always)]
+    fn load(
+        &self,
+        buffer: &SampleBuffer,
+        table: &LightnessTable,
+        cell_rows: std::ops::Range<usize>,
+        out: &mut LightnessRows,
+    ) {
+        let [bottom, left] = self.first;
+        let rows = 2 * (cell_rows.len() - 1) + self.rows;
+        out.first_cell_row = cell_rows.start;
+        out.values.resize(rows * 2 * self.half, 0.0);
+        let width = buffer.width as usize;
+        let last = [buffer.height as i32 - 1, width as i32 - 1];
+        for (row, values) in out.values.chunks_exact_mut(2 * self.half).enumerate() {
+            let y = (2 + 2 * cell_rows.start as i32 + bottom + row as i32).clamp(0, last[0]);
+            let samples = &buffer.samples[y as usize * width..][..width];
+            let (even, odd) = values.split_at_mut(self.half);
+            for (i, (even, odd)) in even.iter_mut().zip(odd).enumerate() {
+                let x = 2 + left + 2 * i as i32;
+                *even = table.get(&samples[x.clamp(0, last[1]) as usize]);
+                *odd = table.get(&samples[(x + 1).clamp(0, last[1]) as usize]);
+            }
+        }
+    }
+
+    /// Averages of the circles `points` for the cells from `cell_x` on.
+    #[inline(always)]
+    fn sample<const N: usize>(
+        &self,
+        rows: &LightnessRows,
+        points: std::ops::Range<usize>,
+        [cell_x, cell_y]: [usize; 2],
+    ) -> [Lanes; N] {
+        let origin = (cell_y - rows.first_cell_row) * 4 * self.half + cell_x;
+        let values = &rows.values[origin..];
+        let mut averages = [[0.0; LANES]; N];
+        for (kernel, average) in self.kernels[points].iter().zip(&mut averages) {
+            let mut total = [0.0; LANES];
             for texel in kernel {
-                let row = rows.entry(texel.dy).or_insert_with(|| {
-                    let y = (2 + 2 * cell_y as i32 + texel.dy).clamp(0, frame.height as i32 - 1);
-                    self.split_columns(frame.lightness_row(y as u32))
-                });
-                let start = (texel.dx + self.reach as i32) as usize;
-                let values = &row[start % 2][start / 2..][..self.columns];
-                for (total, value) in totals.iter_mut().zip(values) {
-                    *total += texel.weight * value;
-                }
+                let values: &Lanes = values[texel.index..].first_chunk().unwrap();
+                total = std::array::from_fn(|i| total[i] + texel.weight * values[i]);
             }
-            for total in totals {
-                *total = total.min(1.0);
-            }
+            *average = total.map(|total| total.min(1.0));
         }
         averages
-    }
-
-    /// Split a texel row by parity, so that one texel of every cell is contiguous.
-    ///
-    /// Element `c` of half `p` is texel `2 + 2 * c + p - reach`, clamped to the row.
-    fn split_columns(&self, row: &[f32]) -> [Vec<f32>; 2] {
-        let last = row.len() as i32 - 1;
-        std::array::from_fn(|parity| {
-            (0..self.columns + self.reach + 1)
-                .map(|column| {
-                    let x = (2 + 2 * column + parity) as i32 - self.reach as i32;
-                    row[x.clamp(0, last) as usize]
-                })
-                .collect()
-        })
     }
 }
 
@@ -1108,31 +1220,21 @@ fn circle_kernel(point: &SamplingPoint, taps: &[[f32; 2]]) -> Vec<KernelTexel> {
     }
     weights
         .into_iter()
-        .map(|((dy, dx), weight)| KernelTexel { dx, dy, weight })
+        .map(|((dy, dx), weight)| KernelTexel {
+            dx,
+            dy,
+            weight,
+            index: 0,
+        })
         .collect()
 }
 
-pub fn sample_cell_vector(
-    buffer: &SampleBuffer,
-    materials: &[Material],
-    cell_x: usize,
-    cell_y: usize,
-) -> [f32; 6] {
-    let alphabet = default_alphabet();
-    let columns = cell_x + 1;
-    let row = CircleSampler::new(
-        &alphabet.sampling_points,
-        &circle_taps(alphabet.circle_radius, DEFAULT_SAMPLING_QUALITY),
-        columns,
-    )
-    .sample_row(&FrameSamples::new(buffer, materials), cell_y);
-    std::array::from_fn(|point| row[point * columns + cell_x])
-}
+/// Most external circles that an alphabet can have.
+const MAX_EXTERNAL: usize = 10;
 
 /// Picks glyphs from sampled cell shapes. Pure and `Sync`, so rows can run in parallel.
 pub struct ShapeVectorAnalyzer<'a> {
     buffer: &'a SampleBuffer,
-    frame: &'a FrameSamples,
     alphabet: &'a ShapeVectorAlphabetData,
     config: &'a ShapeVectorConfig,
     matcher: &'a ShapeVectorMatcher,
@@ -1144,19 +1246,18 @@ pub struct ShapeVectorAnalyzer<'a> {
 impl<'a> ShapeVectorAnalyzer<'a> {
     pub fn new(
         buffer: &'a SampleBuffer,
-        frame: &'a FrameSamples,
         alphabet: &'a ShapeVectorAlphabetData,
         config: &'a ShapeVectorConfig,
         matcher: &'a ShapeVectorMatcher,
         water_z: f32,
     ) -> Self {
+        assert!(alphabet.external_points.len() <= MAX_EXTERNAL);
         let mut points = alphabet.sampling_points.to_vec();
         if config.enable_directional_crunch {
             points.extend(&alphabet.external_points);
         }
         Self {
             buffer,
-            frame,
             alphabet,
             config,
             matcher,
@@ -1169,63 +1270,93 @@ impl<'a> ShapeVectorAnalyzer<'a> {
         }
     }
 
+    /// Prepare `out` for analyzing `cell_rows`.
+    #[inline(always)]
+    pub fn load(
+        &self,
+        table: &LightnessTable,
+        cell_rows: std::ops::Range<usize>,
+        out: &mut LightnessRows,
+    ) {
+        self.sampler.load(self.buffer, table, cell_rows, out);
+    }
+
     /// Analyze cell row `cell_y` into `out`, leaving cells where `skip(x)` untouched.
+    #[inline(always)]
     pub fn analyze_row(
         &self,
+        lightness: &LightnessRows,
         cell_y: usize,
         out: &mut [ShapeVectorDecision],
         skip: impl Fn(usize) -> bool,
     ) {
-        let lightness = self.sampler.sample_row(self.frame, cell_y);
-        for (cell_x, out) in out.iter_mut().enumerate() {
-            if !skip(cell_x) {
-                *out = self.analyze_cell(cell_x, cell_y, &lightness);
+        let stride = self.buffer.width as usize;
+        let samples = &self.buffer.samples[(2 + 2 * cell_y) * stride..][..2 * stride];
+        let (lower, upper) = samples.split_at(stride);
+        for (block, out) in out.chunks_mut(LANES).enumerate() {
+            let first = block * LANES;
+            let mut is_sampled = [false; LANES];
+            for (i, out) in out.iter_mut().enumerate() {
+                let (cell_x, sx) = (first + i, 2 + 2 * (first + i));
+                if skip(cell_x) {
+                    continue;
+                }
+                let heights = [lower[sx], lower[sx + 1], upper[sx], upper[sx + 1]];
+                match self.skip_reason(heights.map(|sample| sample.height)) {
+                    Some(reason) => *out = ShapeVectorDecision::skipped(reason, None),
+                    None => is_sampled[i] = true,
+                }
+            }
+            if is_sampled == [false; LANES] {
+                continue;
+            }
+            let vectors = self.shape_vectors(lightness, [first, cell_y]);
+            let mut previous = [f32::NAN; 6];
+            let mut decision = ShapeVectorDecision::default();
+            for (i, out) in out.iter_mut().enumerate() {
+                if is_sampled[i] {
+                    let vector = vectors.map(|component| component[i]);
+                    if vector != previous {
+                        (previous, decision) = (vector, self.match_vector(vector));
+                    }
+                    *out = decision;
+                }
             }
         }
     }
 
-    fn analyze_cell(&self, cell_x: usize, cell_y: usize, lightness: &[f32]) -> ShapeVectorDecision {
-        let sx = (2 + 2 * cell_x) as u32;
-        let sy = (2 + 2 * cell_y) as u32;
-
-        let heights = [
-            self.buffer.sample_at(sx, sy).height,
-            self.buffer.sample_at(sx + 1, sy).height,
-            self.buffer.sample_at(sx, sy + 1).height,
-            self.buffer.sample_at(sx + 1, sy + 1).height,
-        ];
-        if heights
-            .iter()
-            .all(|&height| height <= crate::render::sample_buffer::Sample::CLEAR_HEIGHT)
-        {
-            return ShapeVectorDecision::skipped(ShapeVectorSkipReason::Clear, None);
+    #[inline(always)]
+    fn skip_reason(&self, heights: [f32; 4]) -> Option<ShapeVectorSkipReason> {
+        if heights.iter().all(|&height| height <= Sample::CLEAR_HEIGHT) {
+            return Some(ShapeVectorSkipReason::Clear);
         }
+        let is_underwater =
+            self.water_z > f32::NEG_INFINITY && heights.iter().all(|&height| height < self.water_z);
+        is_underwater.then_some(ShapeVectorSkipReason::Underwater)
+    }
 
-        if self.water_z > f32::NEG_INFINITY
-            && heights.iter().copied().fold(f32::NEG_INFINITY, f32::max) < self.water_z
-        {
-            return ShapeVectorDecision::skipped(ShapeVectorSkipReason::Underwater, None);
-        }
-
-        let mut at_cell = lightness.iter().skip(cell_x).step_by(self.sampler.columns);
-        let mut vector: [f32; 6] = std::array::from_fn(|_| *at_cell.next().unwrap());
-
-        if self.config.enable_directional_crunch && !self.alphabet.external_points.is_empty() {
-            let external: Vec<f32> = at_cell.copied().collect();
-            directional_crunch_vector(
-                &mut vector,
-                &external,
+    /// The shapes of the cells from `[cell_x, cell_y]` on.
+    #[inline(always)]
+    fn shape_vectors(&self, lightness: &LightnessRows, at: [usize; 2]) -> [Lanes; 6] {
+        let mut vectors: [Lanes; 6] = self.sampler.sample(lightness, 0..6, at);
+        let externals = self.sampler.kernels.len() - 6;
+        if externals > 0 {
+            let external: [Lanes; MAX_EXTERNAL] =
+                self.sampler.sample(lightness, 6..6 + externals, at);
+            directional_crunch_vectors(
+                &mut vectors,
+                &external[..externals],
                 &self.alphabet.affects_mapping,
                 self.config.directional_crunch_exponent,
             );
         }
-
         if self.config.enable_global_crunch {
-            crunch_vector(&mut vector, self.config.global_crunch_exponent);
+            crunch_vectors(&mut vectors, self.config.global_crunch_exponent);
         }
-        self.match_vector(vector)
+        vectors
     }
 
+    #[inline(always)]
     fn match_vector(&self, vector: [f32; 6]) -> ShapeVectorDecision {
         let effective_threshold = effective_distance_threshold(
             self.config.distance_threshold,
@@ -1329,17 +1460,15 @@ mod tests {
         };
         // A uniform cell must fit to its own color, whatever the glyph.
         buf.samples.fill(mesh(0b00000_11111_00000));
-        let frame = FrameSamples::new(&buf, &materials);
         for glyph in [b'#', b'/', b'.'] {
-            let (fg, bk) = optimize_glyph_colors(&frame, 1, 1, glyph).unwrap();
+            let (fg, bk) = optimize_glyph_colors(&buf, &materials, 1, 1, glyph).unwrap();
             assert_eq!((fg, bk), ([0, 255, 0], [0, 255, 0]), "{}", glyph as char);
         }
         // '_' has its ink at the end of the cell: that is where the bright row goes.
         for x in 0..buf.width {
             *buf.sample_at_mut(x, 6) = mesh(0b11111_00000_00000);
         }
-        let frame = FrameSamples::new(&buf, &materials);
-        let (fg, bk) = optimize_glyph_colors(&frame, 1, 1, b'_').unwrap();
+        let (fg, bk) = optimize_glyph_colors(&buf, &materials, 1, 1, b'_').unwrap();
         assert!(fg[2] > bk[2] && fg[1] < bk[1], "fg {fg:?}, bk {bk:?}");
     }
 
@@ -1373,7 +1502,7 @@ mod tests {
         for exponent in [0.0, 0.5, 1.0, 2.5, 3.3, 6.0, 7.0, 12.5, 40.0] {
             for i in 0..=100 {
                 let x = i as f32 / 100.0;
-                let (fast, exact) = (fast_powf(x, exponent), x.powf(exponent));
+                let (fast, exact) = (fast_powf([x; LANES], exponent)[0], x.powf(exponent));
                 assert!(
                     (fast - exact).abs() < 1e-6,
                     "{x}^{exponent}: {fast} != {exact}"
@@ -1384,20 +1513,48 @@ mod tests {
 
     #[test]
     fn test_crunch_vector_preserves_max() {
-        let mut v = [0.1, 0.3, 0.2, 0.4, 0.15, 0.05];
-        let max_before = v.iter().copied().fold(0.0f32, f32::max);
-        crunch_vector(&mut v, 3.0);
-        let max_after = v.iter().copied().fold(0.0f32, f32::max);
-        assert!((max_before - max_after).abs() < 1e-6);
+        let mut v = [0.1, 0.3, 0.2, 0.4, 0.15, 0.05].map(|v| [v; LANES]);
+        v[3][1] = 0.0; // the lanes do not mix
+        crunch_vectors(&mut v, 3.0);
+        let max = |lane: usize| v.iter().map(|v| v[lane]).fold(0.0f32, f32::max);
+        assert!((max(0) - 0.4).abs() < 1e-6);
+        assert!((max(1) - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn black_cells_stay_black() {
+        let mut v = [[0.0; LANES]; 6];
+        directional_crunch_vectors(&mut v, &[], &default_alphabet().affects_mapping, 6.0);
+        crunch_vectors(&mut v, 2.5);
+        assert_eq!(v, [[0.0; LANES]; 6]);
     }
 
     #[test]
     fn test_directional_crunch_uses_external_context() {
-        let mut v = [0.2, 0.2, 0.2, 0.2, 0.2, 0.2];
-        let external = vec![0.8; 10];
-        let mapping = default_alphabet().affects_mapping.clone();
-        directional_crunch_vector(&mut v, &external, &mapping, 7.0);
-        assert!(v.iter().all(|&c| c < 0.2));
+        let mut v = [[0.2; LANES]; 6];
+        let external = [[0.8; LANES]; 10];
+        let mapping = &default_alphabet().affects_mapping;
+        directional_crunch_vectors(&mut v, &external, mapping, 7.0);
+        assert!(v.iter().flatten().all(|&c| c < 0.2));
+    }
+
+    #[test]
+    fn the_lightness_table_equals_the_calculation() {
+        let materials = test_materials();
+        let table = LightnessTable::new(&materials);
+        for visual in (0..=u16::MAX).step_by(7) {
+            for diffuse in (0..=255).step_by(5) {
+                for spare in [0, sb::MESH_FLAG] {
+                    let sample = Sample {
+                        visual,
+                        diffuse,
+                        spare,
+                        height: 0.0,
+                    };
+                    assert_eq!(table.get(&sample), sample_to_lightness(&sample, &materials));
+                }
+            }
+        }
     }
 
     #[test]
@@ -1413,7 +1570,10 @@ mod tests {
                 height: 50.0,
             };
         }
-        let frame = FrameSamples::new(&buf, &test_materials());
+        let (table, mut rows) = (
+            LightnessTable::new(&test_materials()),
+            LightnessRows::default(),
+        );
         let alphabet = default_alphabet();
         let mut points = alphabet.sampling_points.to_vec();
         points.extend(&alphabet.external_points);
@@ -1422,17 +1582,19 @@ mod tests {
             let taps = circle_taps(alphabet.circle_radius, quality);
             let sampler = CircleSampler::new(&points, &taps, 10);
             // Every cell row, so that taps past each edge are covered.
-            for cell_y in 0..6 {
-                let row = sampler.sample_row(&frame, cell_y);
-                for (i, average) in row.iter().enumerate() {
-                    let (point, cell_x) = (&points[i / 10], i % 10);
+            sampler.load(&buf, &table, 0..6, &mut rows);
+            for (cell_y, cell_x) in (0..6).flat_map(|y| (0..10).map(move |x| (y, x))) {
+                let first = cell_x / LANES * LANES;
+                let averages: [Lanes; 16] = sampler.sample(&rows, 0..16, [first, cell_y]);
+                for (point, average) in points.iter().zip(averages) {
+                    let average = average[cell_x - first];
                     let tap_sum: f32 = taps
                         .iter()
                         .map(|[dx, dy]| {
                             let at = |cell: usize, offset: f32| (2 + 2 * cell) as f32 + offset;
                             let x = AxisTap::new(at(cell_x, point.x * 2.0 + dx), width);
                             let y = AxisTap::new(at(cell_y, point.y * 2.0 + dy), height);
-                            let texel = |x: u32, y: u32| frame.lightness_row(y)[x as usize];
+                            let texel = |x: u32, y: u32| table.get(buf.sample_at(x, y));
                             let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
                             mix(
                                 mix(texel(x.lo, y.lo), texel(x.hi, y.lo), x.fraction),
@@ -1465,9 +1627,13 @@ mod tests {
                 };
             }
         }
-        let v = sample_cell_vector(&buf, &materials, 0, 0);
-        assert_eq!(v.len(), 6);
-        assert!(v.iter().all(|&c| c >= 0.0 && c <= 1.0));
+        let matcher = ShapeVectorMatcher::new_default();
+        let config = ShapeVectorConfig::default();
+        let analyzer = ShapeVectorAnalyzer::new(&buf, default_alphabet(), &config, &matcher, 0.0);
+        let mut rows = LightnessRows::default();
+        analyzer.load(&LightnessTable::new(&materials), 0..4, &mut rows);
+        let v = analyzer.shape_vectors(&rows, [0, 0]);
+        assert!(v.iter().flatten().all(|&c| (0.0..=1.0).contains(&c)));
     }
 
     fn select_first_cell(
@@ -1482,12 +1648,13 @@ mod tests {
             enable_contrast_adaptive_threshold: true,
             ..Default::default()
         };
-        let frame = FrameSamples::new(buf, &test_materials());
         let matcher = ShapeVectorMatcher::new_default();
         let analyzer =
-            ShapeVectorAnalyzer::new(buf, &frame, default_alphabet(), &config, &matcher, water_z);
+            ShapeVectorAnalyzer::new(buf, default_alphabet(), &config, &matcher, water_z);
+        let mut rows = LightnessRows::default();
+        analyzer.load(&LightnessTable::new(&test_materials()), 0..4, &mut rows);
         let mut decisions = [ShapeVectorDecision::resolve_fallback(); 4];
-        analyzer.analyze_row(0, &mut decisions, |_| false);
+        analyzer.analyze_row(&rows, 0, &mut decisions, |_| false);
         decisions[0]
     }
 

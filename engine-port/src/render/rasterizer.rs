@@ -46,6 +46,13 @@ const MAX_AREA: i32 = 0x10000;
 /// Below this area, values are interpolated per pixel instead of by gradient.
 const GRADIENT_MIN_AREA: i32 = 64;
 
+/// Whether [`rasterize_rows`] draws anything of a triangle that is on the screen.
+#[inline(always)]
+pub fn is_drawn(v: [&[i32; 4]; 3], double_sided: bool) -> bool {
+    let area = bc_a(v[0], v[1], v[2]);
+    area != 0 && area.abs() < MAX_AREA && (area > 0 || double_sided)
+}
+
 /// Rasterize the part of a triangle that lies in the screen rows `rows`.
 ///
 /// Port of C++ `RasterizeVarying`; float operations are in the same order, so
@@ -57,6 +64,7 @@ const GRADIENT_MIN_AREA: i32 = 64;
 /// * `v` - Three vertices, each `[x, y, z, cull_flags]` in sample-buffer coords
 /// * `varying` - Values to interpolate, per vertex; the first is the depth
 /// * `double_sided` - If true, CW winding triangles are also rasterized
+#[inline(always)]
 pub fn rasterize_rows<const N: usize>(
     buf: &mut [Sample],
     w: i32,
@@ -79,19 +87,25 @@ pub fn rasterize_rows<const N: usize>(
         return;
     }
 
-    let area = bc_a(v[0], v[1], v[2]);
-    if area == 0 || area.abs() >= MAX_AREA || (area < 0 && !double_sided) {
+    if !is_drawn(v, double_sided) {
         return;
     }
+    let area = bc_a(v[0], v[1], v[2]);
     // Edge functions are linear, so step them instead of re-evaluating per pixel.
     // With the winding factored out they are non-negative inside the triangle.
     let winding = area.signum();
     let edges = [(v[1], v[2]), (v[2], v[0]), (v[0], v[1])];
     let step_x = edges.map(|(a, b)| -2 * winding * (b[1] - a[1]));
     let step_y = edges.map(|(a, b)| 2 * winding * (b[0] - a[0]));
-    let mut row_edge = edges.map(|(a, b)| winding * bc_p(a, b, left, bottom));
     // Pixels exactly on an edge belong to only one of the two triangles sharing it.
-    let edge_excluded = edges.map(|(a, b)| a[0] <= b[0]);
+    let excluded = edges.map(|(a, b)| (a[0] <= b[0]) as i32);
+    let mut row_edge: [i32; 3] = std::array::from_fn(|i| {
+        let (a, b) = edges[i];
+        (winding * bc_p(a, b, left, bottom)).wrapping_sub(excluded[i])
+    });
+    // Far off the screen the edge functions overflow, and their sign means nothing.
+    let is_near = |v: &[i32; 4]| v[0].unsigned_abs().max(v[1].unsigned_abs()) < 1 << 13;
+    let is_convex = v.iter().all(|v| is_near(v));
 
     let normalizer = (1.0_f32 - f32::EPSILON) / area.abs() as f32;
     let small = area.abs() < GRADIENT_MIN_AREA;
@@ -104,14 +118,16 @@ pub fn rasterize_rows<const N: usize>(
         }
         let mut vary = gradients.at(left, y);
         let first = (w * (y - rows.start) + left) as usize;
+        let mut was_inside = false;
         for sample in &mut buf[first..first + (right - left) as usize] {
             let bc = edge;
             for i in 0..3 {
                 edge[i] = edge[i].wrapping_add(step_x[i]);
             }
-            let inside = (0..3).all(|i| bc[i] > 0 || (bc[i] == 0 && !edge_excluded[i]));
+            let inside = bc[0] | bc[1] | bc[2] >= 0;
             if inside && small {
-                let nbc = bc.map(|bc| bc as f32 * normalizer);
+                let nbc: [f32; 3] =
+                    std::array::from_fn(|i| bc[i].wrapping_add(excluded[i]) as f32 * normalizer);
                 shader.blend(
                     sample,
                     &std::array::from_fn(|i| {
@@ -120,7 +136,10 @@ pub fn rasterize_rows<const N: usize>(
                 );
             } else if inside {
                 shader.blend(sample, &vary);
+            } else if was_inside && is_convex {
+                break;
             }
+            was_inside |= inside;
             for (value, step) in vary.iter_mut().zip(&gradients.x) {
                 *value += step;
             }
@@ -136,6 +155,7 @@ struct Gradients<const N: usize> {
 }
 
 impl<const N: usize> Gradients<N> {
+    #[inline(always)]
     fn new(v: [&[i32; 4]; 3], varying: &[[f32; N]; 3], area: i32) -> Self {
         let inv_area = 2.0 / area as f32;
         let edge = |i: usize, axis: usize| (v[i][axis] - v[0][axis]) as f32;
@@ -153,6 +173,7 @@ impl<const N: usize> Gradients<N> {
     }
 
     /// Values at the center of pixel `(x, y)`.
+    #[inline(always)]
     fn at(&self, x: i32, y: i32) -> [f32; N] {
         let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
         std::array::from_fn(|i| self.origin[i] + x * self.x[i] + y * self.y[i])
@@ -181,6 +202,7 @@ pub fn bresenham(buf: &mut [Sample], w: i32, h: i32, from: [i32; 3], to: [i32; 3
 }
 
 /// [`bresenham`] restricted to the screen rows in `rows`; `buf` holds only those.
+#[inline(always)]
 pub fn bresenham_rows(
     buf: &mut [Sample],
     w: i32,
