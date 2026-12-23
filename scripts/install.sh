@@ -47,8 +47,8 @@ download() {
   fi
   mkdir -p "$scratch/game" "$game"
   tar -xzf "$scratch/$archive" -C "$scratch/game"
-  rm -rf -- "$game/assets" "$game/asciicker"
-  mv -- "$scratch/game/assets" "$scratch/game/asciicker" "$game/"
+  rm -rf -- "$game"/{assets,asciicker,asciiid}
+  mv -- "$scratch/game"/* "$game/"
 }
 
 compile() {
@@ -99,8 +99,12 @@ if ((numabe)); then
 fi
 
 # The game looks for its files beside the program, so a link would not do.
-printf '#!/bin/sh\nexec "%s/asciicker" "$@"\n' "$game" > "$HOME/.local/bin/asciicker"
-chmod +x "$HOME/.local/bin/asciicker"
+for program in asciicker asciiid; do
+  # Older releases have no asciiid.
+  [[ -f "$game/$program" ]] || continue
+  printf '#!/bin/sh\nexec "%s/%s" "$@"\n' "$game" "$program" > "$HOME/.local/bin/$program"
+  chmod +x "$HOME/.local/bin/$program"
+done
 "$HOME/.local/bin/asciicker" check
 
 echo 'Installed. Run asciicker to play, or asciicker launcher for the menu.'

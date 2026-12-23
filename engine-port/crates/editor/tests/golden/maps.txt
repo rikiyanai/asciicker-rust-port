@@ -64,6 +64,9 @@ sculpt/sunk.a3d: 4bfbcc198262277e 179256
 sprites/items.a3d: 3948a9fec37a05d3 180088
 sprites/placed.a3d: f7f30c7232eb30a0 179524
 sprites/random.a3d: dec985dfb36f3742 179956
+test_script/heights.a3d: a5fd756bca88a3d7 38400
+test_script/level.a3d: a1f5d0df1e710725 25600
+test_script/visuals.a3d: 207be405dff63e94 32768
 undo/all.a3d: 4e68bc55f11d7e1a 179511
 undo/all_again.a3d: 4e68bc55f11d7e1a 179511
 undo/branch.a3d: f28e7bd02fac7bbf 179511

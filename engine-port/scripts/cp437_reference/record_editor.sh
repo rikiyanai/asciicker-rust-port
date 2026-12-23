@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Records what the C++ map editor does with the scripts in crates/editor/tests/scripts, for
-# crates/editor/tests/commands.rs: the maps it saves and what it answers.
+# Records what the C++ map editor does with the scripts in crates/editor/tests/scripts and
+# crates/editor-window/tests/scripts, for the tests there: the maps it saves and what it answers.
 #
 # Usage: record_editor.sh RUNTIME_DIR [BUILD_DIR]
 #   RUNTIME_DIR  see record.sh; with editor/, assets/ and numabe/vendor/imgui
@@ -9,7 +9,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(cd "$1" && pwd)
-tests=$here/../../crates/editor/tests
+crates=$here/../../crates
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 build=${2:-$scratch/build}
@@ -18,9 +18,11 @@ build=$(cd "$build" && pwd)
 
 cd "$runtime"
 # The editor asks for an older version of the manifest of extended glyphs than the one in the
-# repository, so that it can use none of them.
+# repository, so that it can use none of them. RENDER turns the view by radians, but the renderer
+# wants degrees.
 manifest=$(sed -n 's/.*GLYPH_MANIFEST_SHA256 = "\(.*\)";/\1/p' engine/actor_visual_profile_table.generated.h)
-sed "/kAsciiidExtendedGlyphManifestHash = /s/\"[0-9a-f]*\"/\"$manifest\"/" \
+sed -e "/kAsciiidExtendedGlyphManifestHash = /s/\"[0-9a-f]*\"/\"$manifest\"/" \
+  -e "s/float sw_yaw = rot_yaw \* (M_PI \/ 180.0f);/float sw_yaw = rot_yaw;/" \
   editor/asciiid.cpp > "$build/asciiid.inc"
 # The part of the big function for the mouse that calculates where a mesh or sprite goes.
 sed -n '/^\t*\/\/ pretranslate and scale$/,/MatProduct(tm1, tm2, inst_tm);/p' \
@@ -36,7 +38,10 @@ sources=(
   editor/urdo.cpp
   engine/{a3d_load_context,enemy_recolor_palette,enemygen,font1,physics,rgba8,sprite,sprite_registry,terrain}.cpp
   engine/{glyph_compositor,glyph_coverage_lookup,glyph_manifest,glyph_plane,glyph_sidecar}.cpp
-  engine/{material_glyph_plane,material_sidecar,weather}.cpp
+  engine/{material_glyph_plane,material_sidecar,render_glyph_sidecar_noop,weather}.cpp
+  engine/render/{render_core,render_debug_observation,render_hud_overlay}.cpp
+  engine/render/{render_observation_builder,render_projection,render_resolve,render_scene}.cpp
+  engine/render/{render_sprite_blit,render_stage_shadow,render_world_pass}.cpp
   engine/world_{core,editor_ops,instance,mesh,minimap_markers,query,serialization_a3d,tick}.cpp
   engine/tinfl.c engine/third_party/cjson/cJSON.c
   numabe/vendor/imgui/imgui{,_draw,_widgets}.cpp
@@ -66,15 +71,19 @@ comm -23 "$build/wanted.txt" "$build/given.txt" |
 gcc -c "$build/nothing.s" -o "$build/nothing.o"
 g++ "$build"/*.o -o "$build/record_editor"
 
-golden=$tests/golden
-mkdir -p "$golden"
 rm -rf -- "$build/out"
-for script in "$tests"/scripts/*.txt; do
-  name=$(basename "$script" .txt)
-  mkdir -p "$build/out/$name"
-  out=$(cd "$build/out/$name" && (cygpath -am . 2>/dev/null || pwd))
-  out=${out%/}
-  "$build/record_editor" "$out" "$script" 2> /dev/null
-  sed "s|$out|\$OUT|g; s|\./assets|\$ASSETS|g" "$out/out.txt" | tr -d '\r' | gzip -9n > "$golden/$name.txt.gz"
+for tests in "$crates"/{editor,editor-window}/tests; do
+  golden=$tests/golden
+  mkdir -p "$golden"
+  : > "$golden/maps.txt"
+  for script in "$tests"/scripts/*.txt; do
+    name=$(basename "$script" .txt)
+    mkdir -p "$build/out/$name"
+    out=$(cd "$build/out/$name" && (cygpath -am . 2>/dev/null || pwd))
+    out=${out%/}
+    "$build/record_editor" "$out" "$script" 2> /dev/null
+    sed "s|$out|\$OUT|g; s|\./assets|\$ASSETS|g" "$out/out.txt" | tr -d '\r' | gzip -9n > "$golden/$name.txt.gz"
+    cat "$out/maps.txt" >> "$golden/maps.txt"
+  done
 done
-cat "$build"/out/*/maps.txt > "$golden/maps.txt"
+[ -s "$golden/maps.txt" ] || rm "$golden/maps.txt"

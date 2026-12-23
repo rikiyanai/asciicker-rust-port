@@ -48,6 +48,7 @@ asciicker launcher             choose from a text menu
 asciicker numabe               walk through the Numabe town
 asciicker editor               map editor of the town
 asciicker check                check the installation
+asciiid [MAP.a3d]              map editor
 ```
 
 `asciicker --help` lists all options. With `--term` the game runs in the terminal instead of a
@@ -63,6 +64,9 @@ Windows, lets you hold several keys. Ctrl+C quits.
 
 Characters are 12 pixels wide unless `ASCIICKER_CELL_PX` says otherwise (4 to 40). `legacy`
 chooses the size that gives about 120x75 of them.
+
+`asciiid` edits every map of the game and can run the game in a panel. Scripts control it with
+`--batch`, `--mcp` or `--cdp PORT`; `asciiid --help` lists the commands.
 
 ## Running from source
 

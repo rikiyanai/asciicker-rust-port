@@ -18,7 +18,7 @@ use crate::math::{HEIGHT_SCALE, IDENTITY};
 use crate::merge::offset;
 use crate::placing::{self, SpritePlacing};
 use crate::scan::Scan;
-use crate::session::{Editor, Pin};
+use crate::session::{Editor, Pin, looks_down_at_start};
 use crate::view::{extent, marker_label, marker_position, middle_height};
 use crate::window::{Rect, Request, Window};
 use crate::world::{InstId, moved, position};
@@ -242,13 +242,19 @@ impl Editor {
         self.load(&path)
             .map_err(|error| format!("Failed to load map: {name} ({error})"))?;
         let mut text = mcp!("Loading map: {name}\n");
-        let [x, y, z] = self.view.pos;
         let probe = self.probe_height;
-        if self.document.start.is_some() {
+        if let Some(start) = self.document.start {
+            let [x, y, z] = start.pos;
             text += &mcp!(
                 "Camera repositioned to player-start: pos=({x:.1},{y:.1},{z:.1}) probe_z={probe}\n"
             );
+            if looks_down_at_start() {
+                let [x, y, z] = self.view.pos;
+                text +=
+                    &mcp!("Camera overridden to top-down: pos=({x:.1},{y:.1},{z:.1}) pitch=90\n");
+            }
         } else if self.document.terrain.get(0, 0).is_some() {
+            let z = self.view.pos[2];
             text += &mcp!("Camera repositioned: pos_z={z:.0} probe_z={probe}\n");
         }
         let count = self.document.world.listed_order().len();

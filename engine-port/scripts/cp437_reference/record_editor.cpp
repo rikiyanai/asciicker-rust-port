@@ -260,10 +260,20 @@ static void write_hashes(const std::string& out)
     fclose(file);
 }
 
+static std::string out;
+
+static void finish()
+{
+    write_hashes(out);
+    fflush(stdout);
+    _exit(0);
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
-    const std::string out = argv[1];
+    out = argv[1];
+    std::string test_script;
     g_mcp_mode = g_batch_mode = true;
     strcpy(base_path, "./");
     freopen((out + "/start.txt").c_str(), "wb", stdout);
@@ -282,10 +292,17 @@ int main(int argc, char** argv)
             line.replace(at, 4, out);
         for (size_t at; (at = line.find("$ASSETS")) != std::string::npos;)
             line.replace(at, 7, "./assets");
-        if (line[0] == '!') run(line);
+        if (line[0] == '!' && line != "!test_script" && test_script.empty()) run(line);
+        // The rest is for --test-script, which reads a file and then exits.
+        else if (line == "!test_script" || !test_script.empty()) test_script += line + '\n';
         else ProcessMCPCommand((line + '\n').data());
     }
-    write_hashes(out);
-    fflush(stdout);
-    _exit(0);
+    if (!test_script.empty())
+    {
+        const std::string path = out + "/script.txt";
+        std::ofstream(path) << test_script;
+        atexit(finish);
+        RunTestScript(path.c_str());
+    }
+    finish();
 }

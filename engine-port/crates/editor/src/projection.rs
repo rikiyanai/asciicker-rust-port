@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 const EARTH_RADIUS: f64 = 6378137.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 pub struct Projection {
     pub scene_lat: f64,
     pub scene_lon: f64,
