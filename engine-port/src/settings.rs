@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio::Mute;
 use crate::input::{Gamepad, InputSettings};
-use crate::render::camera::GameCamera;
+use crate::render::camera::{GameCamera, camera_update_system};
 
 pub const MAX_NAME: usize = 30;
 const FILE: &str = "asciicker.json";
@@ -61,6 +61,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Remember the mapping of a gamepad if it is not the default.
+    pub fn keep_gamepad(&mut self, pad: &Gamepad) {
+        let key = gamepad_key(pad);
+        if pad.mapping() == pad.default_mapping() {
+            self.gamepads.remove(&key);
+        } else {
+            self.gamepads.insert(key, pad.mapping().to_vec());
+        }
+    }
+
     fn load(dir: &Path) -> Self {
         let path = dir.join(FILE);
         match fs::read_to_string(&path) {
@@ -152,25 +162,35 @@ fn user_dir() -> PathBuf {
 #[derive(Resource)]
 struct SettingsDir(PathBuf);
 
-/// Reads and writes the file and makes the settings work.
-pub struct SettingsPlugin;
+/// Makes the settings work.
+pub struct SettingsPlugin {
+    /// Whether to read and write the file of the user. Otherwise all is as in the
+    /// beginning.
+    pub is_saved: bool,
+}
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
-        let dir = user_dir();
-        app.insert_resource(Settings::load(&dir))
-            .insert_resource(SettingsDir(dir))
-            .add_systems(
-                Update,
-                (
-                    save.run_if(resource_changed::<Settings>.and(not(resource_added::<Settings>))),
-                    apply.run_if(resource_changed::<Settings>),
-                ),
-            )
-            .add_systems(
-                PreUpdate,
-                load_gamepad.run_if(resource_exists_and_changed::<Gamepad>),
-            );
+        let is_new = resource_added::<Settings>;
+        if self.is_saved {
+            let dir = user_dir();
+            app.insert_resource(Settings::load(&dir))
+                .insert_resource(SettingsDir(dir))
+                .add_systems(
+                    Last,
+                    save.run_if(resource_changed::<Settings>.and(not(is_new))),
+                )
+                .add_systems(
+                    PreUpdate,
+                    load_gamepad.run_if(resource_exists_and_changed::<Gamepad>),
+                );
+        }
+        app.init_resource::<Settings>().add_systems(
+            Update,
+            apply
+                .run_if(resource_changed::<Settings>)
+                .before(camera_update_system),
+        );
     }
 }
 

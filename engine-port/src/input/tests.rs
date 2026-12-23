@@ -60,6 +60,7 @@ impl Game {
                 size: [1000, 960],
                 cells: [100, 60],
                 font: [10, 16],
+                origin: [0, 0],
             },
             now: self.now,
             actions: &mut self.actions,
@@ -798,6 +799,7 @@ fn movement_matches_the_cp437_runtime() {
             size: [int(2), int(3)],
             cells: [int(4), 50],
             font: [10, 16],
+            origin: [0, 0],
         };
         input.move_player();
         let [x, y, z] = game.intent.force;

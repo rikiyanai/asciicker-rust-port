@@ -38,14 +38,16 @@ pub struct Screen {
     pub size: [i32; 2],
     pub cells: [i32; 2],
     pub font: [i32; 2],
+    /// Pixel at which the grid starts.
+    pub origin: [i32; 2],
 }
 
 impl Screen {
-    /// The cell under a pixel. The grid starts in the top left corner of the window.
+    /// The cell under a pixel. The margins are outside of the grid.
     pub fn cell(&self, [x, y]: [i32; 2]) -> [i32; 2] {
         [
-            x.div_euclid(self.font[0].max(1)),
-            self.cells[1] - 1 - y.div_euclid(self.font[1].max(1)),
+            (x - self.origin[0]).div_euclid(self.font[0].max(1)),
+            self.cells[1] - 1 - (y - self.origin[1]).div_euclid(self.font[1].max(1)),
         ]
     }
 }

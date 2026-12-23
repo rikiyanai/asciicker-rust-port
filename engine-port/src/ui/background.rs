@@ -5,6 +5,7 @@
 use std::io::Read;
 use std::sync::LazyLock;
 
+use bevy::prelude::Resource;
 use flate2::read::GzDecoder;
 
 use super::cells::UiCells;
@@ -230,7 +231,7 @@ fn half_tone(back: u8, front: u8, density: i32) -> Rgb {
 }
 
 /// The picture for the last grid size.
-#[derive(Default)]
+#[derive(Resource, Default)]
 pub struct Background {
     size: [i32; 2],
     cells: Vec<AnsiCell>,

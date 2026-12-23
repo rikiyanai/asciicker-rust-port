@@ -6,7 +6,6 @@ use bevy::prelude::*;
 use super::{Action, Intent, Situation, UiState};
 use crate::character::equipment::{SpriteReq, Weapon};
 use crate::character::{ActionState, Character};
-use crate::game::state::GameState;
 use crate::physics::{PhysicsIO, PhysicsState};
 use crate::system_sets::CharacterSet;
 
@@ -29,14 +28,11 @@ impl Plugin for LocalPlayerPlugin {
 
 /// Tells input what it has to know, as long as neither server nor interface do.
 fn describe_player(
-    state: Option<Res<State<GameState>>>,
     physics_io: Res<PhysicsIO>,
-    mut ui: ResMut<UiState>,
     mut situation: ResMut<Situation>,
     mut intent: ResMut<Intent>,
     player: Query<&SpriteReq, With<Character>>,
 ) {
-    ui.main_menu = state.is_some_and(|state| *state.get() != GameState::Playing);
     // Replays turn the player.
     intent.yaw = physics_io.yaw;
     if let Some(sprite) = player.iter().next() {
@@ -47,8 +43,6 @@ fn describe_player(
 
 /// Nothing draws these yet, and an invisible talk box would swallow all keys.
 fn close_undrawn(mut ui: ResMut<UiState>) {
-    ui.menu = false;
-    ui.talk = false;
     ui.inventory = false;
 }
 

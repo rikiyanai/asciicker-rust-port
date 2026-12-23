@@ -7,10 +7,13 @@ pub mod background;
 pub mod cells;
 pub mod data;
 pub mod font;
+pub mod gamepad_map;
 pub mod keyboard;
 pub mod lexer;
+pub mod menu;
 pub mod sprites;
 pub mod state;
+pub mod talk;
 pub mod talkbox;
 
 use bevy::prelude::*;
@@ -107,6 +110,7 @@ impl Plugin for UiPlugin {
                 .chain()
                 .after(RenderSet::Pipeline),
         );
+        app.add_plugins((menu::MenuPlugin, talk::TalkPlugin));
         app.add_systems(Update, state::update_slide_steps);
         app.add_systems(PostUpdate, (begin.in_set(Begin), present.in_set(Present)));
     }

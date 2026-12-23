@@ -5,7 +5,6 @@ use super::ascii_cell_grid::AsciiCellGrid;
 /// GPU uniform data matching the WGSL `Uniforms` struct layout.
 ///
 /// Must be 16-byte aligned for GPU uniform buffer requirements.
-/// The `_padding` field ensures the struct is exactly 16 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct AsciiUniforms {
@@ -13,8 +12,8 @@ pub struct AsciiUniforms {
     pub font_width: u32,
     /// Height of a single glyph in pixels.
     pub font_height: u32,
-    /// Padding for 16-byte GPU alignment.
-    pub _padding: [u32; 2],
+    /// Left and upper margin of the grid in pixels.
+    pub origin: [u32; 2],
 }
 
 /// Main World resource holding font rendering configuration.
@@ -26,6 +25,8 @@ pub struct AsciiRenderConfig {
     pub font_width: u32,
     /// Height of a single glyph in pixels.
     pub font_height: u32,
+    /// Left and upper margin of the grid in pixels.
+    pub origin: [u32; 2],
     /// Handle to the font atlas image asset.
     pub font_atlas_handle: Handle<Image>,
 }
@@ -50,6 +51,8 @@ pub struct ExtractedAsciiGrid {
     pub font_width: u32,
     /// Height of a single glyph in pixels.
     pub font_height: u32,
+    /// Left and upper margin of the grid in pixels.
+    pub origin: [u32; 2],
 }
 
 /// Convert an `AsciiCellGrid` and `AsciiRenderConfig` into GPU-ready byte data.
@@ -87,6 +90,7 @@ pub fn extract_grid_data(grid: &AsciiCellGrid, config: &AsciiRenderConfig) -> Ex
         bg_data,
         font_width: config.font_width,
         font_height: config.font_height,
+        origin: config.origin,
     }
 }
 
@@ -109,6 +113,7 @@ mod tests {
         AsciiRenderConfig {
             font_width: 10,
             font_height: 16,
+            origin: [3, 5],
             font_atlas_handle: Handle::default(),
         }
     }
@@ -178,6 +183,7 @@ mod tests {
         assert_eq!(extracted.height, 2);
         assert_eq!(extracted.font_width, 10);
         assert_eq!(extracted.font_height, 16);
+        assert_eq!(extracted.origin, [3, 5]);
     }
 
     #[test]
@@ -190,7 +196,7 @@ mod tests {
         let uniforms = AsciiUniforms {
             font_width: 10,
             font_height: 16,
-            _padding: [0; 2],
+            origin: [0; 2],
         };
         let bytes: &[u8] = bytemuck::bytes_of(&uniforms);
         assert_eq!(bytes.len(), 16);

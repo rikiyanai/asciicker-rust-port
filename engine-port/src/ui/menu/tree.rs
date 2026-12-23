@@ -96,7 +96,10 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
         ),
         menu(
             "PLAYER",
-            [text("NAME", Field::Name)].into_iter().chain(skins).collect(),
+            [text("NAME", Field::Name)]
+                .into_iter()
+                .chain(skins)
+                .collect(),
         ),
         menu("VIDEO", video(facts)),
         menu("CONTROLS", controls(facts)),
@@ -258,9 +261,8 @@ mod tests {
     fn labels_can_be_written_in_the_large_font() {
         fn check(items: &[Item]) {
             for Item { label, kind } in items {
-                let has_letter = |c: char| {
-                    c.is_ascii_uppercase() || c.is_ascii_digit() || " .?".contains(c)
-                };
+                let has_letter =
+                    |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || " .?".contains(c);
                 assert!(label.chars().all(has_letter), "{label}");
                 if let ItemKind::Menu(items) = kind {
                     check(items);

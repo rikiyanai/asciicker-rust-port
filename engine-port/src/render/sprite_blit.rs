@@ -57,6 +57,10 @@ impl SpriteQueue {
         self.entries.push(entry);
     }
 
+    pub fn entries(&self) -> &[SpriteRenderEntry] {
+        &self.entries
+    }
+
     pub fn drain(&mut self) -> std::vec::Drain<'_, SpriteRenderEntry> {
         self.entries.drain(..)
     }
@@ -182,7 +186,7 @@ impl<'a> ProjectedSprite<'a> {
 }
 
 /// Sheet row for a facing relative to the camera, in degrees.
-fn angle_index(mut degrees: f32, angles: usize) -> usize {
+pub(crate) fn angle_index(mut degrees: f32, angles: usize) -> usize {
     while degrees <= -180.0 {
         degrees += 360.0;
     }

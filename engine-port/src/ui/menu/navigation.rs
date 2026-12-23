@@ -108,6 +108,11 @@ impl Menu {
         [self.scroll, self.shown_scroll]
     }
 
+    /// Scroll at once.
+    pub fn jump(&mut self, scroll: i32) {
+        (self.scroll, self.shown_scroll) = (scroll, scroll);
+    }
+
     /// Title and content of the level that is shown.
     pub fn level<'a>(&self, root: &'a [Item]) -> (Option<&'a str>, Level<'a>) {
         let mut title = (self.style == Style::Game).then_some("MENU");
@@ -128,12 +133,7 @@ impl Menu {
     }
 
     /// Take an input. `size` is that of the grid.
-    pub fn input(
-        &mut self,
-        root: &[Item],
-        size: [i32; 2],
-        input: ScreenInput,
-    ) -> Option<Reaction> {
+    pub fn input(&mut self, root: &[Item], size: [i32; 2], input: ScreenInput) -> Option<Reaction> {
         use ScreenKey::*;
         match input {
             ScreenInput::Pointer { id, phase, cell } => self.pointer(root, size, id, phase, cell),
@@ -453,7 +453,13 @@ fn paint_keys(cells: &mut UiCells, right: i32, top: i32, keys: &[(&str, &str)]) 
             cells.put(x, y, b' ', color::BLACK, color::BLACK);
         }
         cells.label(left + 1, y, key, color::YELLOW, color::BLACK);
-        cells.label(left + 1 + KEYS_COLUMN, y, meaning, color::WHITE, color::BLACK);
+        cells.label(
+            left + 1 + KEYS_COLUMN,
+            y,
+            meaning,
+            color::WHITE,
+            color::BLACK,
+        );
     }
 }
 
