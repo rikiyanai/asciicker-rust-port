@@ -13,7 +13,7 @@ pub const DIM: Rgb = [130, 130, 135];
 pub const WARNING: Rgb = [255, 90, 80];
 pub const NOTICE: Rgb = [255, 190, 90];
 const PANEL: Rgb = [22, 24, 32];
-const TITLE: Rgb = [38, 62, 104];
+pub const TITLE: Rgb = [38, 62, 104];
 const BUTTON: Rgb = [44, 62, 92];
 const HOVERED: Rgb = [62, 98, 150];
 const PRESSED: Rgb = [40, 130, 220];
@@ -242,20 +242,20 @@ impl Ui {
     }
 
     /// A panel with a frame and a title. Returns false if it was closed.
-    pub fn window(
-        &mut self,
-        name: &'static str,
-        rect: Rect,
-        content: impl FnOnce(&mut Self),
-    ) -> bool {
+    pub fn window(&mut self, name: &str, rect: Rect, content: impl FnOnce(&mut Self)) -> bool {
         let id = hash(0, name);
         self.layers.push((id, rect));
         self.layer = id;
         self.canvas.clip = Rect::new(0, 0, self.canvas.size()[0], self.canvas.size()[1]);
         self.blank(rect, PANEL);
         self.canvas.frame(rect, TEXT, PANEL);
-        self.canvas
-            .text(rect.x + 2, rect.y, &format!(" {name} "), TEXT, Some(TITLE));
+        self.canvas.text(
+            rect.x + 2,
+            rect.y,
+            &format!(" {} ", shown(name)),
+            TEXT,
+            Some(TITLE),
+        );
         let close = Rect::new(rect.x + rect.w - 5, rect.y, 3, 1);
         let response = self.interact(close, hash(id, "close"));
         let bg = self.button_color(&response, false);
@@ -853,6 +853,12 @@ impl Ui {
     pub fn is_under_mouse(&self, response: &Response) -> bool {
         let place = response.rect.common(&self.canvas.clip);
         self.mouse_cell().is_some_and(|mouse| place.contains(mouse))
+    }
+
+    /// Whether the mouse went down there in this frame, no matter on which panel.
+    pub fn pressed_inside(&self, rect: Rect) -> bool {
+        let pressed = self.input.left && !self.before.left;
+        pressed && self.mouse_cell().is_some_and(|mouse| rect.contains(mouse))
     }
 
     /// Whether the mouse went down in this frame, but not there.

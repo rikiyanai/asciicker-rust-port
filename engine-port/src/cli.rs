@@ -1,5 +1,6 @@
 //! The command line and the environment variables of the program, as plain data.
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -29,6 +30,8 @@ Options:
   --skin NAME               appearance of the player
   -url ADDRESS              same as join ADDRESS
   --port N                  port of host and server [8080]
+  --bind ADDRESS            address on which they listen, 127.0.0.1 admits only this
+                            computer [0.0.0.0, everyone]
   --max-players N           players that host and server admit, 1-50 [5]
   --world-geometry KIND     euclidean or spherical [euclidean]
   --renderer classic_cp437  choose characters as the C++ runtime does, not by the shape of
@@ -102,6 +105,7 @@ pub struct LaunchOptions {
     /// `[user@]host[:port][/path]` of the server to join.
     pub server: Option<String>,
     pub port: u16,
+    pub bind: IpAddr,
     pub max_players: u8,
     pub world_geometry: WorldGeometry,
     /// Players of servers in this process may fly.
@@ -131,6 +135,7 @@ impl Default for LaunchOptions {
             skin: None,
             server: None,
             port: DEFAULT_PORT,
+            bind: Ipv4Addr::UNSPECIFIED.into(),
             max_players: DEFAULT_MAX_PLAYERS,
             world_geometry: WorldGeometry::Euclidean,
             fly: false,
@@ -150,6 +155,11 @@ impl Default for LaunchOptions {
 }
 
 impl LaunchOptions {
+    /// Where `host` and `server` wait for players.
+    pub fn listen_address(&self) -> SocketAddr {
+        SocketAddr::new(self.bind, self.port)
+    }
+
     /// The chosen map, or the file of the default map.
     pub fn map_path(&self) -> String {
         match &self.map {
@@ -194,6 +204,11 @@ pub fn parse(
             "-skin" | "--skin" => options.skin = Some(value()?),
             "-url" | "--url" => options.server = Some(value()?),
             "--port" => options.port = number(&arg, &value()?, 1..=u16::MAX)?,
+            "--bind" => {
+                options.bind = value()?
+                    .parse()
+                    .map_err(|_| format!("{arg} must be an IP address"))?;
+            }
             "--max-players" => {
                 options.max_players = number(&arg, &value()?, 1..=MAX_PLAYERS)?;
             }
@@ -372,11 +387,18 @@ mod tests {
 
     #[test]
     fn hosts_take_a_port_and_a_number_of_players() {
-        let options = run("host --port 9000 --max-players 12 --skin wolfie");
+        let options = run("host --port 9000 --bind 127.0.0.1 --max-players 12 --skin wolfie");
+        assert_eq!(options.listen_address().to_string(), "127.0.0.1:9000");
+        assert_eq!(run("server").listen_address().to_string(), "0.0.0.0:8080");
         assert_eq!(options.command, Command::Host);
         assert_eq!((options.port, options.max_players), (9000, 12));
         assert_eq!(options.skin.as_deref(), Some("wolfie"));
-        for args in ["host --max-players 51", "host --port 0", "host --port x"] {
+        for args in [
+            "host --max-players 51",
+            "host --port 0",
+            "host --port x",
+            "host --bind here",
+        ] {
             assert!(run_with(args, &[]).is_err(), "{args}");
         }
     }

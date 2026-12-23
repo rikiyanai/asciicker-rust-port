@@ -47,7 +47,7 @@ download() {
   fi
   mkdir -p "$scratch/game" "$game"
   tar -xzf "$scratch/$archive" -C "$scratch/game"
-  rm -rf -- "$game"/{assets,asciicker,asciiid}
+  rm -rf -- "$game"/{assets,data,asciicker,asciiid,xp_sprite_editor,source_layer_contract_viewer}
   mv -- "$scratch/game"/* "$game/"
 }
 

@@ -224,6 +224,12 @@ const CP437: &str = concat!(
     "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}",
 );
 
+/// The glyph of code page 437 for a letter.
+pub fn from_unicode(letter: char) -> Option<u8> {
+    let glyph = CP437.chars().position(|other| other == letter)?;
+    u8::try_from(glyph).ok()
+}
+
 /// The number of a glyph and what it is.
 pub fn describe(glyph: u32) -> String {
     let Ok(byte) = u8::try_from(glyph) else {

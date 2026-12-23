@@ -191,8 +191,11 @@ impl Wishes<'_> {
                 let client = self.client(connect, Contract::numabe());
                 Ok((serve(1, Box::new(transport)), client))
             }
-            Session::Host { port, max_players } => {
-                let transport = hosting::listen(*port, *max_players)?;
+            Session::Host {
+                address,
+                max_players,
+            } => {
+                let transport = hosting::listen(*address, *max_players)?;
                 let address = hosting::own_address(&transport);
                 let client = self.client(connect_to(address), Contract::numabe());
                 Ok((serve(*max_players, Box::new(transport)), client))

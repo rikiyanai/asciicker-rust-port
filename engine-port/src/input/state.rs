@@ -89,6 +89,8 @@ impl UiState {
 pub struct Situation {
     /// Id of the equipped weapon.
     pub weapon: Option<u16>,
+    /// A swing would hit somebody.
+    pub target_in_reach: bool,
     /// An item is equipped that can be placed.
     pub placeable: bool,
     /// Items in reach, the nearest first.
@@ -116,6 +118,8 @@ impl Situation {
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct InputSettings {
+    /// Swings by itself, unlike C++ only at somebody in reach: a swing at nobody would
+    /// delay the next one of the player.
     pub auto_attack: bool,
     pub auto_pickup: bool,
 }
