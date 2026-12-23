@@ -16,6 +16,7 @@ use crate::render::camera::GameCamera;
 use crate::render::debug_cells::RenderDebugGrid;
 use crate::render::pipeline::render_pipeline_system;
 use crate::render::shape_vector::{ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMode};
+use crate::system_sets::debug_keys_enabled;
 
 use super::capture::{PreviousFrameGrid, build_frame_capture_metadata, write_visual_capture_named};
 
@@ -207,12 +208,15 @@ pub fn baseline_orbit_trigger_system(
         return;
     }
 
-    if !harness_state.orbit_started && keyboard.just_pressed(KeyCode::F9) {
+    if !harness_state.orbit_started
+        && keyboard.just_pressed(KeyCode::F9)
+        && debug_keys_enabled(Some(keyboard))
+    {
         harness_state.orbit_started = true;
         harness_state.playing_frame = 0;
         harness_state.previous_grid = None;
         harness_state.orbit_anchor = None;
-        info!("baseline orbit capture armed from current pose (F9)");
+        info!("baseline orbit capture armed from current pose (Ctrl+Alt+F9)");
     }
 }
 
