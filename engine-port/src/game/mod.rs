@@ -292,28 +292,18 @@ impl Plugin for GamePlugin {
         );
 
         // ---------------------------------------------------------------
-        // Weather systems (Phase 7 Plan 05)
+        // Weather
         // ---------------------------------------------------------------
-        // weather_update_system: spawns/updates particles in Update (before PostUpdate render)
-        // cycle_weather_debug_system: F5 cycles weather states for testing (gap closure 07-06)
         app.add_systems(
             Update,
-            (
-                weather::cycle_weather_debug_system,
-                weather::weather_update_system,
-            )
+            (weather::change_weather, weather::update_weather)
                 .chain()
                 .run_if(in_state(GameState::Playing)),
         );
-
-        // AUTHORITATIVE SCHEDULE DECISION (M6-AUDIT-FIX):
-        // render_pipeline_system is in PostUpdate (confirmed by Phase 6).
-        // weather_composite_system MUST also be in PostUpdate, AFTER render_pipeline_system.
-        // P7-009 FIX: explicit .after(render_pipeline_system) ordering.
-        // Research Pitfall 4: composite AFTER resolve to avoid overwrite.
         app.add_systems(
             PostUpdate,
-            weather::weather_composite_system
+            weather::draw_weather
+                .in_set(RenderSet::Weather)
                 .after(render_pipeline_system)
                 .run_if(in_state(GameState::Playing)),
         );

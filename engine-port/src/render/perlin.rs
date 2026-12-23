@@ -1,4 +1,4 @@
-//! The Perlin noise the C++ engine animates water with.
+//! The Perlin noise the C++ engine moves water and wind with.
 //!
 //! Port of the 3D case of `siv::PerlinNoise` (Copyright (C) 2013-2019 Ryo Suzuki,
 //! MIT license). The C++ library shuffles its table with `std::shuffle` and the
@@ -47,7 +47,7 @@ fn grad(hash: i32, x: f64, y: f64, z: f64) -> f64 {
     (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
 }
 
-fn noise(point: [f64; 3]) -> f64 {
+pub fn noise(point: [f64; 3]) -> f64 {
     let [xi, yi, zi] = point.map(|v| v.floor() as i32 & 255);
     let [x, y, z] = point.map(|v| v - v.floor());
     // Value at one corner of the unit cube around the point.
