@@ -10,6 +10,7 @@ use crate::cli::{CellSize, LaunchOptions};
 use crate::game::state::GameState;
 use crate::input::Action;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
+use crate::output::glyph_atlas::{self, with_extended_glyphs};
 use crate::output::gpu_plugin::AsciiGpuPlugin;
 use crate::output::gpu_types::AsciiRenderConfig;
 use crate::render::camera::camera_update_system;
@@ -118,6 +119,10 @@ struct FontZoom(i32);
 #[derive(Resource)]
 struct Fonts([Handle<Image>; FONT_SIZES.len()]);
 
+/// The glyphs outside of code page 437, until all fonts have them.
+#[derive(Resource)]
+struct ExtendedGlyphs(Handle<Image>);
+
 /// Bevy's description of the window at the start.
 pub fn primary_window(options: &LaunchOptions) -> Window {
     let [width, height] = options.window_size;
@@ -144,13 +149,15 @@ pub struct GridWindowPlugin;
 impl Plugin for GridWindowPlugin {
     fn build(&self, app: &mut App) {
         let assets = app.world().resource::<AssetServer>();
-        let fonts = FONT_SIZES.map(|size| {
+        let load = |path: String| {
             assets.load_with_settings(
-                format!("fonts/cp437_{size}x{size}.png"),
+                path,
                 // The shader needs the stored values, without gamma correction.
                 |settings: &mut ImageLoaderSettings| settings.is_srgb = false,
             )
-        });
+        };
+        let fonts = FONT_SIZES.map(|size| load(format!("fonts/cp437_{size}x{size}.png")));
+        let extended = load(glyph_atlas::ATLAS.to_string());
         let options = app.world().resource::<LaunchOptions>();
         let layout = CellLayout::new(base_cell_px(options), options.window_size);
         app.insert_resource(AsciiRenderConfig {
@@ -161,6 +168,7 @@ impl Plugin for GridWindowPlugin {
         })
         .insert_resource(layout)
         .insert_resource(Fonts(fonts))
+        .insert_resource(ExtendedGlyphs(extended))
         .init_resource::<FontZoom>()
         .add_plugins(AsciiGpuPlugin)
         .add_systems(Startup, (spawn_camera, set_icon))
@@ -171,10 +179,38 @@ impl Plugin for GridWindowPlugin {
                 .before(camera_update_system),
         )
         .add_systems(
+            Update,
+            add_extended_glyphs.run_if(resource_exists::<ExtendedGlyphs>),
+        )
+        .add_systems(
             Last,
             capture_frame.run_if(in_state(GameState::MainMenu).or(world_is_loaded)),
         );
     }
+}
+
+fn add_extended_glyphs(
+    mut commands: Commands,
+    extended: Res<ExtendedGlyphs>,
+    fonts: Res<Fonts>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let is_loading = |font: &Handle<Image>| images.get(font).is_none();
+    if is_loading(&extended.0) || fonts.0.iter().any(is_loading) {
+        return;
+    }
+    let atlas = images.remove(&extended.0).and_then(|atlas| atlas.data);
+    for (font, size) in fonts.0.iter().zip(FONT_SIZES) {
+        let Some(font) = images.get_mut(font) else {
+            continue;
+        };
+        if let (Some(pixels), Some(atlas)) = (&font.data, &atlas) {
+            let pixels = with_extended_glyphs(pixels, size as usize, atlas);
+            font.texture_descriptor.size.height = pixels.len() as u32 / (4 * font.width());
+            font.data = Some(pixels);
+        }
+    }
+    commands.remove_resource::<ExtendedGlyphs>();
 }
 
 /// Save the pixels of the fifth frame if [`LaunchOptions::capture_frame`] asks for it.

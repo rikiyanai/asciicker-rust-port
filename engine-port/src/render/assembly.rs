@@ -1,7 +1,6 @@
 //! What a map brings for drawing beside its terrain and its instances.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use bevy::prelude::*;
 

@@ -3,7 +3,6 @@ pub mod asset_loader;
 pub mod audio;
 pub mod cli;
 pub mod commands;
-pub mod core;
 pub mod game;
 pub mod input;
 pub mod maps;

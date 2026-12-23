@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asciicker_sim::a3d::{A3dError, ItemId, Map, MaterialCells};
+use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use bevy::log::warn;
 use thiserror::Error;
@@ -115,7 +116,10 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         format_version: map.version,
         instances: map.instances,
     };
-    let mut names = [BTreeSet::new(), BTreeSet::new()];
+    // Players bring blocks to every map.
+    let blocks = catalog::ITEMS.iter().filter_map(|item| item.block.as_ref());
+    let blocks: Vec<_> = blocks.map(|block| format!("{}.akm", block.mesh)).collect();
+    let mut names = [blocks.iter().map(String::as_str).collect(), BTreeSet::new()];
     for instance in &instances.instances {
         match instance {
             WorldInstance::Mesh { mesh_id, .. } => names[0].insert(mesh_id.as_str()),
