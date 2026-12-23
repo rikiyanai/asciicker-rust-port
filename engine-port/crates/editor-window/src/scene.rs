@@ -188,8 +188,8 @@ impl Scene {
             pos: editor.view.pos,
             yaw: editor.view.yaw,
             perspective: true,
-            // C++ has (1, 1, 1) here, divided by its squared length.
-            light_dir: [1.0 / 3.0; 3],
+            // Brighter than in the game, whose light has a length of 1.
+            light_dir: [1.0; 3],
             light_ambient: 1.0,
             ..default()
         };
@@ -654,12 +654,11 @@ impl Scene {
         let mut known = HashMap::new();
         for cell in cells {
             if let Some(palette) = palette.filter(|_| bench.display.palettized) {
-                let mut nearest = |color| {
-                    let nearest = known.entry(color);
-                    *nearest.or_insert_with(|| materials::nearest(&palette.colors, color))
-                };
-                cell.fg = nearest(cell.fg);
-                cell.bg = cell.bg.map(nearest);
+                for color in std::iter::once(&mut cell.fg).chain(&mut cell.bg) {
+                    let nearest = known.entry(*color);
+                    *color = *nearest
+                        .or_insert_with_key(|&color| materials::nearest(&palette.colors, color));
+                }
             }
             if bench.display.inverted
                 && let Some(bg) = cell.bg

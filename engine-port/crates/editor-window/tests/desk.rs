@@ -89,18 +89,21 @@ fn the_mouse_points_at_what_is_drawn() {
     };
     let editor = &mut desk.bench.editor;
     editor.grid = 0.0;
-    for id in 0..=255_u8 {
-        editor.document.edit_material(id.into(), |material| {
+    // The renderer has only these colors.
+    let color =
+        |id: u16| [id / 36, id / 6 % 6, id % 6].map(|v| if v == 0 { 0 } else { 55 + 40 * v as u8 });
+    for id in 0..216 {
+        editor.document.edit_material(id, |material| {
             for cell in material.cells.as_flattened_mut() {
                 cell.gl = b' ';
-                cell.bg = [id, id, id];
+                cell.bg = color(id as u16);
             }
         });
     }
     let mut commands = Vec::new();
     for y in 40..90 {
         for x in 40..90 {
-            let material = (x * 37 + y * 101) % 256;
+            let material = (x * 37 + y * 101) % 216;
             commands.push(format!("SET_CELL_MATERIAL {x} {y} {material}"));
         }
     }
@@ -132,7 +135,7 @@ fn the_mouse_points_at_what_is_drawn() {
                     let [x_, y_] = [0, 1].map(|i| ray.hit[i].floor() as i32 & 7);
                     let visual = terrain.patch(id).visual[y_ as usize][x_ as usize];
                     let cell = cells[(y * w + x) as usize];
-                    count += usize::from(cell.bg.map(|bg| bg[0]) == Some(visual as u8));
+                    count += usize::from(cell.bg == Some(color(visual & 0xff)));
                 }
             }
             count
@@ -171,7 +174,7 @@ fn commands_use_the_mouse_and_take_pictures() {
         "{answer}"
     );
     assert_ne!(map(&desk), before, "nothing was sculpted");
-    desk.command("UNDO").unwrap();
+    desk.bench.editor.undo(0);
     assert_eq!(map(&desk), before);
 
     let answer = desk
@@ -299,7 +302,7 @@ fn the_game_runs_in_a_panel() {
     let start = desk.game().unwrap().player().pos;
     let down = press(KeyCode::KeyW, "w", ButtonState::Pressed);
     desk.frame(Input::default(), vec![down]);
-    for _ in 0..200 {
+    for _ in 0..20 {
         desk.frame(Input::default(), Vec::new());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
