@@ -113,11 +113,7 @@ fn observe(
         }
         let [x, y] = [0, 1].map(|i| pos[i] - before.pos[i]);
         let step = tick / STEP_TICKS;
-        if now.lives
-            && moving
-            && x * x + y * y > STEP_DISTANCE_SQUARED
-            && step != before.step
-        {
+        if now.lives && moving && x * x + y * y > STEP_DISTANCE_SQUARED && step != before.step {
             now.step = step;
             sounds.push(Sound::Step(surface(pos)));
         }

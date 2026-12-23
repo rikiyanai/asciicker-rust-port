@@ -52,7 +52,13 @@ impl PickupStrip {
         let [bottom, top] = self.rows;
         for (i, edges) in self.edges.windows(2).enumerate() {
             let (x, width) = (edges[0] + 1, edges[1] - edges[0] - 1);
-            areas.add(UiTarget::PickupSlot(i), x, bottom + 1, width, top - bottom - 1);
+            areas.add(
+                UiTarget::PickupSlot(i),
+                x,
+                bottom + 1,
+                width,
+                top - bottom - 1,
+            );
         }
         if let [first, .., last] = self.edges[..] {
             let size = [last - first + 1, top - bottom + 1];
@@ -196,7 +202,11 @@ mod tests {
         assert_eq!(item_at([19, 8]), Some(UiTarget::PickupSlot(1)));
         assert_eq!(item_at([14, 8]), None);
         assert_eq!(item_at([15, 9]), None);
-        let is_strip = |cell| areas.hit(cell, |target| target == UiTarget::PickupStrip).is_some();
+        let is_strip = |cell| {
+            areas
+                .hit(cell, |target| target == UiTarget::PickupStrip)
+                .is_some()
+        };
         assert!(is_strip([14, 9]) && is_strip([20, 5]));
         assert!(!is_strip([21, 5]) && !is_strip([20, 4]));
     }

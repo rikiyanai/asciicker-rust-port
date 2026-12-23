@@ -2,8 +2,9 @@
 //! compared with the C++ `numabe` engine. `scripts/cp437_reference/record_trains.sh` records
 //! the places of the trains in `golden/trains.txt.gz`.
 
-#[path = "common/cells.rs"]
-mod cells;
+#[path = "common/golden.rs"]
+#[allow(dead_code)]
+mod golden;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -32,7 +33,6 @@ fn town_file() -> Option<PathBuf> {
 
 #[test]
 fn the_town_is_complete_and_its_trains_run_on_time() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     if town_file().is_none() {
         return;
     }
@@ -58,7 +58,7 @@ fn the_town_is_complete_and_its_trains_run_on_time() {
         }
     }
 
-    let recorded = cells::read_gz(&root.join("tests/golden/trains.txt.gz"));
+    let recorded = golden::read_gz("trains.txt.gz");
     let recorded = String::from_utf8(recorded).expect("text");
     let lines: Vec<Vec<f64>> = recorded
         .lines()
