@@ -1460,7 +1460,7 @@ mod tests {
         };
         // A uniform cell must fit to its own color, whatever the glyph.
         buf.samples.fill(mesh(0b00000_11111_00000));
-        for glyph in [b'#', b'/', b'.'] {
+        for glyph in *b"#/." {
             let (fg, bk) = optimize_glyph_colors(&buf, &materials, 1, 1, glyph).unwrap();
             assert_eq!((fg, bk), ([0, 255, 0], [0, 255, 0]), "{}", glyph as char);
         }

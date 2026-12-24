@@ -95,14 +95,20 @@ impl InputParams<'_> {
     }
 }
 
-fn update_screen(mut screen: ResMut<Screen>, layout: Option<Res<CellLayout>>) {
-    if let Some(layout) = layout {
-        screen.set_if_neq(Screen {
+impl From<CellLayout> for Screen {
+    fn from(layout: CellLayout) -> Self {
+        Self {
             size: layout.window.map(|size| size as i32),
             cells: layout.grid.map(|size| size as i32),
             font: [layout.cell_px as i32; 2],
             origin: layout.origin().map(|size| size as i32),
-        });
+        }
+    }
+}
+
+fn update_screen(mut screen: ResMut<Screen>, layout: Option<Res<CellLayout>>) {
+    if let Some(layout) = layout {
+        screen.set_if_neq((*layout).into());
     }
 }
 

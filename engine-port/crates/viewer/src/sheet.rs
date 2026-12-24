@@ -1,10 +1,11 @@
 //! Sprite sheets (REXPaint .xp): glyph and two colours per cell, in layers.
 
 use std::fmt::Write as _;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
 use crate::{Error, Result, fail};
@@ -18,6 +19,8 @@ const MAX_BYTES: u64 = 500 * 1024 * 1024;
 const MAX_LAYERS: u32 = 64;
 const MAX_CELLS: i64 = 10_000_000;
 const CELL_BYTES: usize = 10;
+/// What REXPaint writes at the start of a file.
+const VERSION: i32 = -1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
@@ -44,7 +47,7 @@ impl Cell {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layer {
     pub width: usize,
     pub height: usize,
@@ -53,12 +56,27 @@ pub struct Layer {
 }
 
 impl Layer {
+    pub fn new(width: usize, height: usize, cell: Cell) -> Self {
+        Self {
+            width,
+            height,
+            cells: vec![cell; width * height],
+        }
+    }
+
     pub fn cell(&self, x: usize, y: usize) -> Cell {
         self.cells[y * self.width + x]
     }
 
     pub fn get(&self, x: usize, y: usize) -> Option<Cell> {
         (x < self.width && y < self.height).then(|| self.cell(x, y))
+    }
+
+    /// Nothing happens outside of the layer.
+    pub fn set(&mut self, x: usize, y: usize, cell: Cell) {
+        if x < self.width && y < self.height {
+            self.cells[y * self.width + x] = cell;
+        }
     }
 
     pub fn cells(&self) -> &[Cell] {
@@ -89,12 +107,20 @@ pub struct Atlas {
     pub animations: Vec<usize>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
+    pub version: i32,
     pub layers: Vec<Layer>,
 }
 
 impl Sheet {
+    pub fn new(layers: Vec<Layer>) -> Self {
+        Self {
+            version: VERSION,
+            layers,
+        }
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)
             .map_err(|error| Error(format!("cannot read XP {}: {error}", path.display())))?;
@@ -117,7 +143,7 @@ impl Sheet {
             fail!("more than {MAX_BYTES} bytes");
         }
         let mut rest = content.as_slice();
-        let _version = take::<4>(&mut rest)?;
+        let version = i32::from_le_bytes(take(&mut rest)?);
         let count = u32::from_le_bytes(take(&mut rest)?);
         if count > MAX_LAYERS {
             fail!("{count} layers, at most {MAX_LAYERS} are possible");
@@ -125,7 +151,31 @@ impl Sheet {
         let layers = (0..count)
             .map(|_| read_layer(&mut rest))
             .collect::<Result<_>>()?;
-        Ok(Self { layers })
+        Ok(Self { version, layers })
+    }
+
+    /// The compressed file.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut content = Vec::new();
+        content.extend(self.version.to_le_bytes());
+        content.extend((self.layers.len() as u32).to_le_bytes());
+        for layer in &self.layers {
+            content.extend((layer.width as i32).to_le_bytes());
+            content.extend((layer.height as i32).to_le_bytes());
+            for x in 0..layer.width {
+                for y in 0..layer.height {
+                    let cell = layer.cell(x, y);
+                    content.extend(cell.glyph.to_le_bytes());
+                    content.extend(cell.fg);
+                    content.extend(cell.bg);
+                }
+            }
+        }
+        let mut packer = GzEncoder::new(Vec::new(), flate2::Compression::default());
+        packer
+            .write_all(&content)
+            .and_then(|()| packer.finish())
+            .expect("writing to memory does not fail")
     }
 
     pub fn atlas(&self) -> Option<Atlas> {

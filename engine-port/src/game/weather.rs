@@ -122,6 +122,15 @@ impl Default for Weather {
 }
 
 impl Weather {
+    /// How far the weather has followed, from 0 to 1.
+    pub fn intensity(&self) -> f32 {
+        self.intensity
+    }
+
+    pub fn flakes(&self) -> usize {
+        self.visible_flakes().count()
+    }
+
     /// Let it snow around `player` until `time`.
     fn update(&mut self, time: u64, player: [f32; 3]) {
         let passed = if self.time > 0 {

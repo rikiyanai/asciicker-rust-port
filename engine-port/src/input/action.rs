@@ -126,6 +126,8 @@ pub struct Intent {
     /// Stays set until somebody takes it.
     pub jump: bool,
     pub fly: bool,
+    /// What a script adds to the first two forces, and the share it takes away from them.
+    pub scripted: [f32; 3],
 }
 
 impl Intent {

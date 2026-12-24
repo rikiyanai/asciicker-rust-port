@@ -1,4 +1,4 @@
-//! What somebody stands on, for those who only hear it.
+//! What is below a place of the map, for those who do not walk there.
 
 use super::Surroundings;
 use super::soup::{Area, Soup};
@@ -31,6 +31,27 @@ pub fn material_below(
         .map(|(_, material)| material)
 }
 
+/// Raw height at which a body of `height` can stand at `[x, y]`: on the terrain, or on the
+/// first surface above it that leaves enough room. `None` beside the map. C++ lets players start
+/// a little above raised cells, which do not carry them, and inside of meshes.
+pub fn standing_height(map: &dyn Surroundings, [x, y]: [f32; 2], height: f32) -> Option<f32> {
+    let terrain = map.ground_below(x.into(), y.into())?;
+    let pos = [x, y, terrain];
+    let mut soup = Soup::new(1.0, 2.0, terrain, pos, [0.0; 3]);
+    map.collect(&Area::around_path(pos, [0.0; 2], 0.0), &mut soup);
+    let surfaces = soup.triangles.iter();
+    let mut surfaces: Vec<f32> = surfaces.filter_map(|t| t.height_at(x, y)).collect();
+    surfaces.sort_unstable_by(f32::total_cmp);
+    let mut ground = terrain;
+    for surface in surfaces {
+        if surface > ground + height {
+            break;
+        }
+        ground = ground.max(surface);
+    }
+    Some(ground)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Face;
@@ -52,8 +73,8 @@ mod tests {
             None
         }
 
-        fn ground_below(&self, _: f64, _: f64) -> Option<f32> {
-            None
+        fn ground_below(&self, x: f64, _: f64) -> Option<f32> {
+            (x < 9.0).then_some(-20.0)
         }
     }
 
@@ -65,5 +86,15 @@ mod tests {
         assert_eq!(below(50.0), Some(3));
         assert_eq!(below(-40.0), None);
         assert_eq!(material_below(&Bridge, [0.0; 3], 80.0, 9.0), Some(WATER));
+    }
+
+    #[test]
+    fn bodies_stand_where_they_have_room() {
+        let height = |at, height| standing_height(&Bridge, at, height);
+        assert_eq!(height([0.0, 0.0], 15.0), Some(-20.0), "below the grass");
+        assert_eq!(height([0.0, 0.0], 80.0), Some(0.0), "below the bridge");
+        assert_eq!(height([0.0, 0.0], 110.0), Some(100.0), "on the bridge");
+        assert_eq!(height([-50.0, 0.0], 110.0), Some(-20.0), "beside it");
+        assert_eq!(height([50.0, 0.0], 80.0), None, "beside the map");
     }
 }

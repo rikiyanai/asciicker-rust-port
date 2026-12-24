@@ -65,7 +65,7 @@ fn run_pipeline(
     let buf_h = buf.height as i32;
 
     terrain.for_each_patch(|patch| {
-        render_patch(&mut buf.samples, buf_w, buf_h, patch, &camera, None);
+        render_patch(&mut buf.samples, buf_w, buf_h, patch, camera, None);
     });
 
     // Stage 6: RESOLVE
@@ -203,14 +203,14 @@ fn compare_ansi_grids(
 // ---------------------------------------------------------------------------
 
 fn setup_camera(ascii_w: u32, ascii_h: u32) -> GameCamera {
-    let mut camera = GameCamera::default();
-    // Position camera near the terrain patch center, looking down at it.
-    // Terrain patch (0,0) covers world X=[0..8), Y=[0..8).
-    // Center is at (4, 4). Camera slightly offset with appropriate height.
-    camera.pos = [4.0, 4.0, 50.0];
-    camera.yaw = 0.0;
-    camera.zoom = 0.5; // Wider view to capture more terrain
-    camera.perspective = true;
+    // The terrain patch (0,0) covers X=[0..8), Y=[0..8); look at its center.
+    let mut camera = GameCamera {
+        pos: [4.0, 4.0, 50.0],
+        yaw: 0.0,
+        zoom: 0.5, // Wider view to capture more terrain
+        perspective: true,
+        ..Default::default()
+    };
 
     let dw = (2 * ascii_w + 4) as f64;
     let dh = (2 * ascii_h + 4) as f64;
@@ -343,7 +343,7 @@ fn test_pipeline_budget_240x135() {
         &Default::default(),
         &Default::default(),
         LIGHT_DIR,
-        || {},
+        || (),
     );
 
     // Full 256-material table (use test_materials padded to 256)

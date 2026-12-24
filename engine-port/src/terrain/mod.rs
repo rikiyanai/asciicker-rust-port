@@ -293,13 +293,7 @@ impl RuntimeTerrain {
 // TerrainPlugin
 // ---------------------------------------------------------------------------
 
-/// Bevy plugin that registers the `RuntimeTerrain` resource.
-///
-/// XP-049 FIX: Must be registered BEFORE `CpuRasterizerPlugin` in the app
-/// plugin ordering.
-///
-/// XP-114 FIX: Explicitly calls `app.init_resource::<RuntimeTerrain>()` so
-/// that `a3d_assembly_system` can access `ResMut<RuntimeTerrain>` without panic.
+/// Bevy plugin that registers the `RuntimeTerrain` resource, empty until a map is loaded.
 pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {

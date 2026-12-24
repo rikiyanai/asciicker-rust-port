@@ -11,7 +11,7 @@ use asciicker_engine::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::{InputPlugin, Intent};
+use asciicker_engine::input::{InputPlugin, Intent, Situation};
 use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
@@ -20,14 +20,16 @@ use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
+use asciicker_engine::script::ScriptPlugin;
 use asciicker_engine::session::{Game, SessionPlugin};
-use asciicker_engine::settings::Settings;
+use asciicker_engine::settings::{Settings, SettingsPlugin};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
 use asciicker_engine::ui::data::{
     ActorKind, ConnectionState, LocalVitals, OwnedItems, PickupItems, RemoteActors, SpeechFeed,
 };
 use asciicker_engine::ui::menu::{HasGame, MenuNotice, Session};
+use asciicker_engine::ui::talk::SayText;
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_sim::a3d::Geometry;
 use asciicker_sim::appearance::Life;
@@ -42,6 +44,7 @@ use bevy::window::WindowEvent;
 
 const GROUND: f32 = 100.0;
 const SWORD: u16 = 409;
+const CROSSBOW: u16 = 417;
 const BLOCK: u16 = 420;
 
 /// A player at the keyboard.
@@ -132,6 +135,8 @@ impl Player {
                 ActorsPlugin,
                 GamePlugin,
                 SessionPlugin,
+                ScriptPlugin,
+                SettingsPlugin { is_saved: false },
             ));
         let mut player = Self(app);
         player.0.update();
@@ -218,6 +223,29 @@ impl Player {
         }
     }
 
+    /// Types into the talk box.
+    fn say(&mut self, text: &str) {
+        self.tap(KeyCode::Tab, "\t");
+        for i in 0..text.len() {
+            self.tap(KeyCode::KeyA, &text[i..=i]);
+        }
+        self.tap(KeyCode::Tab, "\t");
+        self.tap(KeyCode::Escape, "");
+    }
+
+    fn heard(&self) -> Vec<String> {
+        let texts = self.get::<SpeechFeed>().0.iter().map(|speech| &speech.text);
+        texts
+            .map(|text| String::from_utf8_lossy(text).into())
+            .collect()
+    }
+
+    fn sees_text(&self, text: &str) -> bool {
+        let glyphs = &self.get::<AsciiCellGrid>().char_indices;
+        let screen: String = glyphs.iter().map(|&gl| gl as u8 as char).collect();
+        screen.contains(text)
+    }
+
     /// Looks so that forward leads to a place.
     fn face(&mut self, [x, y]: [f32; 2]) {
         let [from_x, from_y, _] = self.pos();
@@ -283,6 +311,67 @@ fn a_player_walks_with_the_keys() {
 }
 
 #[test]
+fn a_script_moves_the_player_instead_of_the_keys() {
+    let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
+    player.begin();
+    player.say("\\ak.requestMove([0, 1, 1])");
+    player.hold(KeyCode::KeyS);
+    player.wait("walk forward", 10, |player| player.pos()[1] > 10.0);
+    assert!(player.heard().is_empty(), "scripts are not said");
+
+    // Without a share of its own the script and the key cancel each other out.
+    player.say("\\ak.requestMove([0, 1, 0])");
+    player.play(60);
+    let [x, y, _] = player.pos();
+    player.play(30);
+    assert!(player.distance([x, y]) < 0.1, "still walking");
+    player.say("\\ak.requestMove([0, 0, 0])");
+    player.wait("walk back", 10, |player| player.pos()[1] < 5.0);
+    player.release(KeyCode::KeyS);
+
+    player.say("\\ak.requestJump()");
+    player.wait("jump", 2, |player| player.pos()[2] > GROUND + 10.0);
+    player.wait("land", 5, |player| player.pos()[2] < GROUND + 1.0);
+
+    player.say("\\ak.requestMove([0, 1, 1])");
+    player.start();
+    player.play(1);
+    player.begin();
+    player.play(30);
+    assert!(player.distance([0.0; 2]) < 0.01, "a new game");
+}
+
+#[test]
+fn a_script_sees_the_game_and_decides_what_is_said() {
+    let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
+    player.begin();
+    player.say("\\this.p=[]; ak.getPos(this.p); akPrint('at', this.p.map(Math.round), ak.getName(), ak.getWater())");
+    assert!(player.sees_text("at 0,0,100 player 55"));
+    player.say("\\this.p=[]; ak.getLight(this.p); akPrint(this.p, ak.isGrounded(), ak.getMount())");
+    assert!(player.sees_text("1,0,1,0.5 true 0"));
+    player.say("\\nothing");
+    assert!(player.sees_text("Exception: ReferenceError: nothing is not defined"));
+
+    player.say("\\ak.onSay(t => t != 'secret')");
+    player.say("secret");
+    player.say("hello");
+    assert_eq!(player.heard(), ["hello"]);
+    player.say("\\ak.requestSay('secret')");
+    assert_eq!(
+        player.heard(),
+        ["hello", "secret"],
+        "only what is typed is asked for"
+    );
+
+    player.say("\\this.n=0; ak.onFrame(() => { if (++this.n == 30) akPrint('thirty frames') })");
+    assert!(!player.sees_text("thirty frames"));
+    player.play(30);
+    assert!(player.sees_text("thirty frames"));
+    player.play(300);
+    assert!(!player.sees_text("thirty frames"), "old lines go");
+}
+
+#[test]
 fn the_camera_follows_a_player_around_a_sphere() {
     let (terrain, map) = meadow(Vec::new(), Vec::new());
     let map = CurrentMap {
@@ -316,10 +405,13 @@ fn the_camera_follows_a_player_around_a_sphere() {
     assert!(planet.first_person);
 }
 
-#[test]
-fn a_sword_is_picked_up_and_kills_an_enemy() {
-    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 80.0)]);
+/// Picks up a sword, stands still, and tells whether the player beats the enemy that comes.
+/// `defends` is called before each frame with the place of the enemy. As in the recorded duels of
+/// the C++ server the enemy is 40 away. It would not notice somebody at more than 50.
+fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> bool {
+    let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 60.0)]);
     let mut player = Player::new(Session::Single, map);
+    player.0.world_mut().resource_mut::<Settings>().auto_attack = auto_attack;
     player.begin();
     player.wait("see the enemy", 5, |player| {
         !player.get::<RemoteActors>().0.is_empty()
@@ -329,35 +421,60 @@ fn a_sword_is_picked_up_and_kills_an_enemy() {
     player.hold(KeyCode::KeyW);
     player.wait("find the sword", 10, |player| player.owns("sword", true));
     assert!(player.get::<WorldItems>().0.is_empty());
+    player.release(KeyCode::KeyW);
 
-    let enemy = |player: &Player| {
+    for _ in 0..60 * 30 {
         let all = &player.get::<RemoteActors>().0;
         let mut all = all.iter().filter(|actor| actor.kind == ActorKind::Enemy);
-        let [x, y, _] = all.next().expect("an enemy").pos;
-        let is_alive = |player: &Player| {
-            let all = &player.get::<RemoteActors>().0;
-            all.iter()
-                .any(|actor| actor.kind == ActorKind::Enemy && actor.is_alive)
-        };
-        ([x, y], is_alive(player))
-    };
-    // The server measures the time between two swings itself. The automatic attack needs no
-    // key, but whoever runs past the enemy does not hit it.
-    player.0.insert_resource(TimeUpdateStrategy::Automatic);
-    let mut players = [player];
-    wait_together(&mut players, "win", |players| {
-        let player = &mut players[0];
-        let (place, is_alive) = enemy(player);
-        player.face(place);
-        if player.distance(place) < 3.0 {
-            player.release(KeyCode::KeyW);
-        } else {
-            player.hold(KeyCode::KeyW);
+        let enemy = all.next().expect("an enemy");
+        let place = [enemy.pos[0], enemy.pos[1]];
+        if !enemy.is_alive {
+            return true;
         }
-        !is_alive
+        if player.get::<LocalVitals>().hp == 0 {
+            return false;
+        }
+        defends(&mut player, place);
+        player.0.update();
+        // The server measures the time between two swings with its own clock.
+        std::thread::sleep(Duration::from_micros(TICK_US));
+    }
+    panic!("nobody won");
+}
+
+/// So do all recorded duels of the C++ server that are fought like this (`duel_contact`).
+#[test]
+fn a_player_wins_who_swings_when_an_enemy_comes_near() {
+    assert!(wins_a_fight(false, |player, enemy| {
+        player.face(enemy);
+        if player.distance(enemy) < 3.4 {
+            player.key(KeyCode::KeyR, Some("r"), ButtonState::Pressed);
+            player.release(KeyCode::KeyR);
+        }
+    }));
+}
+
+/// Nobody hits companions, and swinging at them would leave no time for enemies.
+#[test]
+fn the_companion_is_no_target() {
+    let map = meadow(vec![item(CROSSBOW, 0.0, 5.0)], Vec::new());
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.wait("take the crossbow", 10, |player| {
+        player.owns("crossbow", true)
     });
-    let [player] = players;
-    assert!(player.get::<LocalVitals>().hp > 0);
+    player.play(30);
+    let near = &player.get::<RemoteActors>().0;
+    let companion = near.iter().find(|actor| actor.kind == ActorKind::Creature);
+    let [x, y, _] = companion.expect("a companion").pos;
+    assert!(player.distance([x, y]) < 14.0, "the crossbow reaches it");
+    assert!(!player.get::<Situation>().target_in_reach);
+}
+
+#[test]
+fn a_player_with_a_sword_wins_without_a_key() {
+    assert!(Settings::default().auto_attack);
+    assert!(wins_a_fight(true, |_, _| ()));
 }
 
 #[test]
@@ -462,7 +579,7 @@ fn wait_together(
     what: &str,
     mut is_true: impl FnMut(&mut [Player]) -> bool,
 ) {
-    for _ in 0..3000 {
+    for _ in 0..1000 {
         if is_true(players) {
             return;
         }
@@ -490,7 +607,7 @@ fn two_players_meet_over_the_network() {
     let host = named(
         "ann",
         Session::Host {
-            port,
+            address: (Ipv4Addr::LOCALHOST, port).into(),
             max_players: 2,
         },
     );
@@ -511,8 +628,11 @@ fn two_players_meet_over_the_network() {
             .find(|actor| actor.kind == ActorKind::Player && actor.name == name.as_bytes())
             .map(|actor| actor.pos)
     };
+    // Keys count only once the loading screen is gone.
     wait_together(&mut players, "see each other", |players| {
-        sees(&players[0], "bob").is_some() && sees(&players[1], "ann").is_some()
+        players[1].state() == GameState::Playing
+            && sees(&players[0], "bob").is_some()
+            && sees(&players[1], "ann").is_some()
     });
 
     players[1].hold(KeyCode::KeyW);
@@ -526,6 +646,14 @@ fn two_players_meet_over_the_network() {
         let hears = |player: &Player| !player.get::<SpeechFeed>().0.is_empty();
         players.iter().all(hears)
     });
+
+    // What others say is never run.
+    let script = SayText(b"\\ak.requestMove([0, 1, 1])".to_vec());
+    players[1].0.world_mut().write_message(script);
+    wait_together(&mut players, "hear a script", |players| {
+        players[0].heard().iter().any(|text| text.starts_with('\\'))
+    });
+    assert_eq!(players[0].get::<Intent>().scripted, [0.0; 3]);
 
     // The third one finds no room.
     let third = named("eve", Session::Join { address });

@@ -1,0 +1,25 @@
+SAVE $OUT/start.a3d
+UNDO
+REDO
+STAMP 60 60 30 0.4 0
+SET_CELL_MATERIAL 5 6 7
+SAVE $OUT/two.a3d
+ADD_PATCH 20 20 1000
+PLACE_SPRITE enemygen.xp 30 40 41000 45
+!paint 2 12 40 40 10 0 0 0
+!elevate 0 64 40960 1
+!theme 3
+SAVE $OUT/all.a3d
+UNDO
+REDO
+SAVE $OUT/redone.a3d
+!undo_all
+SAVE $OUT/undone.a3d
+!redo_all
+SAVE $OUT/all_again.a3d
+UNDO
+UNDO
+UNDO
+STAMP 30 30 12 -0.2 0
+REDO
+SAVE $OUT/branch.a3d

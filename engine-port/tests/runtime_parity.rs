@@ -69,6 +69,7 @@ fn frames_match_the_cp437_runtime() {
     if scene::lacks_meshes(&world) {
         return;
     }
+    scene::remove_items(&mut world);
     check_shadows(&world);
 
     world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;

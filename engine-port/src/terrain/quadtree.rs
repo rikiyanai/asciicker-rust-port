@@ -658,10 +658,8 @@ mod tests {
         match node {
             QuadNode::Leaf(_) => *count += 1,
             QuadNode::Interior { children, .. } => {
-                for child in children {
-                    if let Some(child_node) = child {
-                        count_leaves(child_node, count);
-                    }
+                for child in children.iter().flatten() {
+                    count_leaves(child, count);
                 }
             }
         }
@@ -672,10 +670,8 @@ mod tests {
         match node {
             QuadNode::Leaf(patch) => out.push((patch.x, patch.y)),
             QuadNode::Interior { children, .. } => {
-                for child in children {
-                    if let Some(child_node) = child {
-                        collect_patches(child_node, out);
-                    }
+                for child in children.iter().flatten() {
+                    collect_patches(child, out);
                 }
             }
         }
