@@ -13,7 +13,7 @@ use crate::protocol::{Damage, MAX_PLAYERS, NOBODY, NPC_ID_BASE, ServerMessage, S
 const RANGE: f32 = 3.0;
 const RANGE_TO_NPC: f32 = 3.5;
 /// How far above or below a swing reaches, as raw height.
-const REACH_UP: f32 = 8.0;
+pub const REACH_UP: f32 = 8.0;
 const COOLDOWN: Duration = Duration::from_millis(400);
 
 const DAMAGE: i16 = 15;

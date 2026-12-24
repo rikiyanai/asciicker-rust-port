@@ -416,6 +416,120 @@ fn weapons_break_only_the_nearest_block_ahead() {
     }
 }
 
+/// A server with a player at `START` and either a companion or an enemy, `offset` away from the
+/// player, among `blocks`, whose places count from `START` too.
+fn with_npc(is_enemy: bool, offset: [f32; 2], blocks: &[(u16, [f32; 3], u8)]) -> (Server, Client) {
+    let mut map = map();
+    if is_enemy {
+        map.enemy_generators.push(EnemyGenerator {
+            pos: START,
+            alive_max: 1,
+            revive_min: 1,
+            revive_max: 1,
+            armor: 0,
+            helmet: 0,
+            shield: 0,
+            sword: 1,
+            crossbow: 0,
+        });
+    }
+    let (mut server, connector) = start(config(), map);
+    let client = Client::join(&connector, "one", "");
+    server.tick();
+    server.npcs.retain(|npc| npc.is_enemy() == is_enemy);
+    assert_eq!(server.npcs.len(), 1);
+    let [x, y, z] = START;
+    let place = [x + offset[0], y + offset[1], z];
+    server.npcs[0].body.teleport(place);
+    server.blocks = (1u16..)
+        .zip(blocks)
+        .map(|(item, &(id, at, turn))| {
+            let kind = catalog::item(id).unwrap().block.as_ref().unwrap();
+            let pos = std::array::from_fn(|i| START[i] + at[i]);
+            Some(blocks::placed(kind, item, pos, turn))
+        })
+        .collect();
+    (server, client)
+}
+
+/// Runs until the NPC stops for a second. Returns its place, counted from `START`, and the
+/// greatest height on the way.
+fn walk_of_npc(server: &mut Server) -> ([f32; 3], f32) {
+    let mut highest = 0.0f32;
+    let mut still = 0;
+    let mut last = [0.0; 3];
+    for _ in 0..900 {
+        server.tick();
+        let player = server.player_mut(0).unwrap();
+        player.body.hp = 100;
+        player.body.teleport(START);
+        let pos = server.npcs[0].body.pos();
+        highest = highest.max(pos[2] - START[2]);
+        still = if super::distance_squared(pos, last) < 1e-4 {
+            still + 1
+        } else {
+            0
+        };
+        last = pos;
+        if still == 30 {
+            break;
+        }
+    }
+    (std::array::from_fn(|i| last[i] - START[i]), highest)
+}
+
+/// A hill of steps, a tall block and steps down to the player.
+const HILL: [(u16, [f32; 3], u8); 3] = [
+    (item_id::STEPS, [22.0, 0.0, 0.0], 3),
+    (item_id::TALL_BLOCK, [14.0, 0.0, 0.0], 0),
+    (item_id::STEPS, [6.0, 0.0, 0.0], 1),
+];
+
+#[test]
+fn the_companion_follows_over_steps() {
+    // It stops 7 away from the player, so the hill has to be further off.
+    let hill = HILL.map(|(id, [x, y, z], turn)| (id, [x + 8.0, y, z], turn));
+    let (mut server, _client) = with_npc(false, [40.0, 0.0], &hill);
+    let (end, highest) = walk_of_npc(&mut server);
+    assert!((39.0..42.0).contains(&highest), "{highest}");
+    assert!(end[0] < 9.0 && end[2] < 1.0, "{end:?}");
+}
+
+#[test]
+fn an_enemy_follows_over_steps() {
+    let (mut server, _client) = with_npc(true, [32.0, 0.0], &HILL);
+    let (end, highest) = walk_of_npc(&mut server);
+    assert!((39.0..42.0).contains(&highest), "{highest}");
+    assert!(end[0] < 3.0 && end[2] < 1.0, "{end:?}");
+}
+
+#[test]
+fn npcs_find_a_way_around_a_pillar() {
+    for is_enemy in [false, true] {
+        for id in [item_id::PILLAR, item_id::TALL_BLOCK] {
+            for beside in [0.0, 0.5, -1.5, 3.0] {
+                for side in [[1.0, 0.0], [0.0, 1.0], [0.8, 0.6]] {
+                    let at = |away: f32, beside: f32| {
+                        [
+                            side[0] * away - side[1] * beside,
+                            side[1] * away + side[0] * beside,
+                        ]
+                    };
+                    let [x, y] = at(15.0, beside);
+                    let blocks = [(id, [x, y, 0.0], 0)];
+                    let (mut server, _client) = with_npc(is_enemy, at(25.0, 0.0), &blocks);
+                    let (end, highest) = walk_of_npc(&mut server);
+                    let near = if is_enemy { 3.0 } else { 9.0 };
+                    assert!(
+                        end[0].hypot(end[1]) < near && highest < 1.0,
+                        "enemy {is_enemy}, {id} {beside} beside {side:?}: {end:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn the_world_starts_anew_when_the_last_player_leaves() {
     let (mut server, connector) = start(config(), map_with_block());
