@@ -11,6 +11,7 @@ mod scene;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use asciicker_engine::asset_loader::a3d_terrain::parse_terrain_section;
 use asciicker_engine::physics::environment::MapSurroundings;
@@ -22,6 +23,7 @@ use asciicker_sim::movement::spherical::Sphere;
 use asciicker_sim::movement::{
     Block, Mount, MoveInput, MoveState, STEP_US, StepResult, StepWorld, Surroundings, step,
 };
+use asciicker_sim::server::testing::Recorded;
 
 /// The clock of the originals when they recorded the movements.
 const START_US: u64 = 1_000_000;
@@ -91,7 +93,7 @@ impl Movement {
     /// Do all steps and tell `seen` the state after each, which it may change.
     fn run(
         &self,
-        map: &MapSurroundings,
+        map: &dyn Surroundings,
         sphere: Option<&Sphere>,
         mut seen: impl FnMut(usize, &mut MoveState, &StepResult),
     ) {
@@ -151,18 +153,41 @@ impl Recording {
     }
 }
 
-/// Steps of the CP437 runtime that the port does differently on purpose, with the values that
-/// differ. The movement goes on from what was recorded, so that everything else is compared.
-const DEVIATIONS: &[(&str, usize, &[&str])] = &[
-    // C++ steps up the side of two blocks on each other, onto the covered top of the lower one,
-    (
-        "tower",
-        8,
-        &["z", "speed z", "contact", "support", "support z"],
-    ),
-    // and from there onto the upper one, which throws the character up.
-    ("tower", 9, &["speed z", "slope"]),
+/// Steps that the port does differently on purpose, with the values that differ. The movement goes
+/// on from what was recorded, so that everything else is compared.
+type Deviations = [(&'static str, usize, &'static [&'static str])];
+
+/// C++ steps up the side of two blocks on each other, onto the covered top of the lower one.
+const COVERED_TOP: (&str, usize, &[&str]) = (
+    "tower",
+    8,
+    &["z", "speed z", "contact", "support", "support z"],
+);
+
+/// C++ throws those up who step onto a mesh, a block or a rise of the ground.
+const LAUNCH: &[&str] = &["speed z", "slope"];
+
+const DEVIATIONS: &Deviations = &[
+    COVERED_TOP,
+    ("tower", 9, LAUNCH),
+    ("stairs_up", 65, LAUNCH),
+    ("stairs_wolf", 50, LAUNCH),
+    ("inside_block", 32, LAUNCH),
+    ("wade", 78, LAUNCH),
+    ("wade", 79, LAUNCH),
+    ("walk", 87, LAUNCH),
+    ("walk", 144, LAUNCH),
+    ("wall", 102, LAUNCH),
+    ("wall", 117, LAUNCH),
+    ("wall", 118, LAUNCH),
+    ("wall", 119, LAUNCH),
+    ("wall", 120, LAUNCH),
+    ("pushed", 63, LAUNCH),
 ];
+
+/// In how many steps C++ holds somebody who pushes, and the port does not. Only the place is
+/// compared in these steps. The movement goes on from what was recorded.
+const STUCK: &[(&str, usize)] = &[("slope", 121), ("tall_block", 23), ("wolf_on_blocks", 79)];
 
 /// The state in a line of `cp437_step`.
 fn recorded_state(values: &[f64]) -> MoveState {
@@ -176,16 +201,19 @@ fn recorded_state(values: &[f64]) -> MoveState {
         slope: value(9),
         contact: value(10),
         material: values[11] as i32,
+        held: 0,
         impulse: [12, 13].map(value),
         sphere: None,
     }
 }
 
-/// Repeat the movements and compare what `describe` makes of the states with the `trace`.
+/// Repeat the movements and compare what `describe` makes of the states with the `trace`, but for
+/// the given deviations and the number of steps in which C++ holds somebody.
 fn compare<'a>(
     movements: &[Movement],
-    map: &MapSurroundings,
+    map: &dyn Surroundings,
     sphere: Option<&Sphere>,
+    (deviations, held_steps): (&Deviations, &[(&str, usize)]),
     mut trace: impl Iterator<Item = &'a str>,
     describe: impl Fn(&Movement, &MoveState, &StepResult) -> Vec<(&'static str, f64)>,
 ) {
@@ -194,6 +222,8 @@ fn compare<'a>(
     let mut total = 0;
     for movement in movements {
         let mut failed = false;
+        let (mut held, mut stuck) = (0, 0);
+        let mut last = movement.start[..2].to_vec();
         movement.run(map, sphere, |steps, state, result| {
             let line = trace.next().expect("the trace ends early");
             let fields: Vec<&str> = line.split_whitespace().collect();
@@ -207,13 +237,24 @@ fn compare<'a>(
             let off = actual.iter().copied().zip(&expected).filter(is_off);
             let off: Vec<&str> = off.map(|((name, _), _)| name).collect();
             let is_here = |(name, step, _): &&(&str, usize, &[&str])| {
-                sphere.is_none() && *name == movement.name && *step == steps
+                *name == movement.name && *step == steps
             };
-            if let Some((name, _, values)) = DEVIATIONS.iter().find(is_here) {
+            if let Some((name, _, values)) = deviations.iter().find(is_here) {
                 assert_eq!(off, *values, "{name} {steps}");
                 *state = recorded_state(&expected);
                 return;
             }
+            let has_stayed = (0..2).all(|i| (expected[i] - last[i] as f64).abs() < 0.001);
+            last = expected[..2].iter().map(|v| *v as f32).collect();
+            if !off.is_empty() && has_stayed && held > 0 {
+                stuck += 1;
+                *state = MoveState {
+                    held,
+                    ..recorded_state(&expected)
+                };
+                return;
+            }
+            held = state.held;
             let mut values = actual.iter().zip(&expected);
             exact += values.clone().all(|((_, a), e)| *a as f32 == *e as f32) as usize;
             let off = values.find(|((_, a), e)| (a - *e).abs() > 0.001);
@@ -227,6 +268,9 @@ fn compare<'a>(
                 ));
             }
         });
+        let expected = held_steps.iter().find(|(name, _)| *name == movement.name);
+        let expected = expected.map_or(0, |(_, steps)| *steps);
+        assert_eq!(stuck, expected, "steps of {}", movement.name);
     }
     assert!(trace.next().is_none(), "the trace goes on");
     println!("{exact} of {total} steps are the same to the last bit");
@@ -246,43 +290,56 @@ fn steps_match_the_server_of_the_cp437_runtime() {
     if scene::lacks_meshes(&world) {
         return;
     }
-    let map = MapSurroundings::new(
+    let map = Arc::new(MapSurroundings::new(
         world.resource::<RuntimeTerrain>(),
         world.resource::<RuntimeWorld>(),
         world.resource::<MeshRegistry>(),
-    );
+    ));
     let recording = Recording::load("cp437_step");
     let movements = recording.movements(&map);
+    let describe = |_: &Movement, state: &MoveState, result: &StepResult| {
+        let support = result.support;
+        vec![
+            ("x", state.pos[0] as f64),
+            ("y", state.pos[1] as f64),
+            ("z", state.pos[2] as f64),
+            ("speed x", state.vel[0] as f64),
+            ("speed y", state.vel[1] as f64),
+            ("speed z", state.vel[2] as f64),
+            ("yaw", state.yaw as f64),
+            ("facing", state.facing as f64),
+            ("walk counter", state.walk as f64),
+            ("slope", state.slope as f64),
+            ("contact", state.contact as f64),
+            ("material", state.material as f64),
+            ("impulse x", state.impulse[0] as f64),
+            ("impulse y", state.impulse[1] as f64),
+            ("grounded", result.grounded as i32 as f64),
+            ("landed", result.landed as i32 as f64),
+            ("speed", result.speed as f64),
+            ("depth", result.depth as f64),
+            ("support", support.map_or(0, |s| s.source as i32) as f64),
+            ("support z", support.map_or(0.0, |s| s.z) as f64),
+        ]
+    };
+    let deviations = (DEVIATIONS, STUCK);
     compare(
         &movements,
-        &map,
+        &*map,
         None,
+        deviations,
         recording.lines(),
-        |_, state, result| {
-            let support = result.support;
-            vec![
-                ("x", state.pos[0] as f64),
-                ("y", state.pos[1] as f64),
-                ("z", state.pos[2] as f64),
-                ("speed x", state.vel[0] as f64),
-                ("speed y", state.vel[1] as f64),
-                ("speed z", state.vel[2] as f64),
-                ("yaw", state.yaw as f64),
-                ("facing", state.facing as f64),
-                ("walk counter", state.walk as f64),
-                ("slope", state.slope as f64),
-                ("contact", state.contact as f64),
-                ("material", state.material as f64),
-                ("impulse x", state.impulse[0] as f64),
-                ("impulse y", state.impulse[1] as f64),
-                ("grounded", result.grounded as i32 as f64),
-                ("landed", result.landed as i32 as f64),
-                ("speed", result.speed as f64),
-                ("depth", result.depth as f64),
-                ("support", support.map_or(0, |s| s.source as i32) as f64),
-                ("support z", support.map_or(0.0, |s| s.z) as f64),
-            ]
-        },
+        describe,
+    );
+    // Everything else is the same if the port has the faults of C++ too.
+    let deviations = ([COVERED_TOP].as_slice(), [].as_slice());
+    compare(
+        &movements,
+        &Recorded(map),
+        None,
+        deviations,
+        recording.lines(),
+        describe,
     );
 }
 
@@ -336,5 +393,12 @@ fn steps_on_a_sphere_match_the_server_of_numabe() {
             ),
         ]
     };
-    compare(&movements, &map, Some(&sphere), lines, describe);
+    compare(
+        &movements,
+        &map,
+        Some(&sphere),
+        ([].as_slice(), &[]),
+        lines,
+        describe,
+    );
 }

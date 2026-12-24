@@ -14,6 +14,8 @@ const HOVER: f32 = 0.25;
 const JUMP_SPEED: f32 = 10.0;
 const MAX_RISE: f32 = 20.0;
 const MAX_CONTACT: f32 = 5.0;
+/// Those who push and do not move for so many steps slide along whatever they touch.
+const PATIENCE: u32 = 2;
 /// Bees do not rise further than this above everything around them.
 const BEE_CEILING: f32 = 100.0;
 const MAX_BOUNCES: usize = 10;
@@ -37,6 +39,7 @@ pub fn step(
 
     let (radius, height) = (radius(mount), height(mount));
     let is_bee = mount == Mount::Bee;
+    let has_faults = world.map.has_faults_of_cpp();
     let is_moving = accelerate(&mut next, input).is_some();
     limit_speed(&mut next, input, mount, world.water, |state, speed| {
         state.advance_walk(if is_bee { 24.0 } else { 64.0 } * speed);
@@ -44,11 +47,19 @@ pub fn step(
     rise_or_sink(&mut next, input, mount, world);
 
     let soup = collect(world, next.pos, next.vel, radius, height);
-    let sweep = sweep(prev, &next, input, mount, &soup);
+    let mut sweep = sweep(prev, &next, input, mount, &soup, false);
+    let has_moved = |pos: [f32; 3]| (0..2).any(|i| (pos[i] - prev.pos[i]).abs() > 0.001);
+    let is_stuck = is_moving && prev.held >= PATIENCE && !has_moved(sweep.pos);
+    if is_stuck {
+        // In C++ this goes on for ever.
+        let sliding = self::sweep(prev, &next, input, mount, &soup, true);
+        if has_moved(sliding.pos) {
+            sweep = sliding;
+        }
+    }
     let mut ground = sweep.ground;
-    // C++ makes speed of the step onto a block, which throws the character up.
-    let lift = sweep.lift.filter(|(_, support)| support.block.is_some());
-    let lift = lift.map_or(0.0, |(lift, _)| lift);
+    // C++ makes speed of this too, which throws the character up.
+    let lift = if has_faults { 0.0 } else { sweep.lift };
     next.vel = [
         (sweep.pos[0] - next.pos[0]) / (XY_SPEED * STEP_FRAMES),
         (sweep.pos[1] - next.pos[1]) / (XY_SPEED * STEP_FRAMES),
@@ -114,6 +125,13 @@ pub fn step(
         });
     }
 
+    if !has_moved(next.pos) {
+        let is_held = is_moving && !has_faults && (next.pos[2] - prev.pos[2]).abs() < 0.5;
+        next.held = if is_held { prev.held + 1 } else { 0 };
+    } else if !is_stuck {
+        next.held = 0;
+    }
+
     let depth = depth(next.pos[2], world.water, height);
     if depth > 0.1 {
         next.material = MATERIAL_WATER;
@@ -163,7 +181,13 @@ pub(super) fn accelerate(state: &mut MoveState, input: &MoveInput) -> Option<[f3
     let length = (x * x + y * y).sqrt();
     let [dx, dy] = world_direction([x / length, y / length], state.yaw);
     state.facing = turn_towards(state.facing, dx, dy);
-    let uphill = state.slope.cos();
+    // In C++ the least speed upwards of those who stand still counts as a wall that they climb,
+    // and there they never speed up.
+    let uphill = if state.held >= PATIENCE {
+        1.0
+    } else {
+        state.slope.cos()
+    };
     state.vel[0] += STEP_FRAMES * dx * uphill;
     state.vel[1] += STEP_FRAMES * dy * uphill;
     Some([dx, dy])
@@ -298,8 +322,8 @@ fn support_at(soup: &Soup, [x, y, z]: [f32; 3], reach: f32) -> Option<Support> {
 /// Where a sweep ended.
 struct Sweep {
     pos: [f32; 3],
-    /// How much of the way up was a step onto something low, and what that is.
-    lift: Option<(f32, Support)>,
+    /// How much of the way up was a step onto something low.
+    lift: f32,
     /// How level the most level surface was that the character touched, 0 for none.
     ground: f32,
     /// What the character touched most often.
@@ -313,6 +337,7 @@ fn sweep(
     input: &MoveInput,
     mount: Mount,
     soup: &Soup,
+    may_slide: bool,
 ) -> Sweep {
     let half_height = height(mount) * 0.5;
     let (mul_xy, mul_z) = (soup.mul_xy, soup.mul_z);
@@ -327,7 +352,7 @@ fn sweep(
         XY_SPEED * next.vel[1] * STEP_FRAMES * mul_xy,
         next.vel[2] * STEP_FRAMES * mul_z,
     ];
-    let mut lift = None;
+    let mut lift = 0.0;
     let mut ground = 0.0f32;
     let mut touched = [0; 6];
     let mut may_step_up = !input.jump && !input.fly && mount != Mount::Bee && prev.is_grounded();
@@ -337,7 +362,7 @@ fn sweep(
         if is_still && motion[2].abs() <= 0.001 {
             break;
         }
-        let Some(hit) = first_hit(soup, &center, &motion) else {
+        let Some(hit) = first_hit(soup, &center, &motion, may_slide) else {
             center = std::array::from_fn(|i| center[i] + motion[i]);
             break;
         };
@@ -367,7 +392,7 @@ fn sweep(
             let z = center[2] / mul_z - half_height;
             if let Some(support) = step.filter(|step| step.z + HOVER > z + 0.05) {
                 let top = support.z + HOVER;
-                lift = Some((top - z, support));
+                lift = top - z;
                 center[2] = (top + half_height) * mul_z;
                 motion[2] = motion[2].max(0.0);
                 ground = ground.max(1.0);

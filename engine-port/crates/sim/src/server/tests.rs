@@ -452,9 +452,9 @@ fn with_npc(is_enemy: bool, offset: [f32; 2], blocks: &[(u16, [f32; 3], u8)]) ->
     (server, client)
 }
 
-/// Runs until the NPC stops for a second. Returns its place, counted from `START`, and the
-/// greatest height on the way.
-fn walk_of_npc(server: &mut Server) -> ([f32; 3], f32) {
+/// Runs until the NPC stops for a second, or for half a minute, with the player at `goal`. Returns
+/// the place of the NPC, counted from `START` like the goal, and the greatest height on the way.
+fn walk_of_npc(server: &mut Server, goal: [f32; 2]) -> ([f32; 3], f32) {
     let mut highest = 0.0f32;
     let mut still = 0;
     let mut last = [0.0; 3];
@@ -462,7 +462,9 @@ fn walk_of_npc(server: &mut Server) -> ([f32; 3], f32) {
         server.tick();
         let player = server.player_mut(0).unwrap();
         player.body.hp = 100;
-        player.body.teleport(START);
+        player
+            .body
+            .teleport([START[0] + goal[0], START[1] + goal[1], START[2]]);
         let pos = server.npcs[0].body.pos();
         highest = highest.max(pos[2] - START[2]);
         still = if super::distance_squared(pos, last) < 1e-4 {
@@ -490,7 +492,7 @@ fn the_companion_follows_over_steps() {
     // It stops 7 away from the player, so the hill has to be further off.
     let hill = HILL.map(|(id, [x, y, z], turn)| (id, [x + 8.0, y, z], turn));
     let (mut server, _client) = with_npc(false, [40.0, 0.0], &hill);
-    let (end, highest) = walk_of_npc(&mut server);
+    let (end, highest) = walk_of_npc(&mut server, [0.0; 2]);
     assert!((39.0..42.0).contains(&highest), "{highest}");
     assert!(end[0] < 9.0 && end[2] < 1.0, "{end:?}");
 }
@@ -498,9 +500,38 @@ fn the_companion_follows_over_steps() {
 #[test]
 fn an_enemy_follows_over_steps() {
     let (mut server, _client) = with_npc(true, [32.0, 0.0], &HILL);
-    let (end, highest) = walk_of_npc(&mut server);
+    let (end, highest) = walk_of_npc(&mut server, [0.0; 2]);
     assert!((39.0..42.0).contains(&highest), "{highest}");
     assert!(end[0] < 3.0 && end[2] < 1.0, "{end:?}");
+}
+
+#[test]
+fn npcs_behind_a_wall_of_blocks_stay_on_the_ground_and_react() {
+    let wall = [-8.0, 0.0, 8.0].map(|y| (item_id::TALL_BLOCK, [15.0, y, 0.0], 0));
+    for is_enemy in [false, true] {
+        for y in [0.0, 4.0, -7.0, 11.0] {
+            let (mut server, _client) = with_npc(is_enemy, [25.0, y], &wall);
+            let near = if is_enemy { 3.0 } else { 9.0 };
+            // To the other side of the wall and back again.
+            for (goal, has_to_arrive) in [
+                ([0.0, 0.0], false),
+                ([45.0, 0.0], true),
+                ([0.0, 0.0], false),
+                ([20.0, 40.0], true),
+            ] {
+                let (end, highest) = walk_of_npc(&mut server, goal);
+                let distance = (end[0] - goal[0]).hypot(end[1] - goal[1]);
+                assert!(
+                    highest < 1.0,
+                    "enemy {is_enemy}, {y}, to {goal:?}: {highest}"
+                );
+                assert!(
+                    distance < near || !has_to_arrive,
+                    "enemy {is_enemy}, {y}, to {goal:?}: {end:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -518,7 +549,7 @@ fn npcs_find_a_way_around_a_pillar() {
                     let [x, y] = at(15.0, beside);
                     let blocks = [(id, [x, y, 0.0], 0)];
                     let (mut server, _client) = with_npc(is_enemy, at(25.0, 0.0), &blocks);
-                    let (end, highest) = walk_of_npc(&mut server);
+                    let (end, highest) = walk_of_npc(&mut server, [0.0; 2]);
                     let near = if is_enemy { 3.0 } else { 9.0 };
                     assert!(
                         end[0].hypot(end[1]) < near && highest < 1.0,

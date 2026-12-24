@@ -84,6 +84,8 @@ pub struct MoveState {
     pub contact: f32,
     /// What the character touched last: 0 to 5, 6 in water.
     pub material: i32,
+    /// For how many steps the character has pushed without getting away.
+    pub held: u32,
     /// Knockback that still has to act.
     pub impulse: [f32; 2],
     /// Where the character is on a spherical world, once it moved there.
@@ -102,6 +104,7 @@ impl MoveState {
             slope: 0.0,
             contact: GROUNDED,
             material: 0,
+            held: 0,
             impulse: [0.0; 2],
             sphere: None,
         }
@@ -176,6 +179,12 @@ pub trait Surroundings: Send + Sync {
 
     /// Raw height of the terrain without raised cells. C++ `HitTerrain` straight down.
     fn ground_below(&self, x: f64, y: f64) -> Option<f32>;
+
+    /// Whether steps onto something low throw characters up and some who push get stuck, as in
+    /// C++. Only for comparisons with recordings.
+    fn has_faults_of_cpp(&self) -> bool {
+        false
+    }
 }
 
 /// Everything about a step that is the same for all characters.

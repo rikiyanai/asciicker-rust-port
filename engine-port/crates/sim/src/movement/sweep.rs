@@ -6,6 +6,8 @@ use super::soup::{Soup, Triangle};
 type Vec3 = [f32; 3];
 
 const EPSILON: f32 = 1e-6;
+/// More than what rounding leaves of a motion along a surface.
+const MIN_PUSH: f32 = 1e-5;
 
 /// The first contact of a moving sphere.
 pub(super) struct Hit {
@@ -15,11 +17,15 @@ pub(super) struct Hit {
     pub material: i32,
 }
 
-/// What a sphere at `pos` hits first when it moves by `motion`.
-pub(super) fn first_hit(soup: &Soup, pos: &Vec3, motion: &Vec3) -> Option<Hit> {
+/// What a sphere at `pos` hits first when it moves by `motion`. If it `may_slide`, that is not
+/// what it touches already and does not push against.
+pub(super) fn first_hit(soup: &Soup, pos: &Vec3, motion: &Vec3, may_slide: bool) -> Option<Hit> {
     let swept = Swept::new(pos, motion);
     let mut first: Option<Hit> = None;
     let mut keep_first = |triangle: &Triangle, time: f32, contact: Vec3| {
+        if may_slide && time == 0.0 && dot(motion, &sub(pos, &contact)) > -MIN_PUSH {
+            return;
+        }
         if time >= 0.0 && first.as_ref().map_or(time < 2.0, |f| time < f.time) {
             first = Some(Hit {
                 time,
