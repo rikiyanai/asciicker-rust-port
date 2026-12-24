@@ -143,6 +143,9 @@ pub mod item_state {
     pub const PLACED: u16 = 0x08;
     pub const COLLIDABLE: u16 = 0x10;
     pub const EXPLICIT_PICKUP_ONLY: u16 = 0x20;
+    /// Quarter turns of a placed block that has a direction. An addition of this port, which
+    /// C++ clients ignore.
+    pub const TURN: u16 = 0xC0;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

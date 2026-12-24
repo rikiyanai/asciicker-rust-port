@@ -28,6 +28,8 @@ pub struct WorldItem {
     pub pos: [f32; 3],
     /// Stands as a solid block, instead of lying around.
     pub is_placed: bool,
+    /// Quarter turns of a block, counterclockwise.
+    pub turn: u8,
 }
 
 /// Cells around the preview that can be tapped to place the block.
@@ -58,17 +60,25 @@ pub fn show_items(
 ) {
     placed.0.clear();
     let step = (time.elapsed().as_micros() / FRAME_US) as usize;
-    for item in items.0.iter().chain(&preview.0) {
+    let lying = items.0.iter().map(|item| (item, false));
+    for (item, is_preview) in lying.chain(preview.0.iter().map(|item| (item, true))) {
         let Some(definition) = catalog::item(item.definition) else {
             continue;
         };
-        if let (Some(block), true) = (&definition.block, item.is_placed) {
+        // The preview of a cube is its picture, as in C++. Of other shapes one has to see which
+        // way they go.
+        if let Some(block) = &definition.block
+            && (item.is_placed || is_preview && block.parts.len() > 1)
+        {
             let [width, height] = [block.half_width, block.height].map(f64::from);
             let [x, y, z] = item.pos.map(f64::from);
+            let [cos, sin] = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]]
+                [usize::from(item.turn)]
+            .map(|v| v * width);
             #[rustfmt::skip]
             let tm = [
-                width, 0.0, 0.0, 0.0,
-                0.0, width, 0.0, 0.0,
+                cos, sin, 0.0, 0.0,
+                -sin, cos, 0.0, 0.0,
                 0.0, 0.0, height, 0.0,
                 x, y, z, 1.0,
             ];

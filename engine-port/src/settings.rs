@@ -30,6 +30,8 @@ pub struct Settings {
     pub mute: bool,
     pub auto_attack: bool,
     pub auto_pickup: bool,
+    /// Weapons break blocks in games of this computer.
+    pub break_blocks: bool,
     /// Texts of F5 to F8.
     pub phrases: [String; 4],
     /// Address of the last server.
@@ -51,6 +53,7 @@ impl Default for Settings {
             mute: false,
             auto_attack: true,
             auto_pickup: true,
+            break_blocks: false,
             phrases: Default::default(),
             server: String::new(),
             port: 8080,

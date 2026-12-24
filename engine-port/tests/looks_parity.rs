@@ -250,6 +250,7 @@ fn add(world: &mut World, thing: &[String]) {
             },
             pos: ground(world, &thing[1], &thing[2], &thing[3]),
             is_placed: true,
+            turn: 0,
         };
         world.resource_mut::<WorldItems>().0.push(block);
         return;

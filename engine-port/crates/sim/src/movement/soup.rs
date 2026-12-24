@@ -5,7 +5,7 @@ use super::{Block, Support, SupportSource};
 /// How far a surface may be from level to stand on: the cosine of its slope.
 const MIN_SUPPORT_NORMAL: f32 = 0.25;
 /// Boxes support characters whose center is up to this far beside them, in radii.
-const BOX_SUPPORT_MARGIN: f32 = 1.02;
+pub(super) const BOX_SUPPORT_MARGIN: f32 = 1.02;
 /// Triangles support characters up to this part of their size beyond their edges.
 const EDGE_TOLERANCE: f32 = 0.02;
 
@@ -282,20 +282,15 @@ impl Soup {
         self.triangles.push(triangle);
     }
 
-    /// Add a block, which C++ makes from the mesh `PicoCube.akm`.
+    /// Add a block. C++ makes its only box from the mesh `PicoCube.akm`.
     pub(super) fn add_block(&mut self, block: &Block, area: &Area) {
-        let scale = [block.half_extent, block.half_extent, block.height / 2.0].map(f64::from);
-        let middle = [
-            block.pos[0] as f64,
-            block.pos[1] as f64,
-            block.pos[2] as f64 + scale[2],
-        ];
-        let corner =
-            |signs: [i8; 3]| [0, 1, 2].map(|i| (scale[i] * signs[i] as f64 + middle[i]) as f32);
-        let [x0, y0, _] = corner([-1, -1, -1]);
-        let [x1, y1, _] = corner([1, 1, 1]);
-        let (min, max) = ([x0, y0], [x1, y1]);
-        if area.touches(min, max) && area.touches_circle(min, max) {
+        for [low, high] in block.boxes() {
+            let (min, max) = ([low[0], low[1]], [high[0], high[1]]);
+            if !area.touches(min, max) || !area.touches_circle(min, max) {
+                continue;
+            }
+            let corner =
+                |signs: [i8; 3]| [0, 1, 2].map(|i| if signs[i] < 0 { low[i] } else { high[i] });
             for face in CUBE {
                 let face = Face {
                     corners: face.map(corner),

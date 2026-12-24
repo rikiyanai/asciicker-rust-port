@@ -104,6 +104,8 @@ mod tests {
     use super::super::testing::Flat;
     use super::super::{Block, SupportSource};
     use super::*;
+    use crate::catalog::{self, CUBE, item_id};
+    use crate::server::blocks::placed;
 
     const GROUND: f32 = 100.0;
 
@@ -196,6 +198,8 @@ mod tests {
             pos: [0.0, 8.0, GROUND],
             half_extent: 4.0,
             height,
+            parts: CUBE,
+            turn: 0,
         };
         for (height, item) in [(16.0, Some(7)), (40.0, None)] {
             let blocks = [block(height)];
@@ -211,5 +215,95 @@ mod tests {
             let expected = if item.is_some() { height } else { 0.0 };
             assert!((highest - GROUND - expected).abs() < 1.0, "{highest}");
         }
+    }
+
+    fn standing_block(id: u16, pos: [f32; 3], turn: u8) -> Block {
+        let kind = catalog::item(id).unwrap().block.as_ref().unwrap();
+        placed(kind, id, pos, turn)
+    }
+
+    /// Walks from `start` towards `[x, y]` on the map. Returns the heights above the ground on
+    /// the way and where it ended.
+    fn walk(start: [f32; 3], [x, y]: [f32; 2], blocks: &[Block]) -> (Vec<f32>, [f32; 3]) {
+        let mut player = Actor::standing(start);
+        let input = MoveInput {
+            force: [x, y, 0.0],
+            ..Default::default()
+        };
+        let mut heights = Vec::new();
+        for _ in 0..40 {
+            player.step_player(&input, Mount::None, &world(blocks));
+            heights.push(player.state.pos[2] - GROUND);
+        }
+        (heights, player.state.pos)
+    }
+
+    #[test]
+    fn steps_lead_up_and_down_in_all_four_directions() {
+        let ahead = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+        for (turn, [x, y]) in ahead.into_iter().enumerate() {
+            let at = |distance: f32, z| [x * distance, y * distance, GROUND + z];
+            // Beyond the steps are two tall blocks to walk on.
+            let blocks = [
+                standing_block(item_id::STEPS, at(8.0, 0.0), turn as u8),
+                standing_block(item_id::TALL_BLOCK, at(16.0, 0.0), 0),
+                standing_block(item_id::TALL_BLOCK, at(24.0, 0.0), 0),
+            ];
+            // Where on their way they meet a tread makes a difference.
+            for start in (0..20).map(|i| i as f32 * 0.02) {
+                let (up, end) = walk(at(start, 0.0), [x, y], &blocks);
+                let is_step = |z: &[f32]| (-0.1..=21.0).contains(&(z[1] - z[0]));
+                assert!(up.windows(2).all(is_step), "turn {turn}: {up:?}");
+                assert!(end[2] - GROUND > 39.0, "turn {turn}: {end:?}");
+
+                let (down, end) = walk(at(20.0 - start, 40.0), [-x, -y], &blocks);
+                let is_step = |z: &[f32]| (-10.1..=0.1).contains(&(z[1] - z[0]));
+                assert!(down.windows(2).all(is_step), "turn {turn}: {down:?}");
+                assert!(end[2] - GROUND < 1.0, "turn {turn}: {end:?}");
+                assert!(end[0] * x + end[1] * y < 4.0, "turn {turn}: {end:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn steps_are_a_wall_from_behind_and_beside_the_top() {
+        let steps = [standing_block(item_id::STEPS, [0.0, 0.0, GROUND], 1)];
+        for (start, ahead) in [
+            ([10.0, 0.0], [-1.0, 0.0]),
+            ([3.5, 10.0], [0.0, -1.0]),
+            ([3.5, -10.0], [0.0, 1.0]),
+        ] {
+            let (heights, end) = walk([start[0], start[1], GROUND], ahead, &steps);
+            assert!(heights.iter().all(|z| *z < 1.0), "{start:?}: {heights:?}");
+            assert!(end[0].abs().max(end[1].abs()) > 5.0, "{start:?}: {end:?}");
+        }
+        // The lowest tread can be entered from the side.
+        let (heights, _) = walk([-3.5, 10.0, GROUND], [0.0, -1.0], &steps);
+        let highest = heights.iter().copied().fold(0.0, f32::max);
+        assert!((9.0..21.0).contains(&highest), "{heights:?}");
+    }
+
+    #[test]
+    fn a_pillar_blocks_with_its_shaft_and_not_below_its_top() {
+        let pillar = [standing_block(item_id::PILLAR, [0.0, 10.0, GROUND], 0)];
+        let (heights, end) = walk([0.0, 0.0, GROUND], [0.0, 1.0], &pillar);
+        assert!(heights.iter().all(|z| *z < 1.0), "{heights:?}");
+        assert!((7.0..8.0).contains(&end[1]), "{end:?}");
+
+        let (heights, end) = walk([2.5, 0.0, GROUND], [0.0, 1.0], &pillar);
+        assert!(heights.iter().all(|z| *z < 1.0), "{heights:?}");
+        assert!(end[1] > 12.0 && (end[0] - 2.5).abs() < 0.01, "{end:?}");
+    }
+
+    #[test]
+    fn npcs_walk_up_steps() {
+        let steps = [standing_block(item_id::STEPS, [8.0, 0.0, GROUND], 1)];
+        let mut npc = standing();
+        let mut highest = 0.0f32;
+        for _ in 0..120 {
+            npc.step_npc([1.0, 0.0], 90.0, false, Mount::None, &world(&steps));
+            highest = highest.max(npc.state.pos[2] - GROUND);
+        }
+        assert!(highest > 39.0, "{highest} at {:?}", npc.state.pos);
     }
 }

@@ -381,13 +381,68 @@ mod tests {
         assert!(ground > map.water as f64);
         assert!((map.start.pos[2] as f64 - ground).abs() < 0.01, "not on it");
         let count = |id| map.data.items.iter().filter(|i| i.definition == id).count();
-        for id in [402, 409, 410, 411, 412, 413, 417, 420, 421] {
+        for id in [402, 409, 410, 411, 412, 413, 417, 420, 421, 422, 423] {
             assert!(count(id) > 0, "no item {id}");
         }
         for item in &map.data.items {
-            if matches!(item.definition, 412 | 413 | 420 | 421) {
+            if matches!(item.definition, 412 | 413 | 420..=423) {
                 assert!((height(item.pos) - item.pos[2] as f64).abs() < 0.01);
                 assert!(item.pos[2] > map.water, "{item:?} is in the water");
+            }
+        }
+    }
+
+    /// The heights at which a line up through `[x, y]` enters and leaves a mesh or some boxes.
+    fn crossings(mesh: &AkmMesh, [x, y]: [f32; 2]) -> Vec<f32> {
+        let corner = |i: u32| {
+            let v = &mesh.vertices[i as usize];
+            [v.x, v.y, v.z]
+        };
+        let mut heights = Vec::new();
+        for face in &mesh.faces {
+            let [a, b, c] = face.indices.map(corner);
+            let side =
+                |a: [f32; 3], b: [f32; 3]| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+            let sides = [side(b, c), side(c, a), side(a, b)];
+            let is_hit = |s: f32| sides.iter().all(|v| v * s > 0.0);
+            if is_hit(1.0) || is_hit(-1.0) {
+                let area: f32 = sides.iter().sum();
+                heights.push((sides[0] * a[2] + sides[1] * b[2] + sides[2] * c[2]) / area);
+            }
+        }
+        heights.sort_by(f32::total_cmp);
+        heights
+    }
+
+    #[test]
+    fn blocks_look_like_what_is_in_the_way() {
+        for item in &catalog::ITEMS {
+            let Some(block) = &item.block else { continue };
+            let path = base_path().join(format!("assets/meshes/{}.akm", block.mesh));
+            let mesh = read_mesh(&path).expect("mesh");
+            for i in 0..1024 {
+                // Beside the diagonals of the faces.
+                let at = [i % 32, i / 32].map(|v| v as f32 / 15.0 - 1.031);
+                let at = [at[0], at[1] + 0.003];
+                let mut expected: Vec<f32> = Vec::new();
+                for [low, high] in block.parts {
+                    if (0..2).all(|i| low[i] < at[i] && at[i] < high[i]) {
+                        // A part that stands on another continues it.
+                        if expected.last() == Some(&low[2]) {
+                            expected.pop();
+                        } else {
+                            expected.push(low[2]);
+                        }
+                        expected.push(high[2]);
+                    }
+                }
+                let seen = crossings(&mesh, at);
+                let is_same = |(a, b): (&f32, &f32)| (a - b).abs() < 1e-4;
+                assert!(
+                    seen.len() == expected.len() && seen.iter().zip(&expected).all(is_same),
+                    "{} at {at:?}: {seen:?} instead of {expected:?}",
+                    item.slug
+                );
             }
         }
     }

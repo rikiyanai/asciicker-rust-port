@@ -30,7 +30,7 @@ The bindings are those of the Classic CP437 runtime, except that `R` attacks ins
 | `B` `I` | inventory |
 | `U` | use the selected item |
 | `0` `Y` | drop the selected item |
-| `P` | place the held or selected item |
+| `P` | place the held or selected item. Steps rise away from the player |
 | `[` `]` | place it lower or higher, on servers that allow to fly |
 | `K` | next skin |
 | `M` | minimap |
@@ -53,7 +53,9 @@ The bindings are those of the Classic CP437 runtime, except that `R` attacks ins
 - Press on the player: talk. Double click on the player: place the held item.
 - Upper corners: inventory and menu.
 - While a weapon is equipped, it swings by itself at anybody in reach, and items in reach are
-  picked up by themselves. Both can be turned off (`InputSettings`).
+  picked up by themselves, except blocks. Both can be turned off in the menu.
+- A sword breaks placed blocks if "BREAK BLOCKS" is on in the menu, which counts for games on this
+  computer. Servers have the option `--break-blocks`.
 
 ### Gamepad
 

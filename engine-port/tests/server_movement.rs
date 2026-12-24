@@ -17,6 +17,7 @@ use asciicker_engine::physics::environment::MapSurroundings;
 use asciicker_engine::render::assembly::MeshRegistry;
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::world::RuntimeWorld;
+use asciicker_sim::catalog::CUBE;
 use asciicker_sim::movement::spherical::Sphere;
 use asciicker_sim::movement::{
     Block, Mount, MoveInput, MoveState, STEP_US, StepResult, StepWorld, Surroundings, step,
@@ -63,6 +64,8 @@ impl Movement {
                 pos: [x + block[0], y + block[1], z + block[2]],
                 half_extent: block[3],
                 height: block[4],
+                parts: CUBE,
+                turn: 0,
             }
         });
         let parts = parts.split(',').map(|part| {

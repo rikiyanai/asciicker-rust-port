@@ -18,6 +18,7 @@ pub use ground::{material_below, standing_height};
 pub use soup::{Area, Face, Soup, TerrainPatch};
 pub use step::step;
 
+use crate::catalog::Part;
 use spherical::{Sphere, SpherePose};
 
 pub const HEIGHT_SCALE: f32 = 16.0;
@@ -140,6 +141,25 @@ pub struct Block {
     pub pos: [f32; 3],
     pub half_extent: f32,
     pub height: f32,
+    pub parts: &'static [Part],
+    /// Counterclockwise quarter turns.
+    pub turn: u8,
+}
+
+impl Block {
+    /// The lowest and the highest corner of each part.
+    pub fn boxes(&self) -> impl Iterator<Item = [[f32; 3]; 2]> {
+        let half = f64::from(self.half_extent);
+        let scale = [half, half, self.height.into()];
+        self.parts.iter().map(move |&part| {
+            let [low, high] = (0..self.turn).fold(part, |[low, high], _| {
+                [[-high[1], low[0], low[2]], [-low[1], high[0], high[2]]]
+            });
+            [low, high].map(|corner| {
+                [0, 1, 2].map(|i| (f64::from(self.pos[i]) + scale[i] * f64::from(corner[i])) as f32)
+            })
+        })
+    }
 }
 
 /// The map as characters feel it.

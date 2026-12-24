@@ -33,6 +33,7 @@ Options:
   --bind ADDRESS            address on which they listen, 127.0.0.1 admits only this
                             computer [0.0.0.0, everyone]
   --max-players N           players that host and server admit, 1-50 [5]
+  --break-blocks            swords break placed blocks on the server that this starts
   --world-geometry KIND     euclidean or spherical [euclidean]
   --renderer classic_cp437  choose characters as the C++ runtime does, not by the shape of
                             what they show
@@ -45,6 +46,7 @@ Options:
 
 Variables: ASCIICKER_CELL_PX (size of a character, 4-40, or legacy), ASCIICKER_WINDOW_SIZE (WxH),
 ASCIICKER_SKIN, ASCIICKER_SPAWN_X, _Y, _Z, _YAW, _DIR, ASCIICKER_WATER_LEVEL,
+ASCIICKER_DEBUG_FLY_MODE=1, ASCIICKER_DEBUG_BLOCK_BREAK=1 (same as --break-blocks),
 ASCIICKER_ACTIVE_MESH_ROOT, ASCIICKER_TRAIN_ROUTES, ASCIICKER_TRAIN_TIME_OFFSET_S,
 ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME, ASCIICKER_CAPTURE_FRAME (writes the window to this .png once),
 ASCIICKER_OBSERVE_RENDER_FRAMES, _INTERVAL_S, _DELAY_S,
@@ -110,6 +112,8 @@ pub struct LaunchOptions {
     pub world_geometry: WorldGeometry,
     /// Players of servers in this process may fly.
     pub fly: bool,
+    /// Weapons break blocks on servers in this process.
+    pub break_blocks: bool,
     pub start: StartOptions,
     pub mesh_root: Option<PathBuf>,
     pub train_routes: Option<PathBuf>,
@@ -139,6 +143,7 @@ impl Default for LaunchOptions {
             max_players: DEFAULT_MAX_PLAYERS,
             world_geometry: WorldGeometry::Euclidean,
             fly: false,
+            break_blocks: false,
             start: StartOptions::default(),
             mesh_root: None,
             train_routes: None,
@@ -212,6 +217,7 @@ pub fn parse(
             "--max-players" => {
                 options.max_players = number(&arg, &value()?, 1..=MAX_PLAYERS)?;
             }
+            "--break-blocks" => options.break_blocks = true,
             "--world-geometry" => {
                 options.world_geometry = match value()?.as_str() {
                     "euclidean" => WorldGeometry::Euclidean,
@@ -300,6 +306,7 @@ fn from_variables(variable: &impl Fn(&str) -> Option<String>) -> LaunchOptions {
         train_routes: variable("ASCIICKER_TRAIN_ROUTES").map(PathBuf::from),
         train_time_offset_s: number("ASCIICKER_TRAIN_TIME_OFFSET_S").unwrap_or(0.0),
         fly: flag("ASCIICKER_DEBUG_FLY_MODE"),
+        break_blocks: flag("ASCIICKER_DEBUG_BLOCK_BREAK"),
         shot_on_first_frame: flag("ASCIICKER_AUTO_SHOT_ON_FIRST_FRAME"),
         capture_frame: variable("ASCIICKER_CAPTURE_FRAME")
             .filter(|path| !path.is_empty())
@@ -436,6 +443,11 @@ mod tests {
         assert_eq!(options.window_size, [1920, 1080]);
         assert_eq!(options.start.pos, [None, Some(-3.5), None]);
         assert_eq!(options.start.water, Some(60.0));
+        assert!(!options.break_blocks);
+        for (args, value) in [("server --break-blocks", "0"), ("server", "1")] {
+            let options = run_with(args, &[("ASCIICKER_DEBUG_BLOCK_BREAK", value)]).unwrap();
+            assert!(options.break_blocks);
+        }
 
         let variables = [
             ("ASCIICKER_CELL_PX", "legacy"),

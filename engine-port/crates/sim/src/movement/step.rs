@@ -46,10 +46,18 @@ pub fn step(
     let soup = collect(world, next.pos, next.vel, radius, height);
     let sweep = sweep(prev, &next, input, mount, &soup);
     let mut ground = sweep.ground;
+    // C++ makes speed of the step onto a block, which can throw the character up. Nobody could
+    // walk up steps like that.
+    let is_step = |block: &&Block| block.parts.len() > 1;
+    let lift = sweep.lift.map_or(0.0, |(lift, support)| {
+        let mut steps = world.blocks.iter().filter(is_step);
+        let is_on_step = steps.any(|block| Some(block.item_id) == support.block);
+        if is_on_step { lift } else { 0.0 }
+    });
     next.vel = [
         (sweep.pos[0] - next.pos[0]) / (XY_SPEED * STEP_FRAMES),
         (sweep.pos[1] - next.pos[1]) / (XY_SPEED * STEP_FRAMES),
-        (sweep.pos[2] - next.pos[2]) / STEP_FRAMES,
+        (sweep.pos[2] - lift - next.pos[2]) / STEP_FRAMES,
     ];
     let [vx, vy, vz] = next.vel;
     let climb = vz.max(0.0) / HEIGHT_SCALE * 4.0;
@@ -284,6 +292,8 @@ fn support_at(soup: &Soup, [x, y, z]: [f32; 3], reach: f32) -> Option<Support> {
 /// Where a sweep ended.
 struct Sweep {
     pos: [f32; 3],
+    /// How much of the way up was a step onto something low, and what that is.
+    lift: Option<(f32, Support)>,
     /// How level the most level surface was that the character touched, 0 for none.
     ground: f32,
     /// What the character touched most often.
@@ -311,6 +321,7 @@ fn sweep(
         XY_SPEED * next.vel[1] * STEP_FRAMES * mul_xy,
         next.vel[2] * STEP_FRAMES * mul_z,
     ];
+    let mut lift = None;
     let mut ground = 0.0f32;
     let mut touched = [0; 6];
     let mut may_step_up = !input.jump && !input.fly && mount != Mount::Bee && prev.is_grounded();
@@ -348,7 +359,9 @@ fn sweep(
                 prev.pos[2] + MAX_STEP_UP,
             );
             let z = center[2] / mul_z - half_height;
-            if let Some(top) = step.map(|s| s.z + HOVER).filter(|top| *top > z + 0.05) {
+            if let Some(support) = step.filter(|step| step.z + HOVER > z + 0.05) {
+                let top = support.z + HOVER;
+                lift = Some((top - z, support));
                 center[2] = (top + half_height) * mul_z;
                 motion[2] = motion[2].max(0.0);
                 ground = ground.max(1.0);
@@ -375,6 +388,7 @@ fn sweep(
             center[1] / mul_xy,
             center[2] / mul_z - half_height,
         ],
+        lift,
         ground,
         material,
     }

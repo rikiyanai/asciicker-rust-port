@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use super::items::WorldItem;
 use super::npc::is_target;
 use super::player::{Body, Phase};
 use super::{Server, WATER, distance_squared, is_level_with};
@@ -126,6 +127,11 @@ impl Server {
             target_pos: raise(aim),
         };
         self.events.push(&ServerMessage::Swing(swing), None);
+        if self.break_blocks
+            && let Some(index) = self.block_in_reach(order.weapon, from, facing)
+        {
+            self.hit_block(index);
+        }
 
         for hit in hits {
             let distance = hit.distance_squared.sqrt();
@@ -142,6 +148,30 @@ impl Server {
                 self.damage(order.attacker, from, hit.target, distance);
             }
         }
+    }
+
+    /// The index of the nearest placed block ahead that the weapon can break.
+    fn block_in_reach(&self, weapon: Weapon, from: [f32; 3], facing: f32) -> Option<usize> {
+        let power = weapon?.break_power;
+        // As for the place of blocks, C++ takes 0 degrees for east here.
+        let (sin, cos) = (facing - 90.0).to_radians().sin_cos();
+        let distance = |item: &WorldItem| {
+            let block = item.kind.block.as_ref().filter(|_| item.is_placed)?;
+            let reach = range(weapon, false) + block.half_width;
+            let squared = distance_squared(item.pos, from);
+            let distance = squared.sqrt();
+            let ahead = (item.pos[0] - from[0]) * cos + (item.pos[1] - from[1]) * sin;
+            let is_hit = (1..=power).contains(&item.kind.break_power)
+                && is_level_with(item.pos, from, REACH_UP)
+                && squared <= reach * reach
+                && (distance <= 0.01 || ahead / distance >= 0.25);
+            is_hit.then_some(squared)
+        };
+        let blocks = self.items.iter().enumerate();
+        blocks
+            .filter_map(|(index, item)| Some((index, distance(item)?)))
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(index, _)| index)
     }
 
     fn hits(&self, order: &SwingOrder, from: [f32; 3]) -> Vec<Hit> {

@@ -693,6 +693,14 @@ fn attacks_and_picks_up_by_itself_if_wanted() {
     assert_eq!(count(Action::Attack), 4);
     assert_eq!(count(Action::PickUp(4)), 4);
     game.situation.pickups[0].explicit_only = true;
+    game.situation.pickups.push(Pickup {
+        item: 5,
+        explicit_only: false,
+    });
+    game.take();
+    game.wait(400_000);
+    assert!(game.actions.contains(&Action::PickUp(5)));
+    assert!(!game.actions.contains(&Action::PickUp(4)));
     game.take();
     game.ui.talk = true;
     game.wait(1_000_000);

@@ -9,7 +9,7 @@ use asciicker_sim::client::{self, ClientSession, News, Phase};
 use asciicker_sim::movement::Mount;
 use asciicker_sim::movement::spherical::{Sphere, SpherePose};
 use asciicker_sim::protocol::{
-    self, ItemChange, NOBODY, S3Pose, combat, item_state, life, locomotion, mount, snapshot_state,
+    self, ItemChange, NOBODY, S3Pose, combat, life, locomotion, mount, snapshot_state,
 };
 use asciicker_sim::server::blocks;
 use bevy::prelude::*;
@@ -285,17 +285,13 @@ pub(super) fn show_items(
         id: item.item_id,
         definition: item.definition,
         pos: item.pos,
-        is_placed: is_placed(item),
+        is_placed: blocks::told(item).is_some(),
+        turn: blocks::told(item).map_or(0, |block| block.turn),
     }));
     preview.0 = game
         .surroundings()
-        .and_then(|surroundings| place_for_held_block(client, surroundings));
+        .and_then(|surroundings| place_for_held_block(client, surroundings, game.lift()));
     owned.set_if_neq(OwnedItems(client.owned_items().map(owned_item).collect()));
-}
-
-fn is_placed(item: &ItemChange) -> bool {
-    let placed = item_state::PLACED | item_state::COLLIDABLE;
-    item.state_flags & placed == placed
 }
 
 fn owned_item(item: &ItemChange) -> OwnedItem {
@@ -313,27 +309,33 @@ fn owned_item(item: &ItemChange) -> OwnedItem {
 fn place_for_held_block(
     client: &ClientSession,
     surroundings: &dyn asciicker_sim::movement::Surroundings,
+    lift: f32,
 ) -> Option<WorldItem> {
     let me = client.me()?;
     let (item, block) = held_block(client)?;
     let world = client.world();
     let blocks: Vec<_> = world
         .items()
-        .filter(|item| item.owner == NOBODY && is_placed(item))
-        .filter_map(|item| {
-            let kind = catalog::item(item.definition)?.block.as_ref()?;
-            Some(blocks::placed(kind, item.item_id, item.pos))
-        })
+        .filter(|item| item.owner == NOBODY)
+        .filter_map(blocks::told)
         .collect();
     let mount = |actor: &client::Actor| Mount::from_wire(actor.state.mount);
     let (feet, facing) = (me.state.pos, me.state.dir);
-    let pos = blocks::target_position(surroundings, &blocks, block, feet, facing, mount(me));
-    let bodies = world.actors().map(|actor| (actor.state.pos, mount(actor)));
-    blocks::is_free(pos, block, &blocks, bodies).then_some(WorldItem {
+    let mut pos = blocks::target_position(surroundings, &blocks, block, feet, facing, mount(me));
+    pos[2] += lift;
+    let turn = blocks::turn(block, facing);
+    let new = blocks::placed(block, item.item_id, pos, turn);
+    // Dead creatures are not in the way, dead players are.
+    let bodies = world
+        .actors()
+        .filter(|actor| actor.state.life == life::ALIVE || world.is_player(actor.id))
+        .map(|actor| (actor.state.pos, mount(actor)));
+    blocks::is_free(&new, &blocks, bodies).then_some(WorldItem {
         id: item.item_id,
         definition: item.definition,
         pos,
         is_placed: false,
+        turn,
     })
 }
 

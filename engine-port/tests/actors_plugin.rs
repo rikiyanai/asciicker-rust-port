@@ -84,6 +84,7 @@ fn everything_an_actor_can_look_like_is_loaded() {
         definition: item_id::BLOCK,
         pos: [0.0; 3],
         is_placed: true,
+        turn: 0,
     };
     app.insert_resource(WorldItems(vec![
         block,

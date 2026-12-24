@@ -32,6 +32,9 @@ pub struct WorldItem {
     pub slot: u16,
     is_from_map: bool,
     pub is_placed: bool,
+    /// Quarter turns of a placed block, and how many more hits it stands.
+    turn: u8,
+    durability: u16,
     /// Who dropped it and when.
     dropped: Option<(u16, u32)>,
 }
@@ -70,7 +73,7 @@ impl WorldItem {
             (self.owner.is_none(), item_state::WORLD),
             (self.slot != 0, item_state::EQUIPPED),
             (self.is_from_map, item_state::MAP_AUTHORED),
-            (self.is_placed, PLACED),
+            (self.is_placed, PLACED | blocks::turn_flags(self.turn)),
         ]
         .into_iter()
         .filter_map(|(is_set, flags)| is_set.then_some(flags))
@@ -79,7 +82,7 @@ impl WorldItem {
 
     fn block(&self) -> Option<Block> {
         let kind = self.kind.block.as_ref().filter(|_| self.is_placed)?;
-        Some(blocks::placed(kind, self.id, self.pos))
+        Some(blocks::placed(kind, self.id, self.pos, self.turn))
     }
 }
 
@@ -114,6 +117,8 @@ impl Server {
                 slot: kind.slot,
                 is_from_map: true,
                 is_placed: false,
+                turn: 0,
+                durability: 0,
                 dropped: None,
             };
             self.items.push(item);
@@ -397,13 +402,15 @@ impl Server {
         let players = self.players_in_world().map(|(_, player)| &player.body);
         let npcs = self.npcs.iter().filter(|npc| npc.is_alive());
         let bodies = players.chain(npcs.map(|npc| &npc.body));
-        if !blocks::is_free(pos, kind, &placed, bodies.map(|b| (b.pos(), b.mount))) {
+        let block = blocks::placed(kind, item.id, pos, blocks::turn(kind, facing));
+        if !blocks::is_free(&block, &placed, bodies.map(|b| (b.pos(), b.mount))) {
             return;
         }
-        let block = blocks::placed(kind, item.id, pos);
         let item = WorldItem {
             is_from_map: false,
             is_placed: true,
+            turn: block.turn,
+            durability: kind.durability,
             ..item.in_world(pos)
         };
         if self.change(index, item, item_change::PLACE) {
@@ -411,6 +418,18 @@ impl Server {
                 Some(gap) => *gap = Some(block),
                 None => self.blocks.push(Some(block)),
             }
+        }
+    }
+
+    /// Wears a placed block down by a hit. It is gone after the last one.
+    pub(super) fn hit_block(&mut self, index: usize) {
+        let item = self.items[index].clone();
+        if item.durability > 1 {
+            self.items[index].durability -= 1;
+            self.announce(&item, item_change::PLACE);
+        } else if self.announce(&item, item_change::REMOVE) {
+            self.items.remove(index);
+            self.remove_block(item.id);
         }
     }
 

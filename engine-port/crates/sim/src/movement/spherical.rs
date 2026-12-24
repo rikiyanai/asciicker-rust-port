@@ -3,10 +3,12 @@
 //!
 //! The ground is the unit sphere in three dimensions, up is a fourth one. The map covers it
 //! like an azimuthal equidistant chart: straight lines through the anchor stay straight and
-//! keep their length. Only the terrain blocks the way, meshes and blocks do not.
+//! keep their length. The terrain and placed blocks are in the way, meshes are not. In C++ blocks
+//! are not either.
 
 use std::f64::consts::PI;
 
+use super::soup::BOX_SUPPORT_MARGIN;
 use super::step::{accelerate, fade_contact, limit_speed, rise_or_sink};
 use super::*;
 
@@ -224,6 +226,10 @@ pub(super) fn advance(
         let [x, y] = sphere.chart(pose.ground);
         world.map.ground_below(x, y)
     };
+    let blocks_at = |pose: &SpherePose, z| {
+        let at = sphere.chart(pose.ground).map(|v| v as f32);
+        BlocksAt::find(world.blocks, [at[0], at[1], z], mount)
+    };
 
     accelerate(state, input);
     limit_speed(state, input, mount, world.water, |_, _| {});
@@ -239,8 +245,10 @@ pub(super) fn advance(
         let direction = std::array::from_fn(|i| (vx * pose.east[i] + vy * north[i]) / speed);
         let angle = speed * XY_SPEED as f64 * STEP_FRAMES as f64 / sphere.radius();
         let goal = pose.moved(direction, angle);
-        is_blocked = prev.is_grounded()
+        let is_too_high = prev.is_grounded()
             && ground_at(&goal).is_some_and(|ground| ground - prev.pos[2] > HEIGHT_SCALE);
+        is_blocked = is_too_high
+            || blocks_at(&goal, prev.pos[2]).is_wall && !blocks_at(&pose, prev.pos[2]).is_wall;
         if !is_blocked {
             pose = goal.straightened();
         }
@@ -248,7 +256,12 @@ pub(super) fn advance(
 
     let mut z = prev.pos[2] + STEP_FRAMES * state.vel[2];
     let mut contact = 0.0;
-    if let Some(ground) = ground_at(&pose).filter(|ground| z <= *ground) {
+    let mut support = None;
+    let block = blocks_at(&pose, prev.pos[2]).support;
+    let tops = [ground_at(&pose), block.map(|block| block.z)];
+    let ground = tops.into_iter().flatten().reduce(f32::max);
+    if let Some(ground) = ground.filter(|ground| z <= *ground) {
+        support = block.filter(|block| block.z == ground);
         z = ground;
         state.vel[2] = state.vel[2].max(0.0);
         contact = 1.0;
@@ -282,7 +295,41 @@ pub(super) fn advance(
         landed,
         speed,
         depth,
-        support: None,
+        support,
+    }
+}
+
+/// What placed blocks are to somebody at a place of the map.
+#[derive(Default)]
+struct BlocksAt {
+    /// The highest top that can be stepped on.
+    support: Option<Support>,
+    is_wall: bool,
+}
+
+impl BlocksAt {
+    fn find(blocks: &[Block], [x, y, z]: [f32; 3], mount: Mount) -> Self {
+        let margin = radius(mount) * BOX_SUPPORT_MARGIN;
+        let mut found = Self::default();
+        for block in blocks {
+            for [low, high] in block.boxes() {
+                let is_near = |v: f32, i: usize| v >= low[i] - margin && v <= high[i] + margin;
+                if !is_near(x, 0) || !is_near(y, 1) {
+                    continue;
+                }
+                let top = high[2];
+                if top > z + HEIGHT_SCALE {
+                    found.is_wall |= low[2] < z + height(mount);
+                } else if found.support.is_none_or(|best| top > best.z) {
+                    found.support = Some(Support {
+                        source: SupportSource::Block,
+                        z: top,
+                        block: Some(block.item_id),
+                    });
+                }
+            }
+        }
+        found
     }
 }
 
@@ -303,6 +350,8 @@ fn normalized(v: Vec3) -> Vec3 {
 mod tests {
     use super::testing::Flat;
     use super::*;
+    use crate::catalog::{self, item_id};
+    use crate::server::blocks::placed;
 
     const WATER: f32 = 55.0;
 
@@ -366,5 +415,43 @@ mod tests {
         }
         assert!(nearest < 1.0, "came back only to {nearest}");
         assert_eq!(state.pos[2], 80.0);
+    }
+
+    #[test]
+    fn blocks_are_solid() {
+        let sphere = island();
+        let highest = |id, turn| {
+            let kind = catalog::item(id).unwrap().block.as_ref().unwrap();
+            let blocks = [placed(kind, id, [2.0, 12.0, 80.0], turn)];
+            let world = StepWorld {
+                map: &Flat(80),
+                blocks: &blocks,
+                sphere: Some(&sphere),
+                water: WATER,
+                time_us: 0,
+            };
+            let input = MoveInput {
+                force: [0.0, 1.0, 0.0],
+                ..Default::default()
+            };
+            let mut state = MoveState::standing([2.0, 2.0, 80.0]);
+            let mut highest = 0.0f32;
+            for _ in 0..60 {
+                state = step(&state, &input, Mount::None, &world).0;
+                highest = highest.max(state.pos[2] - 80.0);
+            }
+            (highest, state.pos[1])
+        };
+        assert_eq!(highest(item_id::BLOCK, 0).0, 16.0);
+        assert_eq!(highest(item_id::STEPS, 2).0, 40.0);
+        for (id, turn, edge) in [
+            (item_id::TALL_BLOCK, 0, 8.0),
+            (item_id::STEPS, 0, 8.0),
+            (item_id::PILLAR, 0, 11.0),
+        ] {
+            let (highest, end) = highest(id, turn);
+            assert_eq!(highest, 0.0);
+            assert!((edge - 3.0..edge).contains(&end), "{id}: {end}");
+        }
     }
 }

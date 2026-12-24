@@ -88,6 +88,8 @@ struct Running {
     news: Vec<News>,
     /// Raw height added to blocks that are placed.
     lift: f32,
+    /// Whether the server is known to follow that.
+    may_lift: bool,
     /// Blood was painted on the terrain.
     is_stained: bool,
     /// When the player last wanted to jump, since the start of the program.
@@ -97,6 +99,12 @@ struct Running {
 impl Game {
     pub fn client(&self) -> Option<&ClientSession> {
         self.0.as_ref().map(|running| &running.client)
+    }
+
+    /// How much higher than it fits a block is placed, if the server allows that.
+    fn lift(&self) -> f32 {
+        let running = self.0.as_ref().filter(|running| running.may_lift);
+        running.map_or(0.0, |running| running.lift)
     }
 
     /// The land as characters feel it.
@@ -158,6 +166,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
     match wishes.open(&map, &surroundings) {
         Ok((server, client)) => {
             game.0 = Some(Running {
+                may_lift: server.is_some() && wishes.options.fly,
                 server: server.map(SyncCell::new),
                 client,
                 surroundings,
@@ -231,12 +240,19 @@ fn connect_to(address: ServerAddress) -> Connect {
     Box::new(move || Box::new(WsClient::connect(&address)))
 }
 
-fn update(mut game: ResMut<Game>, time: Res<Time<Real>>) {
+fn update(
+    mut game: ResMut<Game>,
+    time: Res<Time<Real>>,
+    settings: Res<Settings>,
+    options: Res<LaunchOptions>,
+) {
     let Some(running) = &mut game.0 else {
         return;
     };
     if let Some(server) = &mut running.server {
-        server.get().update(time.delta());
+        let server = server.get();
+        server.break_blocks = settings.break_blocks || options.break_blocks;
+        server.update(time.delta());
     }
     running.client.update(time.elapsed().as_micros() as u64);
     running.news = running.client.take_news();
