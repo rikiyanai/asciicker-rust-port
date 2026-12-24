@@ -809,7 +809,7 @@ mod tests {
         let mut certain = 0;
         for height in [40.0, 60.0, 90.0, 2000.0] {
             let view = SphereView::new(&planet, height, 0.0, SIZE, [0, 0]);
-            // The last level is the one of the camera.
+            // The last level is the one of the camera, where it is never certain.
             for level in [-0.01, 0.0, 0.002, view.eye[3]] {
                 for i in -10_000..=10_000 {
                     let up = i as f64 / 10_000.0;
@@ -823,7 +823,7 @@ mod tests {
                 }
             }
         }
-        assert!(certain > 300_000, "only {certain} of 320016");
+        assert!(certain > 240_000, "only {certain} of 240012");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use crate::asset_loader::akm_mesh::AkmMesh;
+use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex};
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::render::camera::GameCamera;
 use crate::render::math::cull_flags;
@@ -206,27 +206,79 @@ impl<'a> MeshProjection<'a> {
         }
     }
 
-    /// `None` if the vertex is behind a perspective camera.
+    /// Put the vertices on the screen, those behind a perspective camera as `None`.
     #[inline(always)]
-    fn project(&self, [x, y, z]: [f32; 3]) -> Option<[i32; 4]> {
-        let model = [x, y, z, 1.0];
-        let [mut sx, mut sy, depth] = transform(&self.view_instance_tm, model);
-        if self.camera.perspective {
-            let [x, y, z] = transform(self.instance_tm, model);
-            let hc = HEIGHT_CELLS as f32;
-            let dist = self
-                .camera
-                .view_distance([(x * hc) as f64, (y * hc) as f64, z as f64]);
-            if dist <= 0.0 {
-                return None;
+    fn place(&self, vertices: &[AkmVertex], corners: &mut [Corner]) {
+        // Loops over plain arrays use the vector instructions.
+        const BLOCK: usize = 32;
+        let hc = HEIGHT_CELLS as f32;
+        let [ox, oy] = self.camera.view_ofs;
+        for (vertices, corners) in vertices.chunks(BLOCK).zip(corners.chunks_mut(BLOCK)) {
+            let (mut x, mut y, mut z) = ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
+            for (i, vertex) in vertices.iter().enumerate() {
+                (x[i], y[i], z[i]) = (vertex.x, vertex.y, vertex.z);
             }
-            let scale = 1.0 / dist;
-            let [ox, oy] = self.camera.view_ofs;
-            sx = (sx - ox) * scale + ox;
-            sy = (sy - oy) * scale + oy;
+            let mut at = [[0; BLOCK]; 4];
+            let mut distances = [1.0; BLOCK];
+            for (i, ((&x, &y), &z)) in x.iter().zip(&y).zip(&z).enumerate() {
+                let model = [x, y, z, 1.0];
+                let [mut sx, mut sy, depth] = transform(&self.view_instance_tm, model);
+                if self.camera.perspective {
+                    let [x, y, z] = transform(self.instance_tm, model);
+                    let render = [(x * hc) as f64, (y * hc) as f64, z as f64];
+                    distances[i] = self.camera.view_distance(render);
+                    let scale = 1.0 / distances[i];
+                    sx = (sx - ox) * scale + ox;
+                    sy = (sy - oy) * scale + oy;
+                }
+                let [x, y, z] = [sx, sy, depth].map(|v| (v + 0.5).floor() as i32);
+                (at[0][i], at[1][i], at[2][i]) = (x, y, z);
+                at[3][i] = cull_flags(x, y, self.size[0], self.size[1]);
+            }
+            for (i, corner) in corners.iter_mut().enumerate() {
+                let is_behind = distances[i] <= 0.0;
+                *corner = (!is_behind).then(|| [at[0][i], at[1][i], at[2][i], at[3][i]]);
+            }
         }
-        let [x, y, z] = [sx, sy, depth].map(|v| (v + 0.5).floor() as i32);
-        Some([x, y, z, cull_flags(x, y, self.size[0], self.size[1])])
+    }
+
+    /// Add the faces that can be seen. Those with a vertex behind the camera are dropped.
+    #[inline(always)]
+    fn add_faces(
+        &self,
+        mesh: &AkmMesh,
+        faces: Range<usize>,
+        corners: &[Corner],
+        reflection: bool,
+        shapes: &mut ShapeList,
+    ) {
+        for face in &mesh.faces[faces] {
+            let [Some(a), Some(b), Some(c)] = face.indices.map(|i| corner(corners, i)) else {
+                continue;
+            };
+            let order = if reflection {
+                [&c, &b, &a]
+            } else {
+                [&a, &b, &c]
+            };
+            if a[3] & b[3] & c[3] != 0 || !is_drawn(order, face.freestyle) {
+                continue;
+            }
+            let model = face.indices.map(|i| &mesh.vertices[i as usize]);
+            let diffuse = compute_face_diffuse(
+                model.map(|v| [v.x, v.y, v.z]),
+                self.instance_tm,
+                self.camera,
+            );
+            shapes.push(
+                [a, b, c],
+                Shape::Face {
+                    colors: model.map(|v| [v.r, v.g, v.b]),
+                    diffuse,
+                    double_sided: face.freestyle,
+                },
+            );
+        }
     }
 }
 
@@ -287,62 +339,128 @@ impl ShapeList {
     }
 }
 
+/// A vertex on the screen, unless it is behind the camera.
+type Corner = Option<[i32; 4]>;
+
+#[inline(always)]
+fn corner(corners: &[Corner], index: u32) -> Corner {
+    corners.get(index as usize).copied().flatten()
+}
+
+/// Vertices or faces that a thread projects at once.
+const PART: usize = 2048;
+
 /// The faces and edges of a mesh instance that can be seen.
 #[derive(Default)]
 pub(super) struct ProjectedMesh {
-    vertices: Vec<Option<[i32; 4]>>,
-    pub shapes: ShapeList,
+    corners: Vec<Corner>,
+    /// Those of `PART` faces each. The edges are in the last one.
+    parts: Vec<ShapeList>,
 }
 
 impl ProjectedMesh {
-    /// Replace the content by the shapes of `mesh`, seen with `camera`.
-    ///
-    /// Faces with a vertex behind the camera are dropped.
-    #[inline(always)]
-    pub fn project(
-        &mut self,
-        (mesh, instance_tm): MeshInstance,
-        camera: &GameCamera,
-        size: [i32; 2],
-        reflection: bool,
+    /// Replace the content by the shapes of a mesh. [`last_tasks`](Self::last_tasks) follow
+    /// when these are done.
+    pub fn first_tasks<'v, 'a>(
+        &'v mut self,
+        instance: MeshInstance<'a>,
+        tasks: &mut Vec<MeshTask<'v, 'a>>,
     ) {
-        let projection = MeshProjection::new(camera, instance_tm, size);
-        self.vertices.clear();
-        let vertices = mesh.vertices.iter();
-        let vertices = vertices.map(|v| projection.project([v.x, v.y, v.z]));
-        self.vertices.extend(vertices);
-        let vertex = |i: u32| self.vertices.get(i as usize).copied().flatten();
-
-        self.shapes.clear();
-        for face in &mesh.faces {
-            let [Some(a), Some(b), Some(c)] = face.indices.map(vertex) else {
-                continue;
-            };
-            let order = if reflection {
-                [&c, &b, &a]
-            } else {
-                [&a, &b, &c]
-            };
-            if !is_drawn(order, face.freestyle) {
-                continue;
+        let (mesh, _) = instance;
+        self.corners.resize(mesh.vertices.len(), None);
+        let parts = mesh.faces.len().div_ceil(PART).max(1);
+        self.parts.resize_with(parts, ShapeList::default);
+        if is_large(mesh) {
+            for (i, corners) in self.corners.chunks_mut(PART).enumerate() {
+                tasks.push(MeshTask::Vertices(instance, i * PART, corners));
             }
-            let model = face.indices.map(|i| &mesh.vertices[i as usize]);
-            self.shapes.push(
-                [a, b, c],
-                Shape::Face {
-                    colors: model.map(|v| [v.r, v.g, v.b]),
-                    diffuse: compute_face_diffuse(
-                        model.map(|v| [v.x, v.y, v.z]),
-                        instance_tm,
-                        camera,
-                    ),
-                    double_sided: face.freestyle,
-                },
-            );
+        } else {
+            tasks.push(MeshTask::Whole(instance, self));
         }
+    }
+
+    pub fn last_tasks<'v, 'a>(
+        &'v mut self,
+        instance: MeshInstance<'a>,
+        tasks: &mut Vec<MeshTask<'v, 'a>>,
+    ) {
+        if is_large(instance.0) {
+            for (i, shapes) in self.parts.iter_mut().enumerate() {
+                tasks.push(MeshTask::Part(instance, i, &self.corners, shapes));
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn draw_rows(
+        &self,
+        buf: &mut [Sample],
+        buf_w: i32,
+        rows: Range<i32>,
+        water: f32,
+        reflection: bool,
+        strips: &Strips,
+    ) {
+        for shapes in &self.parts {
+            shapes.draw_rows(buf, buf_w, rows.clone(), water, reflection, strips);
+        }
+    }
+}
+
+/// Whether several threads share the mesh.
+fn is_large(mesh: &AkmMesh) -> bool {
+    mesh.vertices.len().max(mesh.faces.len()) > PART
+}
+
+/// A piece of the work to project a mesh.
+pub(super) enum MeshTask<'v, 'a> {
+    Whole(MeshInstance<'a>, &'v mut ProjectedMesh),
+    /// The vertices from this one on.
+    Vertices(MeshInstance<'a>, usize, &'v mut [Corner]),
+    /// One of `ProjectedMesh::parts`.
+    Part(MeshInstance<'a>, usize, &'v [Corner], &'v mut ShapeList),
+}
+
+impl MeshTask<'_, '_> {
+    #[inline(always)]
+    pub fn run(&mut self, camera: &GameCamera, size: [i32; 2], reflection: bool) {
+        match self {
+            Self::Whole((mesh, tm), projected) => {
+                let projection = MeshProjection::new(camera, tm, size);
+                let ProjectedMesh { corners, parts } = &mut **projected;
+                projection.place(&mesh.vertices, corners);
+                add_part(&projection, mesh, 0, corners, reflection, &mut parts[0]);
+            }
+            Self::Vertices((mesh, tm), first, corners) => {
+                let projection = MeshProjection::new(camera, tm, size);
+                projection.place(&mesh.vertices[*first..], corners);
+            }
+            Self::Part((mesh, tm), part, corners, shapes) => {
+                let projection = MeshProjection::new(camera, tm, size);
+                add_part(&projection, mesh, *part, corners, reflection, shapes);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn add_part(
+    projection: &MeshProjection,
+    mesh: &AkmMesh,
+    part: usize,
+    corners: &[Corner],
+    reflection: bool,
+    shapes: &mut ShapeList,
+) {
+    let last = mesh.faces.len();
+    let faces = (part * PART).min(last)..((part + 1) * PART).min(last);
+    let is_last = faces.end == last;
+    shapes.clear();
+    projection.add_faces(mesh, faces, corners, reflection, shapes);
+    if is_last {
         for edge in &mesh.edges {
-            if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
-                self.shapes.push([a, b, b], Shape::Edge);
+            if let (Some(a), Some(b)) = (corner(corners, edge.v0), corner(corners, edge.v1)) {
+                shapes.push([a, b, b], Shape::Edge);
             }
         }
     }
@@ -371,18 +489,21 @@ pub fn render_meshes(
     let water = water_z.unwrap_or(f32::NEG_INFINITY);
     let mut projected: Vec<ProjectedMesh> = Vec::new();
     projected.resize_with(instances.len(), ProjectedMesh::default);
-    let mut tasks: Vec<_> = instances.iter().zip(&mut projected).collect();
-    par_each(&mut tasks, |(instance, mesh)| {
-        mesh.project(**instance, camera, size, reflection);
-    });
+    let rounds = [ProjectedMesh::first_tasks, ProjectedMesh::last_tasks];
+    for add_tasks in rounds {
+        let mut tasks = Vec::new();
+        for (&instance, mesh) in instances.iter().zip(&mut projected) {
+            add_tasks(mesh, instance, &mut tasks);
+        }
+        par_each(&mut tasks, |task| task.run(camera, size, reflection));
+    }
     let buf_w = size[0];
     let strips = Strips::all(buf_w);
     par_rows(buf, buf_w as usize, 16, |first_row, band| {
         let first_row = first_row as i32;
         let rows = first_row..first_row + band.len() as i32 / buf_w;
         for mesh in &projected {
-            mesh.shapes
-                .draw_rows(band, buf_w, rows.clone(), water, reflection, &strips);
+            mesh.draw_rows(band, buf_w, rows.clone(), water, reflection, &strips);
         }
     });
 }

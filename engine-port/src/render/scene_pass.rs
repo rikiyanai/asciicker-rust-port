@@ -2,7 +2,8 @@
 //! what the water mirrors.
 //!
 //! Everything is projected first. Then every band of rows is drawn from start to end, in the
-//! order of the C++ engine, so the result does not depend on the threads.
+//! order of the C++ engine, so the result does not depend on the threads. The mirrored world
+//! follows in a second round, because it is only needed where water can be seen.
 
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::material::Material;
 use crate::render::math::mat4_mul_vec4;
-use crate::render::mesh_shader::{MeshInstance, ProjectedMesh};
+use crate::render::mesh_shader::{MeshInstance, MeshTask, ProjectedMesh};
 use crate::render::parallel::{band_rows, par_each};
 use crate::render::quantize::rgb888_to_rgb555;
 use crate::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
@@ -96,12 +97,15 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    fn find_visible(&mut self, scene: &Scene<'a>) {
+    /// With `only_lines`, the meshes that have lines and nothing else.
+    fn find_visible(&mut self, scene: &Scene<'a>, only_lines: bool) {
         let planes = self.camera.planes_above_water(scene.water);
         let patches = &mut self.visible_patches;
-        scene
-            .terrain
-            .query_visible(&planes, |patch| patches.push(patch));
+        if !only_lines {
+            scene
+                .terrain
+                .query_visible(&planes, |patch| patches.push(patch));
+        }
         for instance in scene.world.query_visible(&planes) {
             if let RuntimeInstance::Mesh { mesh_id, tm, .. } = instance
                 && let Some(mesh) = scene.mesh_registry.loaded.get(mesh_id)
@@ -110,6 +114,10 @@ impl<'a> View<'a> {
             }
         }
         self.visible_meshes.extend(scene.placed);
+        if only_lines {
+            self.visible_meshes
+                .retain(|(mesh, _)| !mesh.edges.is_empty());
+        }
         self.patches
             .resize_with(self.visible_patches.len(), || None);
         if self.meshes.len() < self.visible_meshes.len() {
@@ -118,45 +126,50 @@ impl<'a> View<'a> {
         }
     }
 
-    fn projections<'v>(&'v mut self) -> impl Iterator<Item = Projection<'v, 'a>> {
+    fn project(&mut self, size: [i32; 2]) {
         let (camera, is_reflection) = (self.camera, self.is_reflection);
         let patches = self.visible_patches.chunks(PATCHES);
         let patches = patches.zip(self.patches.chunks_mut(PATCHES));
-        let meshes = self.visible_meshes.iter().zip(&mut self.meshes);
-        patches
-            .map(move |(patches, out)| Projection::Patches(camera, patches, out))
-            .chain(
-                meshes.map(move |(&mesh, out)| Projection::Mesh(camera, is_reflection, mesh, out)),
-            )
+        let mut tasks: Vec<_> = patches
+            .map(|(patches, out)| Projection::Patches(patches, out))
+            .collect();
+        let mut mesh_tasks = Vec::new();
+        for (&mesh, out) in self.visible_meshes.iter().zip(&mut self.meshes) {
+            out.first_tasks(mesh, &mut mesh_tasks);
+        }
+        tasks.extend(mesh_tasks.into_iter().map(Projection::Mesh));
+        par_each(&mut tasks, |task| run(task, camera, size, is_reflection));
+        drop(tasks);
+
+        let mut mesh_tasks = Vec::new();
+        for (&mesh, out) in self.visible_meshes.iter().zip(&mut self.meshes) {
+            out.last_tasks(mesh, &mut mesh_tasks);
+        }
+        let mut tasks: Vec<_> = mesh_tasks.into_iter().map(Projection::Mesh).collect();
+        par_each(&mut tasks, |task| run(task, camera, size, is_reflection));
     }
 }
 
 /// Something to project to the screen.
 enum Projection<'v, 'a> {
-    Patches(
-        &'a GameCamera,
-        &'v [&'a RuntimePatch],
-        &'v mut [Option<ProjectedPatch<'a>>],
-    ),
-    Mesh(
-        &'a GameCamera,
-        bool,
-        MeshInstance<'a>,
-        &'v mut ProjectedMesh,
-    ),
+    Patches(&'v [&'a RuntimePatch], &'v mut [Option<ProjectedPatch<'a>>]),
+    Mesh(MeshTask<'v, 'a>),
 }
 
 vectorized! {
-    fn project(projection: &mut Projection<'_, '_>, size: [i32; 2]) {
-        match projection {
-            Projection::Patches(camera, patches, out) => {
+    fn run(
+        task: &mut Projection<'_, '_>,
+        camera: &GameCamera,
+        size: [i32; 2],
+        is_reflection: bool,
+    ) {
+        match task {
+            Projection::Patches(patches, out) => {
                 for (&patch, out) in patches.iter().zip(out.iter_mut()) {
                     *out = ProjectedPatch::new(patch, camera, size[0], size[1]);
                 }
             }
-            Projection::Mesh(camera, is_reflection, mesh, out) => {
-                out.project(*mesh, camera, size, *is_reflection);
-            }
+            Projection::Mesh(task) => task.run(camera, size, is_reflection),
         }
     }
 }
@@ -166,6 +179,8 @@ pub struct Band<'a> {
     pub first_row: i32,
     pub samples: &'a mut [Sample],
     pub timing: SceneTiming,
+    /// Where the band shows water.
+    water: Strips,
 }
 
 impl<'a> Band<'a> {
@@ -178,6 +193,7 @@ impl<'a> Band<'a> {
                 first_row: (i * rows) as i32,
                 samples,
                 timing: SceneTiming::default(),
+                water: Strips::none(buffer.width as i32),
             })
             .collect()
     }
@@ -185,43 +201,45 @@ impl<'a> Band<'a> {
 
 /// Draw the scene on `buffer`, whatever is there. For spheres, `spherical::draw` does this.
 pub fn draw(scene: &Scene, buffer: &mut SampleBuffer, memory: &mut SceneMemory) -> SceneTiming {
-    let start = Instant::now();
     let size = [buffer.width as i32, buffer.height as i32];
     let has_water = scene.water > f32::NEG_INFINITY;
     let mirrored = has_water.then(|| scene.camera.reflected(scene.water));
-    let cameras = [Some(scene.camera), mirrored.as_ref()];
-    let mut views: Vec<View> = cameras
+    let mut bands = Band::split(buffer);
+    let (mut project, mut raster) = (Duration::ZERO, Duration::ZERO);
+    for (i, camera) in [Some(scene.camera), mirrored.as_ref()]
         .into_iter()
         .flatten()
         .enumerate()
-        .map(|(i, camera)| View {
+    {
+        let start = Instant::now();
+        let is_reflection = i == 1;
+        let mut view = View {
             camera,
-            is_reflection: i == 1,
+            is_reflection,
             visible_patches: Vec::new(),
             visible_meshes: Vec::new(),
             patches: emptied(std::mem::take(&mut memory.patches[i])),
             meshes: std::mem::take(&mut memory.meshes[i]),
-        })
-        .collect();
-    par_each(&mut views, |view| view.find_visible(scene));
-    let mut projections: Vec<_> = views.iter_mut().flat_map(View::projections).collect();
-    par_each(&mut projections, |projection| project(projection, size));
-    drop(projections);
-    let project = start.elapsed();
+        };
+        // Lines of meshes are mirrored even where there is no water.
+        let only_lines = is_reflection && bands.iter().all(|band| band.water.are_closed());
+        view.find_visible(scene, only_lines);
+        view.project(size);
+        project += start.elapsed();
 
-    let start = Instant::now();
-    let mut bands = Band::split(buffer);
-    par_each(&mut bands, |band| draw_band(scene, &views, size[0], band));
-    let timing = SceneTiming::of_bands(project, start.elapsed(), &bands);
-    for (i, view) in views.into_iter().enumerate() {
+        let start = Instant::now();
+        if !(only_lines && view.visible_meshes.is_empty()) {
+            par_each(&mut bands, |band| draw_band(scene, &view, size[0], band));
+        }
+        raster += start.elapsed();
         memory.patches[i] = emptied(view.patches);
         memory.meshes[i] = view.meshes;
     }
-    timing
+    SceneTiming::of_bands(project, raster, &bands)
 }
 
 vectorized! {
-    fn draw_band(scene: &Scene<'_>, views: &[View<'_>], buf_w: i32, band: &mut Band<'_>) {
+    fn draw_band(scene: &Scene<'_>, view: &View<'_>, buf_w: i32, band: &mut Band<'_>) {
         let rows = band.first_row..band.first_row + band.samples.len() as i32 / buf_w;
         let mut start = Instant::now();
         let mut lap = |time: &mut Duration| {
@@ -229,54 +247,49 @@ vectorized! {
             *time += now - start;
             start = now;
         };
-        band.samples.fill(Sample::clear_state());
-        lap(&mut band.timing.clear);
-
-        for view in views {
-            let strips = if view.is_reflection {
-                Strips::below(band.samples, buf_w, scene.water + HEIGHT_SCALE as f32 / 8.0)
-            } else {
-                Strips::all(buf_w)
-            };
-            for patch in view.patches.iter().flatten() {
-                if strips.touch(&patch.columns) {
-                    patch.draw_rows(
-                        band.samples,
-                        buf_w,
-                        rows.clone(),
-                        scene.water,
-                        view.is_reflection,
-                    );
-                }
-            }
-            if !view.is_reflection {
-                lap(&mut band.timing.terrain);
-            }
-            for mesh in &view.meshes[..view.visible_meshes.len()] {
-                mesh.shapes.draw_rows(
+        if !view.is_reflection {
+            band.samples.fill(Sample::clear_state());
+            lap(&mut band.timing.clear);
+        }
+        let all = Strips::all(buf_w);
+        let strips = if view.is_reflection { &band.water } else { &all };
+        for patch in view.patches.iter().flatten() {
+            if strips.touch(&patch.columns) {
+                patch.draw_rows(
                     band.samples,
                     buf_w,
                     rows.clone(),
                     scene.water,
                     view.is_reflection,
-                    &strips,
                 );
             }
-            if view.is_reflection {
-                lap(&mut band.timing.reflection);
-            } else {
-                lap(&mut band.timing.meshes);
-                if let Some(materials) = scene.materials {
-                    draw_player_shadow(
-                        band.samples,
-                        buf_w,
-                        band.first_row,
-                        scene.camera,
-                        materials,
-                    );
-                }
-                lap(&mut band.timing.shadow);
-            }
+        }
+        if !view.is_reflection {
+            lap(&mut band.timing.terrain);
+        }
+        for mesh in &view.meshes[..view.visible_meshes.len()] {
+            mesh.draw_rows(
+                band.samples,
+                buf_w,
+                rows.clone(),
+                scene.water,
+                view.is_reflection,
+                strips,
+            );
+        }
+        if view.is_reflection {
+            lap(&mut band.timing.reflection);
+            return;
+        }
+        lap(&mut band.timing.meshes);
+        if let Some(materials) = scene.materials {
+            draw_player_shadow(band.samples, buf_w, band.first_row, scene.camera, materials);
+        }
+        lap(&mut band.timing.shadow);
+        if scene.water > f32::NEG_INFINITY {
+            let shore = scene.water + HEIGHT_SCALE as f32 / 8.0;
+            band.water = Strips::below(band.samples, buf_w, shore);
+            lap(&mut band.timing.reflection);
         }
     }
 }
@@ -295,13 +308,17 @@ impl Strips {
         }
     }
 
+    pub fn none(buf_w: i32) -> Self {
+        Self {
+            open: 0,
+            ..Self::all(buf_w)
+        }
+    }
+
     /// The strips that have samples below `height`.
     #[inline(always)]
     pub fn below(samples: &[Sample], buf_w: i32, height: f32) -> Self {
-        let mut strips = Self {
-            open: 0,
-            ..Self::all(buf_w)
-        };
+        let mut strips = Self::none(buf_w);
         for row in samples.chunks_exact(buf_w as usize) {
             for (i, strip) in row.chunks(strips.width as usize).enumerate() {
                 if strips.open >> i & 1 == 0 && strip.iter().any(|s| s.height < height) {

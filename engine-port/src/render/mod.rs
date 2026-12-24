@@ -19,7 +19,7 @@ pub mod resolve_bridge;
 pub mod sample_buffer;
 pub mod scene_pass;
 pub mod shape_vector;
-mod simd;
+pub(crate) mod simd;
 pub mod spherical;
 pub mod sprite_atlas;
 pub mod sprite_blit;
