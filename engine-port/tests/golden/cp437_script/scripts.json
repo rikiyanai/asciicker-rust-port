@@ -1,0 +1,67 @@
+[
+  [
+    {"run": "const p = []; ak.getPos(p); akPrint(p, p.length)"},
+    {"run": "const p = [7, 8, 9, 10, 11]; ak.getPos(p, 1); akPrint(p); ak.getPos(p, '2'); akPrint(p)"},
+    {"run": "const p = new Float32Array(3); akPrint(ak.getPos(p), p[0], p[2])"},
+    {"run": "akPrint(ak.getDir()); akPrint(ak.getYaw(), typeof ak.getYaw())"},
+    {"run": "akPrint(ak.getName(), ak.getName().length)"},
+    {"run": "akPrint(ak.getMount(), ak.getAction(), ak.getWater())"},
+    {"run": "const l = []; ak.getLight(l); akPrint(l)"},
+    {"run": "akPrint(ak.isGrounded(), ak.isGrounded() === true)"},
+    {"run": "ak.getPos()"},
+    {"run": "akPrint(ak.getPos.length, Object.isFrozen(ak)); ak.getDir = 1; akPrint(typeof ak.getDir)"}
+  ],
+  [
+    {"run": "ak.requestMove([0.25, -1, 1]); const m = []; ak.getMoveIntent(m); akPrint(m)"},
+    {"run": "const m = []; ak.getMoveIntent(m, 2); akPrint(m)"},
+    {"run": "ak.requestMove([9, 0.1, '0.5', true], 1)"},
+    {"run": "ak.requestMove(new Float32Array(3))"},
+    {"run": "ak.requestMove([1, 2, 3]); oops"},
+    {"run": "ak.requestJump()"},
+    {"run": "ak.requestSay('hi'); ak.requestSay(12); ak.requestSay(null); ak.requestSay([1, 2])"},
+    {"run": "akPrint(ak.requestSay('x'), ak.requestJump(), ak.requestMove([0, 0, 0]))"}
+  ],
+  [
+    {"run": "this.n = 1; let a = 2; var b = 3; c = 4"},
+    {"run": "akPrint(this.n, typeof a, typeof b, typeof c, this === globalThis)"},
+    {"run": "this.add = (x) => this.n += x"},
+    {"run": "this.add(5); akPrint(this.n); return; akPrint('never')"},
+    {"run": "akPrint(1, 'two', [3, [4]], { five: 5 }, null, undefined, 0.1 + 0.2, true)"},
+    {"run": "akPrint()"},
+    {"run": "akPrint('a'); akPrint('b'); throw 'c'"},
+    {"run": "Promise.resolve('later').then((text) => akPrint(text)); akPrint('now')"}
+  ],
+  [
+    {"say": "nobody listens"},
+    {"run": "ak.onSay(function (text) { akPrint(this.n, text, text.length); return text != 'no' }); this.n = 7"},
+    {"say": "yes"},
+    {"say": "no"},
+    {"run": "ak.onSay(() => 0)"},
+    {"say": "only false blocks"},
+    {"run": "ak.onSay(() => {})"},
+    {"say": "nothing is returned"},
+    {"run": "ak.onSay(() => { ak.requestJump(); throw new RangeError('no') })"},
+    {"say": "it fails"},
+    {"run": "ak.onSay('no function')"},
+    {"say": "nobody listens again"}
+  ],
+  [
+    {"frame": true},
+    {"run": "this.n = 0; ak.onFrame(() => { ak.requestMove([++this.n, 0, 1]) })"},
+    {"frame": true},
+    {"frame": true},
+    {"run": "ak.onFrame(() => { akPrint(this.n); missing() })"},
+    {"frame": true},
+    {"run": "ak.onFrame(null)"},
+    {"frame": true}
+  ],
+  [
+    {"run": "nothing"},
+    {"run": "1 +"},
+    {"run": "null.x"},
+    {"run": "throw new Error('own')"},
+    {"run": "throw { toString: () => 'object' }"},
+    {"run": "new Array(-1)"},
+    {"run": "decodeURI('%')"}
+  ]
+]

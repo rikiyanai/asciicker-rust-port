@@ -24,7 +24,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Source contract viewers | layer contract viewer, UV/body inspector | done: 952 recorded sessions (`crates/viewer`) |
 | XP sprite editor | the Tk editor `xp_tool.py` | done: 8560 scripted steps on 214 sheets (`crates/xpedit`) |
 | Spherical world | drawing, first person | done: compared cell by cell with the CPU renderer of `numabe/engine`, corrected as `scripts/cp437_reference/record_sphere_frames.sh` says (`tests/sphere_parity.rs`); not compared: terrain drawn by the graphics card |
-| Player scripts (`ak.*`) | | in work: compared, to be merged |
+| Player scripts (`ak.*`) | | done: 53 recorded steps are equal; scripts typed by others never run |
 | Native map editor (`asciiid`) | | in work |
 | Asset generator | console wizard of `scripts/pipeline` | in work |
 | Browser client | | in work |

@@ -1,0 +1,13 @@
+[package]
+name = "asciicker-script"
+version = "0.1.0"
+edition = "2024"
+description = "Runs the JavaScript that a player types into the talk box of Asciicker"
+
+[dependencies]
+# QuickJS, compiled from C with the program. The engines in pure Rust cannot limit the memory
+# of a script, and not its time either while it runs inside a function such as `map`.
+rquickjs = "0.15"
+
+[dev-dependencies]
+serde_json = "1"

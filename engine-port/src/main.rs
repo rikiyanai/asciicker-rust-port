@@ -20,6 +20,7 @@ use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::screenshot::ScreenshotPlugin;
+use asciicker_engine::script::ScriptPlugin;
 use asciicker_engine::session::{SessionPlugin, hosting};
 use asciicker_engine::settings::{Settings, SettingsPlugin};
 use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
@@ -135,6 +136,7 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
         AsciickerAudioPlugin,
         GamePlugin,
         SessionPlugin,
+        ScriptPlugin,
         DisplayCommandsPlugin,
         ScreenshotPlugin,
         (InputPlugin, UiPlugin, settings),
