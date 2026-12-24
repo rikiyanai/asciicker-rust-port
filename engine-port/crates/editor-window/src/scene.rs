@@ -710,7 +710,7 @@ fn place(
         .iter()
         .fold(0.0, |rise: f64, h| rise.max((h - height).abs()));
     let m = &camera.inv_tm;
-    let [sx, sy] = [x, y].map(|v| f64::from(v) + 0.5);
+    let [sx, sy] = [x, y].map(|v| f64::from(v) + 1.0);
     let at = [0, 1]
         .map(|i| (m[i] * sx + m[4 + i] * sy + m[8 + i] * height + m[12 + i]) / HEIGHT_CELLS as f64);
     // Sprites are not marked in the samples, but they are above the ground.
@@ -746,12 +746,12 @@ fn camera(view: &View, size: [i32; 2], cell: [i32; 2]) -> GameCamera {
     let cells = HEIGHT_CELLS as f64;
     let mut tm = [0.0; 16];
     for (axis, count) in size.into_iter().enumerate() {
-        // Two samples for a cell, and two more at the border.
+        // Two samples for a cell, after two at the border.
         let half = f64::from(count);
         tm[axis] = from[axis] * half / cells;
         tm[4 + axis] = from[4 + axis] * half / cells;
         tm[8 + axis] = from[8 + axis] * half;
-        tm[12 + axis] = (from[12 + axis] + 1.0) * half + 1.5;
+        tm[12 + axis] = (from[12 + axis] + 1.0) * half + 2.0;
     }
     tm[10] = 1.0;
     tm[15] = 1.0;
