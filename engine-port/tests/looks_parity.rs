@@ -302,6 +302,7 @@ fn scenes_match_the_runtime() {
     if scene::lacks_meshes(&world) {
         return;
     }
+    scene::remove_items(&mut world);
     // The game asks for its own sprites by stem.
     let mut sprites = world.resource_mut::<SpriteRegistry>();
     let by_stem: HashMap<_, _> = sprites

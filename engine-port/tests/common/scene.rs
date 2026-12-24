@@ -23,6 +23,7 @@ use asciicker_engine::render::shape_vector::{
 use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::terrain::RuntimeTerrain;
+use asciicker_engine::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_engine::world::instance::RuntimeInstance;
 use bevy::prelude::*;
@@ -94,6 +95,27 @@ pub fn load_map(map: Option<&str>) -> World {
     world.init_resource::<ShapeVectorFrameStats>();
     world.insert_resource(ShapeVectorMatcher::new_default());
     world
+}
+
+/// `record.cpp` leaves the items out of the map, and with them their shadows.
+#[allow(dead_code)]
+pub fn remove_items(world: &mut World) {
+    let mut terrain = world.remove_resource::<RuntimeTerrain>().unwrap();
+    let mut runtime_world = world.remove_resource::<RuntimeWorld>().unwrap();
+    let meshes = &world.resource::<MeshRegistry>().loaded;
+    let sprites = &world.resource::<SpriteRegistry>().loaded;
+    runtime_world.instances.retain(|inst| !inst.is_item());
+    runtime_world.fit_mesh_bounds(meshes);
+    update_terrain_dark(
+        &mut terrain,
+        &runtime_world,
+        meshes,
+        sprites,
+        LIGHT_DIR,
+        || (),
+    );
+    world.insert_resource(terrain);
+    world.insert_resource(runtime_world);
 }
 
 /// Whether `assets/meshes` lacks meshes of the map. The repository tracks only some of

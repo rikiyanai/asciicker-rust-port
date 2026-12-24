@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use super::cells::UiCells;
 use super::data::SpeechFeed;
 use super::keyboard::{KeyboardLook, KeyboardPainter};
-use super::talkbox::{MAX_LEN, TalkBox, script};
+use super::talkbox::{MAX_LEN, TalkBox};
 use super::{UiSet, state};
 use crate::asset_loader::constants::{SPRITE_GLYPH_FULL_BLOCK, SPRITE_TRANSPARENT_INDEX};
 use crate::game::state::GameState;
@@ -24,9 +24,10 @@ use crate::system_sets::{CharacterSet, RenderSet};
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct SayText(pub Vec<u8>);
 
-/// A script the local player has typed, without the `\` before it. It is not said.
+/// What the local player has typed or recalled, 1 to 255 characters in CP437. The module
+/// `script` runs it or passes it on as [`SayText`].
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub struct RunScript(pub Vec<u8>);
+pub struct EnteredText(pub Vec<u8>);
 
 /// Rows between the place of a speaker and the tail of the box.
 const TAIL: i32 = 8;
@@ -39,7 +40,7 @@ const SAME_PLACE: f32 = 0.5;
 
 /// What the local player is typing.
 #[derive(Resource, Default)]
-struct OwnTalk {
+pub(crate) struct OwnTalk {
     talk: TalkBox,
     /// The cursor blinks since then.
     blink_from: Duration,
@@ -59,7 +60,7 @@ impl Plugin for TalkPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Action>()
             .add_message::<SayText>()
-            .add_message::<RunScript>()
+            .add_message::<EnteredText>()
             .init_resource::<UiState>()
             .init_resource::<UiAreas>()
             .init_resource::<OnScreenKeyboard>()
@@ -92,13 +93,12 @@ impl Plugin for TalkPlugin {
     }
 }
 
-fn talk(
+pub(crate) fn talk(
     mut actions: MessageReader<Action>,
     mut own: ResMut<OwnTalk>,
     mut ui: ResMut<UiState>,
     mut settings: ResMut<Settings>,
-    mut says: MessageWriter<SayText>,
-    mut scripts: MessageWriter<RunScript>,
+    mut entered: MessageWriter<EnteredText>,
     time: Res<Time>,
 ) {
     for action in actions.read() {
@@ -115,10 +115,8 @@ fn talk(
             }
             Action::SendTalk => {
                 let text = std::mem::take(&mut own.talk).text().to_vec();
-                if let Some(script) = script(&text) {
-                    scripts.write(RunScript(script.to_vec()));
-                } else if !text.is_empty() {
-                    says.write(SayText(text));
+                if !text.is_empty() {
+                    entered.write(EnteredText(text));
                 }
                 // The empty box starts without its cursor.
                 own.blink_from = now.saturating_sub(BLINK);
@@ -127,7 +125,7 @@ fn talk(
                 let phrase = &settings.phrases[i];
                 if !phrase.is_empty() {
                     let length = phrase.len().min(MAX_LEN);
-                    says.write(SayText(phrase.as_bytes()[..length].to_vec()));
+                    entered.write(EnteredText(phrase.as_bytes()[..length].to_vec()));
                 }
             }
             Action::StorePhrase(i) => {
@@ -282,8 +280,8 @@ mod tests {
         app.update();
     }
 
-    fn said(app: &mut App) -> Vec<Vec<u8>> {
-        let mut messages = app.world_mut().resource_mut::<Messages<SayText>>();
+    fn entered(app: &mut App) -> Vec<Vec<u8>> {
+        let mut messages = app.world_mut().resource_mut::<Messages<EnteredText>>();
         messages.drain().map(|text| text.0).collect()
     }
 
@@ -306,33 +304,22 @@ mod tests {
                 Action::SendTalk,
             ],
         );
-        assert_eq!(said(&mut app), [b"hello"]);
+        assert_eq!(entered(&mut app), [b"hello"]);
         assert!(app.world().resource::<UiState>().talk_empty);
-    }
-
-    #[test]
-    fn scripts_are_not_said() {
-        let mut app = app();
-        send(&mut app, &typed("\\ak.jump()"));
-        send(&mut app, &[Action::SendTalk]);
-        assert!(said(&mut app).is_empty());
-        let mut scripts = app.world_mut().resource_mut::<Messages<RunScript>>();
-        let scripts: Vec<_> = scripts.drain().collect();
-        assert_eq!(scripts, [RunScript(b"ak.jump()".to_vec())]);
     }
 
     #[test]
     fn phrases_are_stored_recalled_and_said() {
         let mut app = app();
         send(&mut app, &[Action::Say(1)]);
-        assert!(said(&mut app).is_empty(), "nothing is stored yet");
+        assert!(entered(&mut app).is_empty(), "nothing is stored yet");
         send(&mut app, &typed("hi"));
         send(&mut app, &[Action::StorePhrase(1), Action::Type(b'!')]);
         assert_eq!(app.world().resource::<Settings>().phrases[1], "hi");
         send(&mut app, &[Action::Say(1)]);
-        assert_eq!(said(&mut app), [b"hi"]);
+        assert_eq!(entered(&mut app), [b"hi"]);
         send(&mut app, &[Action::RecallPhrase(1), Action::SendTalk]);
-        assert_eq!(said(&mut app), [b"hi"]);
+        assert_eq!(entered(&mut app), [b"hi"]);
     }
 
     #[test]
