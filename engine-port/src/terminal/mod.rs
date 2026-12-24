@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use bevy::app::TerminalCtrlCHandlerPlugin;
 use bevy::app::{AppExit, PanicHandlerPlugin, PluginGroupBuilder, ScheduleRunnerPlugin};
-use bevy::app::{TaskPoolPlugin, TerminalCtrlCHandlerPlugin};
 use bevy::diagnostic::{DiagnosticsPlugin, FrameCountPlugin};
 use bevy::gilrs::GilrsPlugin;
 use bevy::input::{InputPlugin, InputSystems};
@@ -27,6 +27,7 @@ use crate::commands::install_dir;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
+use crate::render::parallel::task_pools;
 use crate::window::{CellLayout, DisplayCommand, resize_grid};
 use ansi::Colors;
 use input::{TerminalInput, Translator};
@@ -51,7 +52,7 @@ impl PluginGroup for HeadlessPlugins {
         let [width, height] = self.window;
         PluginGroupBuilder::start::<Self>()
             .add(PanicHandlerPlugin)
-            .add(TaskPoolPlugin::default())
+            .add(task_pools())
             .add(FrameCountPlugin)
             .add(TimePlugin)
             .add(ScheduleRunnerPlugin::run_loop(FRAME))
