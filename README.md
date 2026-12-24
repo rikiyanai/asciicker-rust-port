@@ -58,9 +58,15 @@ Windows, lets you hold several keys. Ctrl+C quits.
 
 | Key | |
 |---|---|
+| W A S D, Space | walk, jump |
+| Q, E | turn the camera |
+| R | attack; with a weapon in hand this also happens by itself |
 | F11 | full screen |
 | Ctrl + and -, or + and - of the number pad | size of the characters |
 | F10 | screenshot: `shot.xp` and `shot.json` beside `assets/` |
+
+[All controls](docs/CONTROL_REFERENCE.md). What is compared with the C++ runtime, and what is not, is in
+[docs/PARITY.md](docs/PARITY.md).
 
 Characters are 12 pixels wide unless `ASCIICKER_CELL_PX` says otherwise (4 to 40). `legacy`
 chooses the size that gives about 120x75 of them.
