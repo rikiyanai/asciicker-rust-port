@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use asciicker_sim::a3d::{Geometry, Instance, Map, TerrainPatch, VISUAL_CELLS};
-use asciicker_sim::catalog::SKINS;
 use asciicker_sim::map_data::{EnemyGenerator, PlayerStart};
+use asciicker_sim::skins::Skins;
 
 use crate::assets::Library;
 use crate::brush::Brush;
@@ -144,7 +144,7 @@ impl Editor {
             next_pin: 1,
             merging: None,
             projection: None,
-            skin: SKINS[0].profile,
+            skin: Skins::built_in().requested("").profile,
         };
         editor.document.content.palettes = images::palettes(&editor.document.library);
         editor.mesh = editor.mesh_names().into_iter().next();

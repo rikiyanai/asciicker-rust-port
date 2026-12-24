@@ -6,9 +6,10 @@ mod golden;
 #[path = "common/scene.rs"]
 mod scene;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use asciicker_engine::actors::items::{HeldPreview, WorldItem, WorldItems, show_items};
+use asciicker_engine::actors::sheets::ActorSkins;
 use asciicker_engine::actors::shots::{Shots, show_shots};
 use asciicker_engine::actors::{Actor, GameTick, Sample, show_actors};
 use asciicker_engine::asset_loader::xp_sprite::parse_xp;
@@ -21,10 +22,11 @@ use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use asciicker_engine::render::sprite_blit::{SpriteQueue, SpriteRenderEntry, is_invisible};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_sim::appearance::{
-    Appearance, ENTRY_EQUIPPED, Entry, Life, Locomotion, Look, Presentation, Sheet,
+    Appearance, ENTRY_EQUIPPED, Entry, Life, Locomotion, Look, Presentation,
 };
 use asciicker_sim::catalog::{self, item_id, kind, slot};
 use asciicker_sim::rapture::timeline;
+use asciicker_sim::skins::{Picture, Sheet, Skins};
 use bevy::prelude::*;
 use golden::{check_frame, number, read_table};
 
@@ -49,20 +51,21 @@ fn load_sprite<T>(
     cut(&parse_xp(&bytes).expect(stem))
 }
 
+/// The looks that C++ has are all drawn.
 fn atlas(sheet: &Sheet) -> SpriteAtlas {
-    let whole = |stem: &str| load_sprite(stem, SpriteAtlas::from_xp).expect(stem);
-    let base = whole(&sheet.stem());
-    match sheet {
-        Sheet::BeeSwordAttack {
-            armor,
-            helmet,
-            shield,
-        } => {
-            let attack = format!("attack-{armor}{helmet}{shield}1");
-            let swoosh = load_sprite(&attack, SpriteAtlas::from_last_layer).expect(&attack);
-            SpriteAtlas::bee_sword_attack(&base, &swoosh)
+    let recipe = sheet.recipe();
+    let Picture::File(stem) = recipe.picture else {
+        panic!("{} is not drawn", sheet.name());
+    };
+    let base = load_sprite(&stem, SpriteAtlas::from_xp).expect(&stem);
+    match recipe.swoosh {
+        Some(over) => {
+            assert!(over.is_drawn);
+            let cut = |xp: &_| SpriteAtlas::swoosh(xp, true);
+            let swoosh = load_sprite(&over.sheet, cut).expect(&over.sheet);
+            SpriteAtlas::with_swoosh(&base, over.animation, &swoosh)
         }
-        _ => base,
+        None => base,
     }
 }
 
@@ -94,7 +97,7 @@ fn describe(atlas: &SpriteAtlas) -> Vec<String> {
 /// Skin, kind, mount, rig, head, chest, weapon, shield.
 type Key = [u16; 8];
 
-fn look([skin, kind, mount, rig, head, chest, weapon, shield]: Key) -> Option<Look> {
+fn look([skin, kind, mount, rig, head, chest, weapon, shield]: Key) -> Option<Look<'static>> {
     let entry = |(slot, item): (u16, u16)| Entry {
         slot,
         item,
@@ -119,8 +122,14 @@ fn look([skin, kind, mount, rig, head, chest, weapon, shield]: Key) -> Option<Lo
             .collect(),
         ..default()
     };
-    appearance.look(kind)
+    Skins::built_in().look(&appearance, kind)
 }
+
+/// The sheet with which Wallace stands and walks.
+const WALLACE: &str = "2026-08-12-030327-wallace";
+
+/// In C++ this shows the same sheet, so he stands on after his death. The port has one for it.
+const DEATH_OF_WALLACE: Key = [102, kind::DEATH, 0, 0, 0, 0, 0, 0];
 
 #[test]
 fn every_look_matches_the_runtime() {
@@ -136,6 +145,11 @@ fn every_look_matches_the_runtime() {
         keys.insert(key);
         let look = look(key).unwrap_or_else(|| panic!("{key:?} has no look"));
         let atlas = atlas(&look.sheet);
+        if key == DEATH_OF_WALLACE {
+            assert_eq!(look.sheet.name(), "skins/wallace/death");
+            assert_eq!(atlas.anims, [5]);
+            continue;
+        }
         assert_eq!(describe(&atlas), parts[1], "{key:?}");
         let motions = [
             Locomotion::None,
@@ -156,9 +170,11 @@ fn every_look_matches_the_runtime() {
     }
     assert_eq!(keys.len(), 205);
 
-    // Everything else is unknown to the runtime too.
+    // Everything else is unknown to the runtime. The port adds gear and mounts for skins that
+    // have none there, and nothing else.
     let items = [0, 402, 409, 410, 411, 417, 999];
     let mut known = 0;
+    let mut added: BTreeMap<[u16; 3], usize> = BTreeMap::new();
     for skin in 100..=107 {
         for kind in [0, kind::IDLE_WALK, kind::ATTACK, kind::DEATH, 603] {
             for (mount, rig) in [
@@ -175,25 +191,29 @@ fn every_look_matches_the_runtime() {
                         [0, 1, 2, 3].map(|i| items[gear / items.len().pow(i) % items.len()]);
                     let key = [skin, kind, mount, rig, head, chest, weapon, shield];
                     let is_known = look(key).is_some();
-                    assert_eq!(is_known, keys.contains(&key), "{key:?}");
-                    known += usize::from(is_known);
+                    if keys.contains(&key) {
+                        assert!(is_known, "{key:?}");
+                        known += 1;
+                    } else if is_known {
+                        let is_equipped = gear != 0 || mount != 0;
+                        assert!(is_equipped && !matches!(skin, 101 | 103), "{key:?}");
+                        *added.entry([skin, kind, mount]).or_default() += 1;
+                    }
                 }
             }
         }
     }
     assert_eq!(known, 205);
+    println!("looks that C++ does not have, by skin, kind and mount: {added:#?}");
 }
 
 /// The look of the player whose death is on this sheet.
 fn wearing(sheet: &str) -> Appearance {
     let mut appearance = Appearance::default();
-    let profile = ["wallace", "grandma", "dracula", "witch"]
-        .into_iter()
-        .find(|skin| sheet.contains(skin))
-        .map_or(catalog::profile_id::ADVENTURER, |skin| {
-            catalog::requested_skin(skin).profile
-        });
-    appearance.apply_profile(catalog::profile(profile).unwrap());
+    let skins = Skins::built_in();
+    let mut names = ["wallace", "grandma", "dracula", "witch"].into_iter();
+    let name = names.find(|skin| sheet.contains(skin));
+    appearance.apply_profile(skins.requested(name.unwrap_or("adventurer")));
     if let Some(gear) = sheet.strip_prefix("plydie-") {
         let pieces = [
             (slot::ARMOR, item_id::ARMOUR),
@@ -214,8 +234,12 @@ fn wearing(sheet: &str) -> Appearance {
             }
         }
     }
-    let stem = appearance.look(kind::DEATH).expect("look").sheet.stem();
-    assert_eq!(stem, sheet);
+    let look = skins.look(&appearance, kind::DEATH).expect("look");
+    let recorded = match look.sheet.name() {
+        name if name == "skins/wallace/death" => WALLACE.to_string(),
+        name => name,
+    };
+    assert_eq!(recorded, sheet);
     appearance
 }
 
@@ -312,6 +336,12 @@ fn scenes_match_the_runtime() {
         .map(|(name, atlas)| (name.trim_end_matches(".xp").to_string(), atlas.clone()))
         .collect();
     sprites.loaded.extend(by_stem);
+    // So that the light around him can still be compared.
+    let standing = sprites.loaded[WALLACE].clone();
+    sprites
+        .loaded
+        .insert("skins/wallace/death".into(), standing);
+    world.init_resource::<ActorSkins>();
     world.init_resource::<Effects>();
     world.init_resource::<PlacedMeshes>();
     world.init_resource::<WorldItems>();

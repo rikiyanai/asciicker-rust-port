@@ -4,9 +4,10 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use crate::appearance::{Appearance, Combat, Life, Locomotion, Presentation};
-use crate::catalog::{self, kind};
+use crate::catalog::kind;
 use crate::movement::{Actor, Mount, MoveInput};
 use crate::protocol;
+use crate::skins::Skin;
 
 /// The body of a player or an NPC.
 pub struct Body {
@@ -57,13 +58,12 @@ impl Body {
         state.slope = 0.0;
     }
 
-    pub fn dress(&mut self, profile: u16, origin: LookOrigin) {
-        let profile = catalog::profile(profile).expect("the profile is in the catalog");
+    pub fn dress(&mut self, skin: &Skin, origin: LookOrigin) {
         let (source, subject, key) = match origin {
             LookOrigin::Default(key) => (1, 3, key),
-            LookOrigin::Scene(key) => (3, 4, key.unwrap_or(profile.slug)),
+            LookOrigin::Scene(key) => (3, 4, key.unwrap_or(&skin.slug)),
         };
-        self.look.apply_profile(profile);
+        self.look.apply_profile(skin);
         self.look.source_kind = source;
         self.look.projection_kind = 1;
         self.look.subject_kind = subject;

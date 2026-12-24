@@ -318,6 +318,8 @@ dependencies = [
  "data-encoding",
  "flate2",
  "js-sys",
+ "serde",
+ "serde_json",
  "sha1_smol",
  "thiserror 2.0.18",
  "wasm-bindgen",

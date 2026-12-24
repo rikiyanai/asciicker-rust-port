@@ -13,7 +13,7 @@ use asciicker_editor::window::{GlyphPanel, Request, Window};
 use asciicker_editor::workbench::{GamePanel, Workbench};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_sim::a3d::{HEIGHT_CELLS, VISUAL_CELLS};
-use asciicker_sim::catalog::SKINS;
+use asciicker_sim::skins::Skins;
 use bevy::input::ButtonState;
 use bevy::input::mouse::{MouseButton, MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::prelude::{Entity, Vec2};
@@ -93,9 +93,10 @@ impl Desk {
     pub fn new(editor: Editor, assets: &Path, pixels: [u32; 2]) -> Self {
         let mut bench = Workbench::new(editor);
         let has_sheet = |name: &String| assets.join("sprites").join(format!("{name}.xp")).is_file();
-        let skins = SKINS.iter();
-        let skins = skins.filter(|skin| skin_sheet(skin.profile).as_ref().is_some_and(has_sheet));
-        bench.skins = skins.map(|skin| (skin.alias, skin.profile)).collect();
+        let skins = Skins::built_in().choices();
+        let skins = skins.map(|(alias, skin)| (alias, skin.profile));
+        let is_there = |profile| skin_sheet(profile).as_ref().is_some_and(has_sheet);
+        bench.skins = skins.filter(|(_, profile)| is_there(*profile)).collect();
         let mut desk = Self {
             bench,
             remote: Remote::default(),

@@ -2,7 +2,6 @@
 
 use super::player::{LookOrigin, MAX_HP, Phase, Player, is_newer};
 use super::{Server, TICKS_PER_SECOND};
-use crate::catalog;
 use crate::protocol::{
     Curvature, JoinRequest, MoveInput, PlayerJoined, RefuseReason, ServerMessage, item_change,
     move_flags, name_is_valid, normalize_name,
@@ -39,8 +38,8 @@ impl Server {
             name,
             ..Player::default()
         };
-        let profile = catalog::requested_skin(&request.skin).profile;
-        player.body.dress(profile, LookOrigin::Scene(None));
+        let skin = self.config.skins.requested(&request.skin);
+        player.body.dress(skin, LookOrigin::Scene(None));
         let (pos, yaw, facing) = match &self.map.player_start {
             Some(start) => (start.pos, start.yaw, start.dir),
             None => {
@@ -192,6 +191,7 @@ impl Server {
     /// Changes to the next skin, unless the player wears or rides something.
     pub(super) fn next_skin(&mut self, slot: u16) {
         let tick = self.tick;
+        let skins = self.config.skins;
         let Some(player) = self.player_mut(slot).filter(|p| p.phase == Phase::Alive) else {
             return;
         };
@@ -202,7 +202,7 @@ impl Server {
             return;
         }
         player.last_skin_change = tick;
-        let next = catalog::next_skin(look.profile).profile;
+        let next = skins.after(look.profile);
         player.body.dress(next, LookOrigin::Scene(None));
         player.refresh_presentation(tick);
     }
@@ -225,13 +225,15 @@ impl Server {
         body.forget_swing();
         let [x, y, z] = body.pos();
         let terrain_z = self.ground(x, y, z);
+        let skins = self.config.skins;
         self.release_items(slot);
         let Some(player) = self.player_mut(slot) else {
             return;
         };
         player.terrain_z = terrain_z;
-        let profile = player.body.look.profile;
-        player.body.dress(profile, LookOrigin::Scene(None));
+        let skin = skins.profile(player.body.look.profile);
+        let skin = skin.expect("players wear skins of this server");
+        player.body.dress(skin, LookOrigin::Scene(None));
         player.body.teleport(player.spawn);
         let pos = player.spawn;
         let respawn = ServerMessage::Respawn { player: slot, pos };

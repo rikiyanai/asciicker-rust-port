@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use asciicker_sim::a3d::{HEIGHT_CELLS, Instance, VISUAL_CELLS};
-use asciicker_sim::catalog::SKINS;
 use asciicker_sim::map_data::EnemyGenerator;
+use asciicker_sim::skins::Skins;
 
 use crate::assets::{Mesh, Sprite};
 use crate::automatic::middle;
@@ -213,8 +213,9 @@ impl Editor {
                 None => Err(NEEDS_WINDOW.into()),
             },
             "QUERY_BUNDLE_SKINS" => {
-                let mut text = mcp!("bundle_skin_count={}", SKINS.len());
-                for skin in &SKINS {
+                let skins = Skins::built_in().choices();
+                let mut text = mcp!("bundle_skin_count={}", skins.clone().count());
+                for (_, skin) in skins {
                     _ = write!(text, " skin_id={}", skin.profile);
                 }
                 Ok(text)

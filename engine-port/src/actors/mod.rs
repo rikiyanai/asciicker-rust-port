@@ -4,6 +4,7 @@
 //!
 //! Positions are world units with raw heights.
 
+pub mod compose;
 pub mod items;
 pub mod sheets;
 pub mod shots;
@@ -78,6 +79,7 @@ pub fn show_actors(
     actors: Query<(&Actor, Has<LocalPlayer>)>,
     tick: Res<GameTick>,
     ui: Option<Res<UiState>>,
+    skins: Res<sheets::ActorSkins>,
     sprites: Res<SpriteRegistry>,
     mut queue: ResMut<SpriteQueue>,
     mut effects: ResMut<Effects>,
@@ -104,8 +106,8 @@ pub fn show_actors(
         if actor.presentation.kind == 0 || is_local && hides_player {
             continue;
         }
-        let look = actor.appearance.look(actor.presentation.kind);
-        let sprite_name = look.map_or(sheets::MARKER.to_string(), |l| sheets::name(&l.sheet));
+        let look = skins.0.look(&actor.appearance, actor.presentation.kind);
+        let sprite_name = look.map_or(sheets::MARKER.to_string(), |look| look.sheet.name());
         let Some(atlas) = sprites.loaded.get(&sprite_name) else {
             continue;
         };
@@ -173,13 +175,14 @@ impl Plugin for ActorsPlugin {
             .init_resource::<items::HeldPreview>()
             .init_resource::<shots::Shots>()
             .init_resource::<shots::Decals>()
-            .init_resource::<sheets::Swooshes>()
+            .init_resource::<sheets::ActorSkins>()
+            .init_resource::<sheets::Pieces>()
             .add_systems(Startup, sheets::load)
-            .add_systems(Update, (sheets::compose, shots::paint_decals))
+            .add_systems(Update, shots::paint_decals)
             .add_systems(
                 PostUpdate,
                 (
-                    follow_local_player,
+                    (follow_local_player, sheets::compose),
                     (show_actors, items::show_items, shots::show_shots)
                         .in_set(CharacterSet::SpritePush),
                 )
@@ -195,7 +198,8 @@ mod tests {
     use std::time::Duration;
 
     use asciicker_sim::appearance::Locomotion;
-    use asciicker_sim::catalog::{self, kind};
+    use asciicker_sim::catalog::kind;
+    use asciicker_sim::skins::Skins;
 
     use super::*;
     use crate::render::sprite_atlas::SpriteAtlas;
@@ -206,13 +210,12 @@ mod tests {
         let mut world = World::new();
         let mut sprites = SpriteRegistry::default();
         for name in ["plydie-0000", "player-0000", sheets::MARKER] {
-            let atlas = SpriteAtlas {
-                anims: vec![5],
-                ..SpriteAtlas::marker()
-            };
+            let mut atlas = SpriteAtlas::marker();
+            atlas.layout.anims = vec![5];
             sprites.loaded.insert(name.to_string(), atlas);
         }
         world.insert_resource(sprites);
+        world.init_resource::<sheets::ActorSkins>();
         world.init_resource::<GameTick>();
         world.init_resource::<SpriteQueue>();
         world.init_resource::<Effects>();
@@ -224,7 +227,7 @@ mod tests {
 
     fn actor(presentation_kind: u16) -> Actor {
         let mut appearance = Appearance::default();
-        appearance.apply_profile(&catalog::PROFILES[0]);
+        appearance.apply_profile(Skins::built_in().requested(""));
         Actor {
             appearance,
             presentation: Presentation {

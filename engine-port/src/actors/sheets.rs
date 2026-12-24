@@ -1,11 +1,13 @@
 //! The sprites of actors and items.
 
-use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 
-use asciicker_sim::appearance::{Appearance, ENTRY_EQUIPPED, Entry, Sheet};
-use asciicker_sim::catalog::{self, ProfileKind, item_id, kind, mount_id, slot};
+use asciicker_sim::catalog;
+use asciicker_sim::skins::{Layers, Picture, Role, Sheet, Skins, Swoosh};
 use bevy::prelude::*;
 
+use super::Actor;
+use super::compose::{Canvas, Piece};
 use crate::asset_loader::xp_sprite::XpSprite;
 use crate::render::effects::SAUCER;
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
@@ -13,58 +15,37 @@ use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 /// Shown for combinations that nobody has drawn.
 pub const MARKER: &str = "marker";
 
-/// Name of a sheet in the `SpriteRegistry`.
-pub fn name(sheet: &Sheet) -> String {
-    match sheet {
-        Sheet::BeeSwordAttack { .. } => format!("{}+swoosh", sheet.stem()),
-        _ => sheet.stem(),
+/// What the skins of the actors look like.
+#[derive(Resource, Clone, Copy)]
+pub struct ActorSkins(pub &'static Skins);
+
+impl Default for ActorSkins {
+    fn default() -> Self {
+        Self(Skins::built_in())
     }
 }
 
-/// Sheets of the attack on foot, from which `compose` makes that on a bee: name of the
-/// result, name of the bee, and the attack.
+/// What sheets are put together from.
 #[derive(Resource, Default)]
-pub struct Swooshes(Vec<(String, String, Handle<XpSprite>)>);
+pub struct Pieces {
+    pending: HashMap<String, (Handle<XpSprite>, Kind)>,
+    loaded: HashMap<String, Piece>,
+    swooshes: HashMap<String, SpriteAtlas>,
+}
 
-/// Every sheet that an actor can have.
-pub fn all_sheets() -> impl Iterator<Item = Sheet> {
-    catalog::PROFILES.iter().flat_map(|profile| {
-        let is_plain = profile.kind != ProfileKind::FullPlayer;
-        let count = if is_plain { 1 } else { 8 * 3 * 3 };
-        (0..count).flat_map(move |i| {
-            let mut appearance = Appearance::default();
-            appearance.apply_profile(profile);
-            appearance.set_mount([0, mount_id::WOLF, mount_id::BEE][i / 24]);
-            let gear = [
-                (i & 1 != 0, slot::ARMOR, item_id::ARMOUR),
-                (i & 2 != 0, slot::HEAD, item_id::HELMET),
-                (i & 4 != 0, slot::SHIELD, item_id::SHIELD),
-                (i / 8 % 3 == 1, slot::WEAPON, item_id::SWORD),
-                (i / 8 % 3 == 2, slot::WEAPON, item_id::CROSSBOW),
-            ];
-            for (_, slot, item) in gear.into_iter().filter(|(is_worn, ..)| *is_worn) {
-                appearance.wear(Entry {
-                    slot,
-                    item,
-                    style: catalog::STYLE_DEFAULT,
-                    flags: ENTRY_EQUIPPED,
-                    instance: 0,
-                });
-            }
-            let kinds = [kind::IDLE_WALK, kind::ATTACK, kind::DEATH];
-            kinds
-                .into_iter()
-                .filter_map(move |kind| appearance.look(kind).map(|look| look.sheet))
-        })
-    })
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Part(Role),
+    Swoosh { is_drawn: bool },
 }
 
 /// Load everything at the start, so that nothing is missing for a moment when an actor
-/// changes.
+/// changes. Sheets that have to be put together follow when somebody looks like that.
 pub fn load(
     asset_server: Option<Res<AssetServer>>,
     sprites: Option<ResMut<SpriteRegistry>>,
-    mut swooshes: ResMut<Swooshes>,
+    skins: Res<ActorSkins>,
+    mut pieces: ResMut<Pieces>,
 ) {
     let (Some(asset_server), Some(mut sprites)) = (asset_server, sprites) else {
         return;
@@ -73,69 +54,140 @@ pub fn load(
         .loaded
         .insert(MARKER.to_string(), SpriteAtlas::marker());
     sprites.request(SAUCER, &asset_server);
-    for sheet in all_sheets() {
-        sprites.request(&sheet.stem(), &asset_server);
-    }
-    let composites: BTreeSet<_> = all_sheets()
-        .filter_map(|sheet| match sheet {
-            Sheet::BeeSwordAttack {
-                armor,
-                helmet,
-                shield,
-            } => Some((name(&sheet), sheet.stem(), [armor, helmet, shield])),
-            _ => None,
-        })
-        .collect();
-    swooshes.0 = composites
-        .into_iter()
-        .map(|(name, bee, [armor, helmet, shield])| {
-            let attack = format!("sprites/attack-{armor}{helmet}{shield}1.xp");
-            (name, bee, asset_server.load(attack))
-        })
-        .collect();
     for item in &catalog::ITEMS {
         sprites.request(item.sprite, &asset_server);
     }
+    let mut wanted = HashSet::new();
+    for (_, _, look) in skins.0.all_looks() {
+        let recipe = look.sheet.recipe();
+        match recipe.picture {
+            Picture::File(file) => sprites.request(&file, &asset_server),
+            Picture::Layers(layers) => {
+                let parts = layers.parts.iter();
+                wanted.extend(parts.map(|part| (part.sheet.to_string(), Kind::Part(part.role))));
+            }
+        }
+        wanted.extend(recipe.swoosh.map(|swoosh| {
+            let is_drawn = swoosh.is_drawn;
+            (swoosh.sheet, Kind::Swoosh { is_drawn })
+        }));
+    }
+    for (name, kind) in wanted {
+        let file = asset_server.load(format!("sprites/{name}.xp"));
+        pieces.pending.insert(key(&name, kind), (file, kind));
+    }
 }
 
-/// Put the sheets of sword attacks on a bee together once their parts are there.
+/// Some sheets are the swoosh of one look and a part of another.
+fn key(name: &str, kind: Kind) -> String {
+    match kind {
+        Kind::Part(_) => name.to_string(),
+        Kind::Swoosh { .. } => format!("{name}+swoosh"),
+    }
+}
+
+/// Put together what is needed for the actors that are there and is not there yet.
 pub fn compose(
-    mut swooshes: ResMut<Swooshes>,
+    actors: Query<&Actor>,
+    skins: Res<ActorSkins>,
+    mut pieces: ResMut<Pieces>,
     sprites: Option<ResMut<SpriteRegistry>>,
     files: Option<Res<Assets<XpSprite>>>,
+    asset_server: Option<Res<AssetServer>>,
 ) {
-    let (Some(mut sprites), Some(files), false) = (sprites, files, swooshes.0.is_empty()) else {
+    let (Some(mut sprites), Some(files)) = (sprites, files) else {
         return;
     };
-    swooshes.0.retain(|(name, bee, attack)| {
-        let (Some(bee), Some(attack)) = (sprites.loaded.get(bee), files.get(attack)) else {
-            return true;
+    if !pieces.pending.is_empty() {
+        pieces.take_loaded(&files, asset_server.as_deref());
+    }
+    for actor in &actors {
+        let kind = actor.presentation.kind;
+        let Some(look) = skins.0.look(&actor.appearance, kind) else {
+            continue;
         };
-        match SpriteAtlas::from_last_layer(attack) {
-            Ok(swoosh) => {
-                let atlas = SpriteAtlas::bee_sword_attack(bee, &swoosh);
-                sprites.loaded.insert(name.clone(), atlas);
-            }
-            Err(error) => warn!("Sprite '{name}' will not be drawn: {error}"),
+        let name = look.sheet.name();
+        if sprites.loaded.contains_key(&name) || sprites.pending.contains_key(&name) {
+            continue;
         }
-        false
-    });
+        let atlas = match pieces.sheet(&look.sheet, &sprites) {
+            Ok(Some(atlas)) => atlas,
+            Ok(None) => continue,
+            Err(error) => {
+                warn!("Sprite '{name}' cannot be put together: {error}");
+                SpriteAtlas::marker()
+            }
+        };
+        sprites.loaded.insert(name, atlas);
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl Pieces {
+    pub fn is_loading(&self) -> bool {
+        !self.pending.is_empty()
+    }
 
-    #[test]
-    fn every_sheet_has_a_file() {
-        let sprites = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sprites");
-        let mut stems: BTreeSet<String> = all_sheets().map(|sheet| sheet.stem()).collect();
-        // 112 of the adventurer, 2 of Wallace and Gromit and 2 of each of the others.
-        assert_eq!(stems.len(), 120);
-        stems.extend(catalog::ITEMS.iter().map(|item| item.sprite.to_string()));
-        stems.insert(SAUCER.to_string());
-        for stem in stems {
-            assert!(sprites.join(format!("{stem}.xp")).exists(), "{stem}");
+    fn take_loaded(&mut self, files: &Assets<XpSprite>, asset_server: Option<&AssetServer>) {
+        let Self {
+            pending,
+            loaded,
+            swooshes,
+        } = self;
+        pending.retain(|name, (handle, kind)| {
+            let Some(file) = files.get(&*handle) else {
+                let failed = asset_server.is_some_and(|s| s.load_state(&*handle).is_failed());
+                return !failed;
+            };
+            let result = match kind {
+                Kind::Part(role) => Piece::read(file, *role).map(|piece| {
+                    loaded.insert(name.clone(), piece);
+                }),
+                Kind::Swoosh { is_drawn } => SpriteAtlas::swoosh(file, *is_drawn).map(|atlas| {
+                    swooshes.insert(name.clone(), atlas);
+                }),
+            };
+            if let Err(error) = result {
+                warn!("Sheet '{name}' cannot be used: {error}");
+            }
+            false
+        });
+    }
+
+    /// `None` as long as something is loading.
+    fn sheet(
+        &self,
+        sheet: &Sheet,
+        sprites: &SpriteRegistry,
+    ) -> Result<Option<SpriteAtlas>, String> {
+        let recipe = sheet.recipe();
+        let picture = match &recipe.picture {
+            Picture::File(file) if sprites.pending.contains_key(file) => return Ok(None),
+            Picture::File(file) => {
+                let atlas = sprites.loaded.get(file);
+                atlas.ok_or(format!("{file} is missing"))?.clone()
+            }
+            Picture::Layers(layers) if self.lacks(layers) => return Ok(None),
+            Picture::Layers(layers) => Canvas::compose(layers, &self.loaded)?.atlas(),
+        };
+        let Some(Swoosh {
+            sheet,
+            is_drawn,
+            animation,
+        }) = recipe.swoosh
+        else {
+            return Ok(Some(picture));
+        };
+        let name = key(&sheet, Kind::Swoosh { is_drawn });
+        if self.pending.contains_key(&name) {
+            return Ok(None);
         }
+        let swoosh = self.swooshes.get(&name);
+        let swoosh = swoosh.ok_or(format!("{sheet} is missing"))?;
+        Ok(Some(SpriteAtlas::with_swoosh(&picture, animation, swoosh)))
+    }
+
+    fn lacks(&self, layers: &Layers) -> bool {
+        let mut parts = layers.parts.iter();
+        parts.any(|part| self.pending.contains_key(part.sheet))
     }
 }

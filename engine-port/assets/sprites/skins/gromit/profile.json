@@ -1,0 +1,7 @@
+{
+    "skin": 103,
+    "profile": 202,
+    "slug": "gromit_companion",
+    "kinds": ["idle_walk"],
+    "bodies": {"stand": "2026-08-12-030327-gromit"}
+}

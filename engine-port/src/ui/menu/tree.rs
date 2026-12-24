@@ -1,6 +1,6 @@
 //! What the two menus offer.
 
-use asciicker_sim::catalog::{SKINS, requested_skin};
+use asciicker_sim::skins::Skins;
 
 use crate::settings::Settings;
 
@@ -82,14 +82,12 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
     let settings = facts.settings;
     let maps = facts.maps.iter().enumerate();
     let maps = maps.map(|(i, title)| switch(title, i == facts.map, Command::ChooseMap(i)));
-    let chosen = requested_skin(&settings.skin).profile;
-    let skins = SKINS.iter().map(|skin| {
-        let label = skin.alias.to_uppercase();
-        switch(
-            &label,
-            skin.profile == chosen,
-            Command::ChooseSkin(skin.alias),
-        )
+    let skins = Skins::built_in();
+    let chosen = skins.requested(&settings.skin).profile;
+    let skins = skins.choices().map(|(alias, skin)| {
+        // The letters of the menu have no underscore.
+        let label = alias.to_uppercase().replace('_', " ");
+        switch(&label, skin.profile == chosen, Command::ChooseSkin(alias))
     });
     let mut multiplayer = vec![text("JOIN SERVER", Field::Server)];
     if !IN_BROWSER {

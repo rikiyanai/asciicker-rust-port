@@ -45,6 +45,7 @@ use asciicker_engine::world::instance::RuntimeInstance;
 use asciicker_sim::a3d::{HEIGHT_CELLS, Instance, VISUAL_CELLS};
 use asciicker_sim::appearance::Appearance;
 use asciicker_sim::catalog::{self, kind};
+use asciicker_sim::skins::Skins;
 use bevy::ecs::system::SystemId;
 use bevy::prelude::*;
 
@@ -833,8 +834,9 @@ fn middle_of(sprite: &SpriteAtlas) -> f32 {
 /// The sheet that shows the player with a skin while it stands and walks.
 pub fn skin_sheet(profile: u16) -> Option<String> {
     let mut appearance = Appearance::default();
-    appearance.apply_profile(catalog::profile(profile)?);
-    Some(appearance.look(kind::IDLE_WALK)?.sheet.stem())
+    let skins = Skins::built_in();
+    appearance.apply_profile(skins.profile(profile)?);
+    Some(skins.look(&appearance, kind::IDLE_WALK)?.sheet.name())
 }
 
 /// Raw height of the slopes of the sample.

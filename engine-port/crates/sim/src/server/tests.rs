@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{Rng, Server, ServerConfig, blocks};
-use crate::catalog::{self, SKINS, item_id, profile_id};
+use crate::catalog::{self, item_id, kind, mount_id, profile_id};
 use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use crate::movement::spherical::Sphere;
 use crate::movement::testing::Flat;
@@ -13,6 +13,7 @@ use crate::protocol::{
     ClientMessage, Contract, ItemAction, ItemChange, Joined, MoveInput, NPC_ID_BASE, RefuseReason,
     ServerMessage, Snapshot, item_action, item_change, move_flags, snapshot_state,
 };
+use crate::skins::Skins;
 
 use crate::transport::{
     ClientEvent, ClientTransport, Closed, Delivery, Health, MemoryClient, MemoryConnector,
@@ -38,6 +39,7 @@ fn config() -> ServerConfig {
         contract: Contract::numabe(),
         sphere: None,
         fly: false,
+        skins: Skins::built_in(),
     }
 }
 
@@ -198,7 +200,7 @@ fn players_begin_as_the_adventurer_and_step_through_all_skins() {
     assert_eq!(first, (profile_id::ADVENTURER, 101));
 
     let mut seen = vec![first];
-    for _ in 0..SKINS.len() {
+    for _ in 0..Skins::built_in().choices().count() {
         client.send(ClientMessage::NextSkin);
         for _ in 0..super::TICKS_PER_SECOND {
             server.tick();
@@ -206,7 +208,10 @@ fn players_begin_as_the_adventurer_and_step_through_all_skins() {
         seen.push(client.look().unwrap());
     }
     let profiles: Vec<u16> = seen.iter().map(|look| look.0).collect();
-    let mut expected: Vec<u16> = SKINS.iter().map(|skin| skin.profile).collect();
+    let mut expected: Vec<u16> = Skins::built_in()
+        .choices()
+        .map(|(_, skin)| skin.profile)
+        .collect();
     expected.push(profile_id::ADVENTURER);
     assert_eq!(profiles, expected);
 
@@ -216,7 +221,46 @@ fn players_begin_as_the_adventurer_and_step_through_all_skins() {
         ServerMessage::Appearance(look) if look.entity_id == 1 => Some(look.profile),
         _ => None,
     });
-    assert_eq!(looks.next_back(), Some(profile_id::WITCH));
+    assert_eq!(looks.next_back(), Some(205));
+}
+
+/// In C++ only the adventurer can do this.
+#[test]
+fn every_skin_wears_gear_rides_and_fights() {
+    use item_id::{ARMOUR, HELMET, SHIELD, SWORD, WOLF};
+    let gear = [ARMOUR, HELMET, SHIELD, SWORD, WOLF];
+    let play = |skins: &'static Skins, name: &str| {
+        let item = |(i, &definition): (usize, &u16)| MapItem {
+            definition,
+            style: 0,
+            pos: START,
+            story_id: i as i32 + 1,
+        };
+        let map = MapData {
+            items: gear.iter().enumerate().map(item).collect(),
+            ..map()
+        };
+        let (mut server, connector) = start(ServerConfig { skins, ..config() }, map);
+        let mut client = Client::join(&connector, "one", name);
+        server.tick();
+        for id in 1..=gear.len() as u16 {
+            client.act(item_action::PICKUP, id);
+            server.tick();
+        }
+        let look = &server.player(0).unwrap().body.look;
+        let mut worn: Vec<u16> = look.entries.iter().map(|entry| entry.item).collect();
+        worn.sort_unstable();
+        (worn, look.mount, look.swing_kind())
+    };
+    let mut all = gear;
+    all.sort_unstable();
+    for (name, _) in Skins::built_in().choices() {
+        let worn = play(Skins::built_in(), name);
+        assert_eq!(worn, (all.to_vec(), mount_id::WOLF, kind::ATTACK), "{name}");
+        let is_adventurer = name == "adventurer";
+        let worn = play(Skins::as_in_cpp(), name).0;
+        assert_eq!(worn.len(), if is_adventurer { 5 } else { 0 }, "{name}");
+    }
 }
 
 fn block_kind() -> &'static catalog::Item {

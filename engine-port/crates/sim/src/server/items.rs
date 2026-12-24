@@ -3,7 +3,7 @@
 use super::blocks;
 use super::player::{Phase, Player};
 use super::{MAX_ITEMS, Server, distance_squared};
-use crate::appearance::{ENTRY_EQUIPPED, Entry};
+use crate::appearance::Entry;
 use crate::catalog::{self, Item, ItemUse, slot as gear_slot};
 use crate::movement::{Block, HEIGHT_SCALE, Mount};
 use crate::protocol::{
@@ -270,12 +270,23 @@ impl Server {
             return;
         };
         let look = &player.body.look;
-        if !catalog::profile_allows_equipment(look.profile) {
-            return;
-        }
         let pos = player.body.pos();
         let item = self.items[index].clone();
         let gear = item.kind.slot;
+        let entry = Entry {
+            style: item.style,
+            instance: item.id,
+            ..Entry::worn(item.kind)
+        };
+        let mount = catalog::mount(item.kind.mount);
+        let mut changed = look.clone();
+        changed.wear(entry);
+        if let Some(mount) = mount {
+            changed.set_mount(mount.id);
+        }
+        if !self.config.skins.is_complete(&changed) {
+            return;
+        }
         let worn = look.entry(gear).map(|entry| entry.instance);
         let worn = self
             .items
@@ -307,14 +318,8 @@ impl Server {
             return;
         };
         let body = &mut player.body;
-        body.look.wear(Entry {
-            slot: gear,
-            item: item.kind.id,
-            style: item.style,
-            flags: ENTRY_EQUIPPED,
-            instance: item.id,
-        });
-        if let Some(mount) = catalog::mount(item.kind.mount) {
+        body.look.wear(entry);
+        if let Some(mount) = mount {
             body.mount = Mount::from_wire(mount.state);
             body.look.set_mount(mount.id);
         }

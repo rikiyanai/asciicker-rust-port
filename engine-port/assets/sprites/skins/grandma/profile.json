@@ -1,0 +1,21 @@
+{
+    "skin": 104,
+    "profile": 203,
+    "slug": "grandma_player",
+    "alias": "grandma",
+    "kinds": ["idle_walk", "attack", "death"],
+    "bodies": {"stand": "2026-10-08-grandma-body", "death": "2026-10-08-grandma-plydie"},
+    "gear": {
+        "adjust": [
+            {"item": "normal_helmet", "families": ["stand", "attack", "wolf-rider", "wolf-attack-rider", "bee-rider"], "hides_body": true},
+            {"item": "normal_helmet", "families": ["death"], "frames": [2, 3, 4], "hides_body": true},
+            {"item": "normal_helmet", "families": ["stand", "attack", "wolf-rider", "wolf-attack-rider", "bee-rider"], "covers": [[0, -1], [0, 0], [0, 1]]},
+            {"item": "normal_helmet", "families": ["death"], "frames": [4], "covers": [[0, -1], [0, 0], [0, 1]]},
+            {"item": "normal_sword", "families": ["attack", "wolf-attack-rider"], "angles": [0], "frames": [0], "mask": [[1, 1]]},
+            {"item": "normal_sword", "families": ["attack", "wolf-attack-rider"], "angles": [1], "frames": [0], "mask": [[0, -1], [0, 0]]},
+            {"item": "normal_sword", "families": ["attack", "wolf-attack-rider"], "angles": [4], "frames": [0], "mask": [[1, -1]]},
+            {"item": "normal_sword", "families": ["attack", "wolf-attack-rider"], "angles": [5], "frames": [0], "mask": [[0, 1], [1, 1]]},
+            {"item": "normal_sword", "families": ["attack", "wolf-attack-rider"], "angles": [7], "frames": [1], "mask": [[0, -1], [1, -1]]}
+        ]
+    }
+}

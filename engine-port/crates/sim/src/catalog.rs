@@ -1,4 +1,4 @@
-//! Every id the server hands out: profiles, skins, items, mounts, and what they mean.
+//! Items and mounts, and the ids of what the rules know by name. The skins are in [`crate::skins`].
 
 /// Slots of an appearance entry and of an equipped item.
 pub mod slot {
@@ -42,104 +42,16 @@ pub mod mount_id {
     pub const BEE: u16 = 951;
 }
 
+/// Profiles with a part of their own in the game.
 pub mod profile_id {
+    /// That of the enemies.
     pub const ADVENTURER: u16 = 200;
-    pub const WALLACE: u16 = 201;
+    /// The companion of every player.
     pub const GROMIT: u16 = 202;
-    pub const GRANDMA: u16 = 203;
-    pub const DRACULA: u16 = 204;
-    pub const WITCH: u16 = 205;
-}
-
-pub mod skin_id {
-    pub const ADVENTURER: u16 = 101;
-    pub const WALLACE: u16 = 102;
-    pub const GROMIT: u16 = 103;
-    pub const GRANDMA: u16 = 104;
-    pub const DRACULA: u16 = 105;
-    pub const WITCH: u16 = 106;
 }
 
 /// Version of the ids above, sent in the join request and with every appearance.
 pub const CONTRACT_VERSION: u16 = 2;
-
-/// Which combinations of gear a profile has pictures for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProfileKind {
-    /// All gear and mounts.
-    FullPlayer,
-    /// A single sheet: no gear, no mount.
-    FixedPlayer,
-    /// A single sheet that only idles and walks.
-    Companion,
-}
-
-#[derive(Debug)]
-pub struct Profile {
-    pub id: u16,
-    pub skin: u16,
-    pub slug: &'static str,
-    pub kind: ProfileKind,
-}
-
-pub static PROFILES: [Profile; 6] = {
-    use ProfileKind::*;
-    const fn profile(id: u16, skin: u16, slug: &'static str, kind: ProfileKind) -> Profile {
-        Profile {
-            id,
-            skin,
-            slug,
-            kind,
-        }
-    }
-    [
-        profile(
-            profile_id::ADVENTURER,
-            skin_id::ADVENTURER,
-            "default_profile",
-            FullPlayer,
-        ),
-        profile(
-            profile_id::WALLACE,
-            skin_id::WALLACE,
-            "wallace_player",
-            FixedPlayer,
-        ),
-        profile(
-            profile_id::GROMIT,
-            skin_id::GROMIT,
-            "gromit_companion",
-            Companion,
-        ),
-        profile(
-            profile_id::GRANDMA,
-            skin_id::GRANDMA,
-            "grandma_player",
-            FixedPlayer,
-        ),
-        profile(
-            profile_id::DRACULA,
-            skin_id::DRACULA,
-            "dracula_player",
-            FixedPlayer,
-        ),
-        profile(
-            profile_id::WITCH,
-            skin_id::WITCH,
-            "witch_player",
-            FixedPlayer,
-        ),
-    ]
-};
-
-pub fn profile(id: u16) -> Option<&'static Profile> {
-    PROFILES.iter().find(|p| p.id == id)
-}
-
-/// Whether actors of this profile may equip and mount. Id 0 is the default profile.
-pub fn profile_allows_equipment(id: u16) -> bool {
-    id == 0 || profile(id).is_some_and(|p| p.kind == ProfileKind::FullPlayer)
-}
 
 /// What an item is for. The values travel over the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,81 +251,4 @@ pub fn mount(id: u16) -> Option<&'static Mount> {
 /// The rig of a rider on `mount_id`, or [`RIG_NONE`] on foot and for unknown mounts.
 pub fn rig_for_mount(mount_id: u16) -> u16 {
     mount(mount_id).map_or(RIG_NONE, |m| m.rig)
-}
-
-/// A skin that players can ask for by name.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Skin {
-    pub alias: &'static str,
-    pub profile: u16,
-}
-
-/// In the order in which K steps through them. The first one is the default.
-pub static SKINS: [Skin; 5] = [
-    Skin {
-        alias: "adventurer",
-        profile: profile_id::ADVENTURER,
-    },
-    Skin {
-        alias: "wallace",
-        profile: profile_id::WALLACE,
-    },
-    Skin {
-        alias: "grandma",
-        profile: profile_id::GRANDMA,
-    },
-    Skin {
-        alias: "dracula",
-        profile: profile_id::DRACULA,
-    },
-    Skin {
-        alias: "witch",
-        profile: profile_id::WITCH,
-    },
-];
-
-/// The skin called `alias`, ignoring case. Empty, `default` and unknown names give the default.
-pub fn requested_skin(alias: &str) -> &'static Skin {
-    SKINS
-        .iter()
-        .find(|s| s.alias.eq_ignore_ascii_case(alias))
-        .unwrap_or(&SKINS[0])
-}
-
-/// The skin after `profile` in the cycle; the first one for profiles that nobody can choose.
-pub fn next_skin(profile: u16) -> &'static Skin {
-    let next = SKINS.iter().position(|s| s.profile == profile);
-    &SKINS[next.map_or(0, |i| (i + 1) % SKINS.len())]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn skins_are_found_by_name_and_step_in_a_circle() {
-        assert_eq!(requested_skin("WITCH").profile, profile_id::WITCH);
-        for name in ["", "default", "gromit", "wallace "] {
-            assert_eq!(requested_skin(name).alias, "adventurer", "{name:?}");
-        }
-        let mut seen = vec![SKINS[0].profile];
-        while seen.len() < SKINS.len() {
-            seen.push(next_skin(*seen.last().unwrap()).profile);
-        }
-        assert_eq!(seen, SKINS.each_ref().map(|s| s.profile));
-        assert_eq!(next_skin(profile_id::WITCH).alias, "adventurer");
-        assert_eq!(next_skin(profile_id::GROMIT).alias, "adventurer");
-    }
-
-    #[test]
-    fn only_the_adventurer_uses_gear() {
-        for p in &PROFILES {
-            assert_eq!(
-                profile_allows_equipment(p.id),
-                p.id == profile_id::ADVENTURER
-            );
-        }
-        assert!(profile_allows_equipment(0));
-        assert!(!profile_allows_equipment(999));
-    }
 }

@@ -30,9 +30,9 @@ use asciicker_engine::ui::menu::Session;
 use asciicker_engine::window::{CellLayout, DisplayCommandsPlugin};
 use asciicker_engine::world::WorldPlugin;
 use asciicker_sim::a3d::VISUAL_CELLS;
-use asciicker_sim::catalog::SKINS;
 use asciicker_sim::map_data::PlayerStart;
 use asciicker_sim::movement::{Mount, MoveInput, MoveState, STEP_US, StepWorld, step};
+use asciicker_sim::skins::Skins;
 use bevy::asset::UnapprovedPathMode;
 use bevy::prelude::*;
 use bevy::window::WindowEvent;
@@ -100,9 +100,10 @@ impl Game {
             map.generators = None;
         }
         editor.document.save_as(&path, &map)?;
-        let skin = SKINS.iter().find(|skin| skin.profile == editor.skin);
+        let mut skins = Skins::built_in().choices();
+        let skin = skins.find(|(_, skin)| skin.profile == editor.skin);
         let world = self.app.world_mut();
-        world.resource_mut::<Settings>().skin = skin.map_or("", |skin| skin.alias).into();
+        world.resource_mut::<Settings>().skin = skin.map_or("", |(alias, _)| alias).into();
         world.insert_resource(MapChoice {
             map: Some(path.to_string_lossy().into_owned()),
             mesh_root: editor.path.as_deref().and_then(meshes_beside),

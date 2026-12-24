@@ -3,7 +3,8 @@
 use std::time::{Duration, Instant};
 
 use asciicker_engine::actors::items::{HeldPreview, WorldItem, WorldItems};
-use asciicker_engine::actors::{Actor, ActorsPlugin, GameTick, LocalPlayer, sheets};
+use asciicker_engine::actors::sheets::{self, Pieces};
+use asciicker_engine::actors::{Actor, ActorsPlugin, GameTick, LocalPlayer};
 use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::game::state::GameState;
 use asciicker_engine::render::assembly::poll_sprites;
@@ -13,8 +14,9 @@ use asciicker_engine::render::pipeline::PlacedMeshes;
 use asciicker_engine::render::sprite_atlas::SpriteRegistry;
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::world::RuntimeWorld;
-use asciicker_sim::appearance::{ENTRY_EQUIPPED, Entry, Life};
-use asciicker_sim::catalog::{self, item_id, kind, mount_id, slot};
+use asciicker_sim::appearance::{Entry, Life};
+use asciicker_sim::catalog::{self, item_id, kind, mount_id};
+use asciicker_sim::skins::{Picture, Skins};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 
@@ -40,7 +42,12 @@ fn app() -> App {
 #[test]
 fn everything_an_actor_can_look_like_is_loaded() {
     let mut app = app();
-    let mut wanted: Vec<String> = sheets::all_sheets().map(|s| sheets::name(&s)).collect();
+    let mut wanted = Vec::new();
+    for (_, _, look) in Skins::built_in().all_looks() {
+        if let Picture::File(file) = look.sheet.recipe().picture {
+            wanted.push(file);
+        }
+    }
     wanted.extend(catalog::ITEMS.iter().map(|item| item.sprite.to_string()));
     let started = Instant::now();
     loop {
@@ -51,7 +58,7 @@ fn everything_an_actor_can_look_like_is_loaded() {
             .iter()
             .filter(|w| !sprites.contains_key(*w))
             .collect();
-        if missing.is_empty() {
+        if missing.is_empty() && !world.resource::<Pieces>().is_loading() {
             break;
         }
         assert!(
@@ -67,16 +74,25 @@ fn everything_an_actor_can_look_like_is_loaded() {
         pos: [3.0, 4.0, 50.0],
         ..default()
     };
-    actor.appearance.apply_profile(&catalog::PROFILES[0]);
+    let skins = Skins::built_in();
+    actor
+        .appearance
+        .apply_profile(skins.requested("adventurer"));
     actor.appearance.set_mount(mount_id::BEE);
-    actor.appearance.wear(Entry {
-        slot: slot::WEAPON,
-        item: item_id::SWORD,
-        style: catalog::STYLE_DEFAULT,
-        flags: ENTRY_EQUIPPED,
-        instance: 0,
-    });
+    let sword = Entry::worn(catalog::item(item_id::SWORD).unwrap());
+    actor.appearance.wear(sword);
     actor.presentation.kind = kind::ATTACK;
+    let mut witch = actor.clone();
+    witch.pos[0] = 9.0;
+    witch.appearance.apply_profile(skins.requested("witch"));
+    witch.appearance.set_mount(mount_id::BEE);
+    witch.appearance.wear(sword);
+    // Nobody has drawn this.
+    let mut stranger = witch.clone();
+    stranger.pos[0] = 15.0;
+    stranger.appearance.skin = 7;
+    app.world_mut().spawn(witch);
+    app.world_mut().spawn(stranger);
     app.world_mut().spawn((actor, LocalPlayer));
     app.insert_resource(GameTick(9));
     let block = WorldItem {
@@ -106,16 +122,19 @@ fn everything_an_actor_can_look_like_is_loaded() {
         .iter()
         .map(|e| (e.sprite_name.as_str(), e.yaw, e.is_character))
         .collect();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 5);
     for expected in [
         ("bigbee-0001+swoosh", 0.0, true),
+        ("witch_player:bee-rider+normal_sword+swoosh", 0.0, true),
+        (sheets::MARKER, 0.0, true),
         ("item-shield", 111.0, false),
         ("legacy-yy-block-angles", 111.0, false),
     ] {
         assert!(shown.contains(&expected), "{shown:?}");
     }
-    let bee = entries.iter().find(|e| e.is_character).unwrap();
-    assert_eq!(bee.frame, 1, "tick 9 of 8 frames in a loop");
+    let bees = entries.iter().filter(|e| e.sprite_name.contains("swoosh"));
+    let frames: Vec<_> = bees.map(|bee| bee.frame).collect();
+    assert_eq!(frames, [1, 1], "tick 9 of 8 frames in a loop");
     assert_eq!(world.resource::<PlacedMeshes>().0.len(), 1);
     assert_eq!(world.resource::<GameCamera>().pos, [3.0, 4.0, 50.0]);
 }

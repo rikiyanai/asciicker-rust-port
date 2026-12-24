@@ -1,6 +1,6 @@
 //! The tab for the file, the window, the camera, the light and the weather.
 
-use asciicker_sim::catalog::next_skin;
+use asciicker_sim::skins::Skins;
 
 use super::dialog::Purpose;
 use crate::remote::write_out;
@@ -77,7 +77,9 @@ impl Workbench {
                 Some(2) => self.open_dialog(Purpose::Merge),
                 Some(3) => self.ask("Delete entire map and start new?", Confirmed::New),
                 Some(4) => self.requests.push(Request::Play),
-                Some(_) => self.editor.skin = next_skin(self.editor.skin).profile,
+                Some(_) => {
+                    self.editor.skin = Skins::built_in().after(self.editor.skin).profile;
+                }
                 None => {}
             }
         }

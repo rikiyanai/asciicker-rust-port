@@ -6,6 +6,7 @@ use std::fmt::Display;
 use asciicker_sim::catalog;
 use asciicker_sim::rapture::beam::{self, Cell, CellKind};
 use asciicker_sim::rapture::{standoff, timeline};
+use asciicker_sim::skins::Skins;
 
 fn golden(name: &str) -> Vec<Vec<String>> {
     let dir = concat!(
@@ -60,6 +61,7 @@ fn flag(value: bool) -> u8 {
 #[test]
 fn catalog() {
     let table = golden("catalog.txt");
+    let skins = Skins::built_in();
     let count = |kind| table.iter().filter(|row| row[0] == kind).count();
     assert_eq!(
         ["item", "mount", "profile", "skin"].map(count),
@@ -101,21 +103,23 @@ fn catalog() {
                 check(row, 0.0, &[&"mount", &mount.id, &mount.state, &mount.rig]);
             }
             "profile" => {
-                let profile = catalog::profile(number(&row[1])).expect("profile");
+                let skin = skins.profile(number(&row[1])).expect("profile");
                 // The port adds the adventurer at the end of the circle.
-                let next = match catalog::next_skin(profile.id).alias {
-                    "adventurer" => "wallace",
-                    alias => alias,
+                let next = match skins.after(skin.profile).alias.as_deref() {
+                    Some("adventurer") => "wallace",
+                    alias => alias.expect("a skin to choose"),
                 };
+                // In C++ only the adventurer has gear. Here all skins with bodies for it do.
+                let has_gear = skin.profile == catalog::profile_id::ADVENTURER;
                 check(
                     row,
                     0.0,
                     &[
                         &"profile",
-                        &profile.id,
-                        &profile.skin,
-                        &profile.slug,
-                        &flag(catalog::profile_allows_equipment(profile.id)),
+                        &skin.profile,
+                        &skin.id,
+                        &skin.slug,
+                        &flag(has_gear),
                         &next,
                     ],
                 );
@@ -123,7 +127,7 @@ fn catalog() {
             "skin" => {
                 // Whoever names no known skin gets the adventurer instead of Wallace.
                 let known = !matches!(row[1].as_str(), "-" | "default" | "gromit" | "nobody");
-                let profile = catalog::requested_skin(&row[1]).profile;
+                let profile = skins.requested(&row[1]).profile;
                 if known {
                     check(row, 0.0, &[&"skin", &row[1], &profile]);
                 } else {

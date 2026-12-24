@@ -3,7 +3,7 @@
 use super::combat::{REACH_UP, SwingOrder};
 use super::player::{Body, LookOrigin, Phase, Player};
 use super::{MAX_NPCS, Server, TICKS_PER_SECOND, distance_squared, is_level_with};
-use crate::appearance::{ENTRY_EQUIPPED, Entry};
+use crate::appearance::Entry;
 use crate::catalog::{self, item_id, profile_id};
 use crate::movement::{self, Block, MAX_STEP_UP, Mount};
 use crate::protocol::NPC_ID_BASE;
@@ -150,6 +150,7 @@ fn way_around(
 impl Server {
     pub(super) fn create_npcs(&mut self) {
         let generators = self.map.enemy_generators.clone();
+        let skins = self.config.skins;
         for generator in &generators {
             for _ in 0..generator.alive_max {
                 if self.npcs.len() == MAX_NPCS {
@@ -160,7 +161,10 @@ impl Server {
                 let pos = self.beside_spawn(spawn);
                 let mut npc = Npc::new(pos, spawn, None, 0);
                 let body = &mut npc.body;
-                body.dress(profile_id::ADVENTURER, LookOrigin::Default("npc_spawn"));
+                let skin = skins
+                    .profile(profile_id::ADVENTURER)
+                    .unwrap_or(skins.requested(""));
+                body.dress(skin, LookOrigin::Default("npc_spawn"));
 
                 let sword = generator.sword.max(0);
                 let weapons = sword + generator.crossbow.max(0);
@@ -180,13 +184,7 @@ impl Server {
                     gear.push(item_id::HELMET);
                 }
                 for item in gear.iter().filter_map(|&id| catalog::item(id)) {
-                    body.look.wear(Entry {
-                        slot: item.slot,
-                        item: item.id,
-                        style: catalog::STYLE_DEFAULT,
-                        flags: ENTRY_EQUIPPED,
-                        instance: 0,
-                    });
+                    body.look.wear(Entry::worn(item));
                 }
                 body.refresh_presentation(self.tick, false);
 
@@ -217,12 +215,13 @@ impl Server {
 
     /// Gives a new player the companion.
     pub(super) fn add_companion(&mut self, slot: u16, owner: [f32; 3]) {
+        let Some(skin) = self.config.skins.profile(profile_id::GROMIT) else {
+            return;
+        };
         let pos = self.beside_owner(owner);
         let mut npc = Npc::new(pos, pos, Some(slot), 0);
-        npc.body.dress(
-            profile_id::GROMIT,
-            LookOrigin::Scene(Some("gromit_companion")),
-        );
+        let origin = LookOrigin::Scene(Some("gromit_companion"));
+        npc.body.dress(skin, origin);
         npc.body.refresh_presentation(self.tick, false);
         // A player who takes over a slot takes over the companion's id as well.
         match self.npcs.iter().position(|npc| npc.owner == Some(slot)) {

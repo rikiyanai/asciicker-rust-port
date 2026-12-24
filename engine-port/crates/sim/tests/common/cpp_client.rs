@@ -14,6 +14,7 @@ use asciicker_sim::map_data::MapData;
 use asciicker_sim::movement::Surroundings;
 use asciicker_sim::protocol::*;
 use asciicker_sim::server::{Rng, Server, ServerConfig};
+use asciicker_sim::skins::Skins;
 use asciicker_sim::transport::*;
 
 pub fn folder() -> PathBuf {
@@ -85,6 +86,7 @@ impl Host {
             contract: contract(),
             sphere: None,
             fly: false,
+            skins: Skins::built_in(),
         };
         let transport = Box::new(transport);
         let progress = Arc::new(Mutex::new(Progress {

@@ -30,6 +30,7 @@ use crate::movement::spherical::Sphere;
 use crate::movement::{self, Block, STEP_US, STEPS_PER_TICK, StepWorld, Surroundings};
 use crate::protocol::{ClientMessage, Contract, MAX_PLAYERS, TICK_US, move_flags};
 use crate::rapture::timeline;
+use crate::skins::Skins;
 use crate::transport::{Health, ServerEvent, ServerTransport, close_code};
 
 pub use combat::is_in_reach;
@@ -62,6 +63,8 @@ pub struct ServerConfig {
     pub sphere: Option<Sphere>,
     /// Lets players fly and choose the height of a block (C++ `ASCIICKER_DEBUG_FLY_MODE`).
     pub fly: bool,
+    /// What players and creatures can look like, and with that who can use which gear.
+    pub skins: &'static Skins,
 }
 
 pub struct Server {

@@ -14,6 +14,7 @@ use crate::catalog::profile_id;
 use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use crate::movement::{Area, Soup, Surroundings, TerrainPatch};
 use crate::protocol::{Contract, ServerMessage, SnapshotEntity};
+use crate::skins::Skins;
 use crate::transport::{Delivery, Health, ServerEvent, ServerTransport};
 
 #[derive(Default)]
@@ -272,6 +273,7 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
                     contract: Contract::numabe(),
                     sphere: None,
                     fly: false,
+                    skins: Skins::as_in_cpp(),
                 };
                 server = Some(Server::new(
                     config,
@@ -297,7 +299,8 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
             b'A' => {
                 let player = server.as_mut().unwrap().player_mut(slot).unwrap();
                 let body = &mut player.body;
-                body.dress(profile_id::ADVENTURER, LookOrigin::Scene(None));
+                let skin = Skins::built_in().profile(profile_id::ADVENTURER);
+                body.dress(skin.expect("a skin"), LookOrigin::Scene(None));
             }
             b'O' => expected.push((slot, data)),
             b'T' => {

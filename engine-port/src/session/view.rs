@@ -355,6 +355,7 @@ pub(super) fn mark_preview(
 pub(super) fn show_vitals(
     game: Res<Game>,
     intent: Res<Intent>,
+    skins: Res<sheets::ActorSkins>,
     mut vitals: ResMut<LocalVitals>,
     mut remotes: ResMut<RemoteActors>,
     mut connection: ResMut<ConnectionState>,
@@ -376,8 +377,11 @@ pub(super) fn show_vitals(
         let state = &actor.state;
         let look = client.world().appearance(actor.id);
         let sprite = look
-            .and_then(|look| appearance(look).look(state.presentation_kind))
-            .map_or_else(String::new, |look| sheets::name(&look.sheet));
+            .and_then(|look| {
+                let look = skins.0.look(&appearance(look), state.presentation_kind)?;
+                Some(look.sheet.name())
+            })
+            .unwrap_or_default();
         if Some(actor.id) == client.id() {
             *vitals = LocalVitals {
                 name: client.name().into(),

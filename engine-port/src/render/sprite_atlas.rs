@@ -24,13 +24,13 @@ use crate::render::sprite_blit::is_invisible;
 use crate::render::types::AnsiCell;
 use crate::world::instance::Bbox;
 
-const CYAN: [u8; 3] = [SPRITE_CYAN.0, SPRITE_CYAN.1, SPRITE_CYAN.2];
-const MAGENTA: [u8; 3] = [SPRITE_MAGENTA.0, SPRITE_MAGENTA.1, SPRITE_MAGENTA.2];
+pub const CYAN: [u8; 3] = [SPRITE_CYAN.0, SPRITE_CYAN.1, SPRITE_CYAN.2];
+pub const MAGENTA: [u8; 3] = [SPRITE_MAGENTA.0, SPRITE_MAGENTA.1, SPRITE_MAGENTA.2];
 const MAX_ANIMS: usize = 16;
 
-/// A sprite ready to be drawn.
-#[derive(Debug, Clone)]
-pub struct SpriteAtlas {
+/// How a sheet is divided into frames.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetLayout {
     /// Whether there are frames for the water reflection.
     pub has_reflection: bool,
     /// Number of view angles.
@@ -42,32 +42,28 @@ pub struct SpriteAtlas {
     /// Anchor of the frames and of their reflections: x and y in half cells from the
     /// lower left corner, and a height offset in half cells.
     pub anchors: [[i32; 3]; 2],
+}
+
+/// A sprite ready to be drawn.
+#[derive(Debug, Clone)]
+pub struct SpriteAtlas {
+    pub layout: SheetLayout,
     /// Frames in atlas order. Cells start at the lower left; `spare` is their height
     /// above the ground in cells.
     pub frames: Vec<Vec<AnsiCell>>,
 }
 
-impl SpriteAtlas {
-    pub fn from_xp(xp: &XpSprite) -> Result<Self, AssetError> {
-        Self::cut(xp, &merge_layers(xp))
-    }
+impl std::ops::Deref for SpriteAtlas {
+    type Target = SheetLayout;
 
-    /// Only what is on the last layer.
-    pub fn from_last_layer(xp: &XpSprite) -> Result<Self, AssetError> {
-        Self::cut(xp, &xp.layers[xp.layers.len() - 1].cells)
+    fn deref(&self) -> &SheetLayout {
+        &self.layout
     }
+}
 
-    /// Cut `cells`, laid out as `xp`, into frames.
-    fn cut(xp: &XpSprite, cells: &[XpCell]) -> Result<Self, AssetError> {
+impl SheetLayout {
+    pub fn read(xp: &XpSprite) -> Result<Self, AssetError> {
         let (width, height) = (xp.width as usize, xp.height as usize);
-        for layer in &xp.layers[..3] {
-            if let Some(cell) = layer.cells.iter().find(|cell| cell.glyph > 255) {
-                return Err(AssetError::Parse(format!(
-                    "sprite glyph {} is not CP437",
-                    cell.glyph
-                )));
-            }
-        }
         let layout = &xp.layers[0].cells;
         let digit = |x: usize, y: usize| {
             (x < width && y < height)
@@ -107,50 +103,102 @@ impl SpriteAtlas {
             }
         }
 
-        let heights = &xp.layers[1].cells;
-        let mut frames = Vec::with_capacity(angles * columns);
-        for angle in 0..angles {
-            for column in 0..columns {
-                // Reflections are darker.
-                let is_reflection = has_reflection && 2 * column >= columns;
-                let divisor = if is_reflection { 400 } else { 255 };
-                let mut frame = Vec::with_capacity(frame_size[0] * frame_size[1]);
-                for y in (0..frame_size[1]).rev() {
-                    for x in 0..frame_size[0] {
-                        let i = (column * frame_size[0] + x) * height + angle * frame_size[1] + y;
-                        let key = layout[i].bg;
-                        frame.push(convert_cell(
-                            &cells[i],
-                            key,
-                            cell_height(heights[i].glyph),
-                            divisor,
-                        ));
-                    }
-                }
-                frames.push(frame);
-            }
-        }
-
         Ok(Self {
             has_reflection,
             angles,
             anims,
             frame_size,
             anchors,
-            frames,
         })
     }
 
-    /// A rider swinging a sword on a bee, which has no sheet of its own: the wing beats of
-    /// `bee` below the `swoosh` of the attack on foot.
-    pub fn bee_sword_attack(bee: &Self, swoosh: &Self) -> Self {
-        let columns = bee.frame_size[0];
+    /// Frames of one view angle, with the reflections.
+    pub fn columns(&self) -> usize {
+        self.anims.iter().sum::<usize>() * if self.has_reflection { 2 } else { 1 }
+    }
+
+    /// Whether the frames in this column are reflections.
+    pub fn is_reflection(&self, column: usize) -> bool {
+        self.has_reflection && 2 * column >= self.columns()
+    }
+
+    /// Index of a cell of the sheet; `x` and `y` count from the upper left corner of the frame.
+    pub fn index(&self, angle: usize, column: usize, x: usize, y: usize) -> usize {
+        let [width, height] = self.frame_size;
+        (column * width + x) * height * self.angles + angle * height + y
+    }
+}
+
+impl SpriteAtlas {
+    pub fn from_xp(xp: &XpSprite) -> Result<Self, AssetError> {
+        Self::cut(xp, &merge_layers(xp))
+    }
+
+    /// Only the swoosh: the last layer of a drawn sheet, or the picture of a sheet that shows
+    /// nothing else.
+    pub fn swoosh(xp: &XpSprite, is_drawn: bool) -> Result<Self, AssetError> {
+        let layer = if is_drawn { xp.layers.len() - 1 } else { 2 };
+        Self::cut(xp, &xp.layers[layer].cells)
+    }
+
+    /// Cut `cells`, laid out as `xp`, into frames.
+    fn cut(xp: &XpSprite, cells: &[XpCell]) -> Result<Self, AssetError> {
+        for layer in &xp.layers[..3] {
+            if let Some(cell) = layer.cells.iter().find(|cell| cell.glyph > 255) {
+                return Err(AssetError::Parse(format!(
+                    "sprite glyph {} is not CP437",
+                    cell.glyph
+                )));
+            }
+        }
+        let layout = SheetLayout::read(xp)?;
+        let keys = &xp.layers[0].cells;
+        let heights = &xp.layers[1].cells;
+        let height = |i: usize| cell_height(heights[i].glyph);
+        Ok(Self::from_cells(layout, |i| {
+            (&cells[i], keys[i].bg, height(i))
+        }))
+    }
+
+    /// Takes each cell of the sheet with the color that is transparent there, and its height.
+    pub fn from_cells<'a>(
+        layout: SheetLayout,
+        cell: impl Fn(usize) -> (&'a XpCell, [u8; 3], u8),
+    ) -> Self {
+        let mut frames = Vec::with_capacity(layout.angles * layout.columns());
+        for angle in 0..layout.angles {
+            for column in 0..layout.columns() {
+                // Reflections are darker.
+                let divisor = if layout.is_reflection(column) {
+                    400
+                } else {
+                    255
+                };
+                let [width, height] = layout.frame_size;
+                let mut frame = Vec::with_capacity(width * height);
+                for y in (0..height).rev() {
+                    for x in 0..width {
+                        let (cell, key, above) = cell(layout.index(angle, column, x, y));
+                        frame.push(convert_cell(cell, key, above, divisor));
+                    }
+                }
+                frames.push(frame);
+            }
+        }
+        Self { layout, frames }
+    }
+
+    /// The first animation of `swoosh` over `animation` of `below`, which starts again as often
+    /// as needed.
+    pub fn with_swoosh(below: &Self, animation: usize, swoosh: &Self) -> Self {
+        let columns = below.frame_size[0];
         let mut frames = Vec::with_capacity(swoosh.frames.len());
         for angle in 0..swoosh.angles {
             for is_reflection in [false, true] {
                 for i in 0..swoosh.anims[0] {
-                    let mut frame = bee
-                        .frame(1, i % bee.anims[1], angle, is_reflection)
+                    let below_frame = i % below.anims[animation];
+                    let mut frame = below
+                        .frame(animation, below_frame, angle, is_reflection)
                         .to_vec();
                     let over = swoosh.frame(0, i, angle, is_reflection);
                     for (y, row) in over.chunks(swoosh.frame_size[0]).enumerate() {
@@ -165,9 +213,11 @@ impl SpriteAtlas {
             }
         }
         Self {
-            anims: vec![swoosh.anims[0]],
+            layout: SheetLayout {
+                anims: vec![swoosh.anims[0]],
+                ..below.layout.clone()
+            },
             frames,
-            ..bee.clone()
         }
     }
 
@@ -182,11 +232,13 @@ impl SpriteAtlas {
             spare: 0,
         });
         Self {
-            has_reflection: true,
-            angles: 1,
-            anims: vec![1],
-            frame_size: [3, 3],
-            anchors: [[3, 0, 0], [3, 6, 0]],
+            layout: SheetLayout {
+                has_reflection: true,
+                angles: 1,
+                anims: vec![1],
+                frame_size: [3, 3],
+                anchors: [[3, 0, 0], [3, 6, 0]],
+            },
             frames: vec![frame.to_vec(); 2],
         }
     }
@@ -232,7 +284,7 @@ fn layout_digit(glyph: u32) -> Option<i32> {
 }
 
 /// Height above the ground from layer 1, or [`SPRITE_HEIGHT_UNDEFINED`].
-fn cell_height(glyph: u32) -> u8 {
+pub fn cell_height(glyph: u32) -> u8 {
     match glyph as u8 {
         digit @ b'0'..=b'9' => digit - b'0',
         letter @ b'A'..=b'Z' => letter - b'A' + 10,
@@ -262,7 +314,7 @@ fn convert_cell(cell: &XpCell, key: [u8; 3], height: u8, divisor: u32) -> AnsiCe
 
 /// Layer 2 with the layers above it merged in. Cyan cells of the last layer are
 /// swooshes, which brighten what is below them.
-fn merge_layers(xp: &XpSprite) -> Vec<XpCell> {
+pub fn merge_layers(xp: &XpSprite) -> Vec<XpCell> {
     let mut merged = xp.layers[2].cells.clone();
     let last = xp.layers.len() - 1;
     for (i, layer) in xp.layers.iter().enumerate().skip(3) {
@@ -277,7 +329,7 @@ fn merge_layers(xp: &XpSprite) -> Vec<XpCell> {
     merged
 }
 
-fn merge_swoosh(base: &mut XpCell, mut swoosh: XpCell, key: [u8; 3]) {
+pub fn merge_swoosh(base: &mut XpCell, mut swoosh: XpCell, key: [u8; 3]) {
     let is_hidden = base.bg == MAGENTA;
     let fg_transparent = is_hidden || base.fg == key;
     let bg_transparent = is_hidden || base.bg == key;

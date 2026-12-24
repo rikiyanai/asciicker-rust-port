@@ -8,6 +8,7 @@ use asciicker_sim::movement::Surroundings;
 use asciicker_sim::movement::spherical::Sphere;
 use asciicker_sim::protocol::Contract;
 use asciicker_sim::server::{Rng, Server, ServerConfig, WATER};
+use asciicker_sim::skins::Skins;
 use asciicker_sim::transport::ServerTransport;
 
 use crate::asset_loader::constants::VISUAL_CELLS;
@@ -35,6 +36,7 @@ impl Rules {
             contract: Contract::numabe(),
             sphere,
             fly,
+            skins: Skins::built_in(),
         })
     }
 
