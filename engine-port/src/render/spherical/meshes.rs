@@ -2,14 +2,13 @@
 
 use std::f64::consts::PI;
 
-use super::{SphereView, Way, arc, is_upside_down};
+use super::{BLOCK, Bounds, SphereView, Vec4, Way, arc, is_upside_down};
 use crate::render::camera::GameCamera;
-use crate::render::mesh_shader::{
-    MeshInstance, ProjectedShape, Shape, compute_face_diffuse, transform,
-};
-use crate::render::parallel::{par_fill_cells, par_rows};
-use crate::render::sample_buffer::Sample;
+use crate::render::mesh_shader::{MeshInstance, Shape, ShapeList, compute_face_diffuse, transform};
+use crate::render::parallel::par_each;
+use crate::render::rasterizer::is_drawn;
 use crate::render::scene_pass::Scene;
+use crate::render::simd::vectorized;
 use crate::world::instance::{Bbox, RuntimeInstance, mesh_bbox};
 
 /// Nearby faces that are larger than this many screens are left out: a corner of theirs is
@@ -18,11 +17,33 @@ const MAX_SCREENS: i32 = 2;
 /// The rasterizer can not count farther than this, in samples.
 const MAX_COORDINATE: i32 = 1 << 14;
 
-/// The visible parts of a mesh, and which way they are seen.
-type ProjectedMesh = Option<(Way, Vec<ProjectedShape>)>;
+/// Where a position on the map is.
+struct Embedded {
+    pos: [f32; 3],
+    /// Not beyond the point opposite to the anchor.
+    is_on_sphere: bool,
+}
 
-/// The meshes on the screen in drawing order.
-pub(super) fn project(view: &SphereView, scene: &Scene, size: [i32; 2]) -> Vec<ProjectedMesh> {
+/// The visible parts of a mesh.
+#[derive(Default)]
+pub(super) struct ProjectedMesh {
+    /// Which way they are seen, if there are any.
+    pub way: Option<Way>,
+    pub shapes: ShapeList,
+    bounds: Bounds,
+    /// The vertices, and the points where they are.
+    embedded: Vec<Embedded>,
+    points: Vec<Vec4>,
+    vertices: Vec<Option<[i32; 3]>>,
+}
+
+/// Project the meshes of the map into `projected`, in drawing order. Returns how many there are.
+pub(super) fn project(
+    view: &SphereView,
+    scene: &Scene,
+    size: [i32; 2],
+    projected: &mut Vec<ProjectedMesh>,
+) -> usize {
     let mut meshes: Vec<(MeshInstance, Bbox)> = Vec::new();
     for instance in scene.world.query_visible(&[]) {
         if let RuntimeInstance::Mesh {
@@ -36,98 +57,141 @@ pub(super) fn project(view: &SphereView, scene: &Scene, size: [i32; 2]) -> Vec<P
     let placed = scene.placed.iter();
     meshes.extend(placed.map(|&(mesh, tm)| ((mesh, tm), mesh_bbox(mesh, tm))));
 
-    let mut projected: Vec<ProjectedMesh> = meshes.iter().map(|_| None).collect();
-    par_fill_cells(&mut projected, 1, |_, i| {
-        let (instance, bbox) = &meshes[i];
-        project_mesh(view, scene.camera, *instance, bbox, size)
-    });
-    projected
-}
-
-/// Draw what is seen one way.
-pub(super) fn draw(buf: &mut [Sample], size: [i32; 2], meshes: &[ProjectedMesh], way: Way) {
-    let meshes = meshes.iter().flatten().filter(|mesh| mesh.0 == way);
-    let shapes: Vec<_> = meshes.flat_map(|(_, shapes)| shapes).collect();
-    par_rows(buf, size[0] as usize, 16, |first_row, band| {
-        let first_row = first_row as i32;
-        let rows = first_row..first_row + band.len() as i32 / size[0];
-        for shape in &shapes {
-            shape.draw_rows(band, size[0], rows.clone(), f32::NEG_INFINITY, false);
-        }
-    });
-}
-
-fn project_mesh(
-    view: &SphereView,
-    camera: &GameCamera,
-    (mesh, tm): MeshInstance,
-    bbox: &Bbox,
-    size: [i32; 2],
-) -> ProjectedMesh {
-    let middle = [0, 2, 4].map(|i| ((bbox[i] + bbox[i + 1]) * 0.5) as f32);
-    let middle = view.see_position(middle)?;
-    let is_mirrored = is_upside_down(middle.key);
-    let [_, axis, _] = middle.vertex();
-    let ends = [0, 2, 4].map(|i| [bbox[i] as f32, bbox[i + 1] as f32]);
-    // The mirror image can be higher or lower on the screen.
-    if view.is_outside(ends, if is_mirrored { 1 } else { 2 }) {
-        return None;
+    if projected.len() < meshes.len() {
+        projected.resize_with(meshes.len(), ProjectedMesh::default);
     }
+    let mut tasks: Vec<_> = meshes.iter().zip(projected).collect();
+    par_each(&mut tasks, |((instance, bbox), projected)| {
+        project_mesh(view, scene.camera, *instance, bbox, size, projected);
+    });
+    meshes.len()
+}
 
-    let vertices: Vec<Option<[i32; 3]>> = mesh
-        .vertices
-        .iter()
-        .map(|v| {
-            let seen = view.see_position(transform(tm, [v.x, v.y, v.z, 1.0]))?;
-            (seen.way == middle.way).then(|| seen.vertex())
-        })
-        .collect();
-    let vertex = |i: u32| vertices.get(i as usize).copied().flatten();
-
-    let mut shapes = Vec::new();
-    for face in &mesh.faces {
-        let [Some(a), Some(b), Some(c)] = face.indices.map(vertex) else {
-            continue;
+vectorized! {
+    fn project_mesh(
+        view: &SphereView,
+        camera: &GameCamera,
+        instance: MeshInstance<'_>,
+        bbox: &Bbox,
+        size: [i32; 2],
+        projected: &mut ProjectedMesh,
+    ) {
+        projected.way = None;
+        projected.shapes.clear();
+        projected.bounds.update(view, [0, 2, 4].map(|i| [bbox[i] as f32, bbox[i + 1] as f32]));
+        // Off to the side it does not matter where the middle is.
+        if view.is_outside(&projected.bounds, 1) {
+            return;
+        }
+        let middle = [0, 2, 4].map(|i| ((bbox[i] + bbox[i + 1]) * 0.5) as f32);
+        let Some(middle) = view.see_position(middle) else {
+            return;
         };
-        let mut corners = [a, b, c];
-        if is_too_large(&corners, size) {
-            continue;
+        let is_mirrored = is_upside_down(middle.key);
+        let [_, axis, _] = middle.vertex();
+        // The mirror image can be higher or lower on the screen.
+        if !is_mirrored && view.is_outside(&projected.bounds, 2) {
+            return;
         }
-        let model = face.indices.map(|i| &mesh.vertices[i as usize]);
-        let diffuse = compute_face_diffuse(model.map(|v| [v.x, v.y, v.z]), tm, camera);
-        let mut colors = model.map(|v| [v.r, v.g, v.b]);
-        if is_mirrored {
-            for [_, y, _] in &mut corners {
-                *y = 2 * axis - *y;
-            }
-            // Mirroring flips the winding.
-            corners.swap(1, 2);
-            colors.swap(1, 2);
-        }
-        if corners
-            .iter()
-            .any(|[x, y, _]| x.abs().max(y.abs()) >= MAX_COORDINATE)
-        {
-            continue;
-        }
-        shapes.extend(ProjectedShape::new(
-            corners.map(|corner| with_flags(corner, size)),
-            Shape::Face {
-                colors,
-                diffuse,
-                double_sided: face.freestyle,
-            },
-        ));
+        projected.way = Some(middle.way);
+        projected.see_vertices(view, instance, middle.way);
+        projected.add_shapes(camera, instance, is_mirrored.then_some(axis), size);
     }
-    for edge in &mesh.edges {
-        if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
-            let [a, b] = [a, b].map(|end| with_flags(end, size));
-            shapes.extend(ProjectedShape::new([a, b, b], Shape::Edge));
-        }
-    }
-    (!shapes.is_empty()).then_some((middle.way, shapes))
 }
 
+impl ProjectedMesh {
+    #[inline(always)]
+    fn see_vertices(&mut self, view: &SphereView, (mesh, tm): MeshInstance, way: Way) {
+        let count = mesh.vertices.len();
+        self.embedded.resize_with(count, || Embedded {
+            pos: [f32::NAN; 3],
+            is_on_sphere: false,
+        });
+        self.points.resize(count, [0.0; 4]);
+        let places = self.embedded.iter_mut().zip(&mut self.points);
+        for (v, (embedded, point)) in mesh.vertices.iter().zip(places) {
+            let pos = transform(tm, [v.x, v.y, v.z, 1.0]);
+            // Most meshes stay where they are, and finding out where that is takes long.
+            if embedded.pos != pos {
+                *embedded = Embedded {
+                    pos,
+                    is_on_sphere: view.is_on_sphere(pos[0], pos[1]),
+                };
+                *point = view.embed(pos);
+            }
+        }
+
+        self.vertices.clear();
+        let blocks = self.points.chunks(BLOCK).zip(self.embedded.chunks(BLOCK));
+        for (points, embedded) in blocks {
+            let mut seen = [None; BLOCK];
+            view.see_block(points, &mut seen);
+            let vertices = seen.iter().zip(embedded).map(|(seen, embedded)| {
+                let seen = seen.filter(|seen| embedded.is_on_sphere && seen.way == way)?;
+                Some(seen.vertex())
+            });
+            self.vertices.extend(vertices);
+        }
+    }
+
+    /// `mirror` is the row of the screen that the mesh is turned around, if it is upside down.
+    #[inline(always)]
+    fn add_shapes(
+        &mut self,
+        camera: &GameCamera,
+        (mesh, tm): MeshInstance,
+        mirror: Option<i32>,
+        size: [i32; 2],
+    ) {
+        let vertex = |i: u32| self.vertices.get(i as usize).copied().flatten();
+        for face in &mesh.faces {
+            let [Some(a), Some(b), Some(c)] = face.indices.map(vertex) else {
+                continue;
+            };
+            let mut corners = [a, b, c];
+            if is_too_large(&corners, size) {
+                continue;
+            }
+            let model = face.indices.map(|i| &mesh.vertices[i as usize]);
+            let mut colors = model.map(|v| [v.r, v.g, v.b]);
+            if let Some(axis) = mirror {
+                for [_, y, _] in &mut corners {
+                    *y = 2 * axis - *y;
+                }
+                // Mirroring flips the winding.
+                corners.swap(1, 2);
+                colors.swap(1, 2);
+            }
+            if corners
+                .iter()
+                .any(|[x, y, _]| x.abs().max(y.abs()) >= MAX_COORDINATE)
+            {
+                continue;
+            }
+            let corners = corners.map(|corner| with_flags(corner, size));
+            if !is_drawn(corners.each_ref(), face.freestyle) {
+                continue;
+            }
+            let diffuse = compute_face_diffuse(model.map(|v| [v.x, v.y, v.z]), tm, camera);
+            self.shapes.push(
+                corners,
+                Shape::Face {
+                    colors,
+                    diffuse,
+                    double_sided: face.freestyle,
+                },
+            );
+        }
+        for edge in &mesh.edges {
+            if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
+                let [a, b] = [a, b].map(|end| with_flags(end, size));
+                self.shapes.push([a, b, b], Shape::Edge);
+            }
+        }
+    }
+}
+
+#[inline(always)]
 fn with_flags([x, y, key]: [i32; 3], size: [i32; 2]) -> [i32; 4] {
     [
         x,

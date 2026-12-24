@@ -18,6 +18,8 @@ use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::render_pipeline_system;
 use asciicker_engine::render::resolve_bridge::XTERM_256_PALETTE;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
+use asciicker_engine::render::spherical::Planet;
+use asciicker_sim::movement::spherical::Sphere;
 use bevy::prelude::*;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -61,10 +63,14 @@ fn frames_stay_as_they_were() {
             let world = scene::load_map(map.as_deref());
             let mut schedule = Schedule::default();
             schedule.add_systems(render_pipeline_system);
-            scene = (!scene::lacks_meshes(&world)).then_some((world, schedule));
+            let numbers: Vec<f32> = view[2..].iter().map(|field| number(field)).collect();
+            let sphere = numbers.split_first().map(|(&kappa, anchor)| {
+                Sphere::new(kappa, anchor.try_into().expect("anchor")).expect("curvature")
+            });
+            scene = (!scene::lacks_meshes(&world)).then_some((world, schedule, sphere));
             continue;
         }
-        let Some((world, schedule)) = &mut scene else {
+        let Some((world, schedule, sphere)) = &mut scene else {
             continue;
         };
         let [width, height] = [&view[6], &view[7]].map(|v| number(v));
@@ -75,15 +81,24 @@ fn frames_stay_as_they_were() {
         world.insert_resource(AsciiCellGrid::new(width, height));
         world.resource_mut::<ShapeVectorConfig>().mode =
             ShapeVectorMode::parse(&view[8]).expect("mode");
-        world.insert_resource(GameCamera::default());
-        let pos = [number(&view[1]), number(&view[2])];
+        let pos: [f32; 2] = [number(&view[1]), number(&view[2])];
         let is_perspective = view[4] == "1";
+        let planet = sphere.map(|sphere| Planet {
+            sphere,
+            pose: sphere.pose_at(pos[0], pos[1]),
+            first_person: is_perspective,
+            pitch: number(&view[5]),
+        });
+        world.insert_resource(GameCamera {
+            planet,
+            ..default()
+        });
         scene::set_view(
             world,
             pos,
             number(&view[3]),
             is_perspective,
-            number(&view[5]),
+            sphere.map_or_else(|| number(&view[5]), |_| 0),
         );
         schedule.run(world);
 

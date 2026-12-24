@@ -39,7 +39,7 @@ pub struct Scene<'a> {
     pub water: f32,
 }
 
-/// How long the parts of a frame took. What bands do side by side counts by its share.
+/// How long the parts of a frame or a band took.
 #[derive(Default)]
 pub struct SceneTiming {
     pub project: Duration,
@@ -47,7 +47,33 @@ pub struct SceneTiming {
     pub terrain: Duration,
     pub meshes: Duration,
     pub shadow: Duration,
+    /// On a sphere, the water itself.
     pub reflection: Duration,
+}
+
+impl SceneTiming {
+    /// A frame whose bands were drawn side by side in the time `raster`. Each part counts by its
+    /// share of that.
+    pub fn of_bands(project: Duration, raster: Duration, bands: &[Band]) -> Self {
+        let parts = |t: &Self| [t.clear, t.terrain, t.meshes, t.shadow, t.reflection];
+        let mut sums = [Duration::ZERO; 5];
+        for band in bands {
+            for (sum, part) in sums.iter_mut().zip(parts(&band.timing)) {
+                *sum += part;
+            }
+        }
+        let all = sums.iter().sum::<Duration>().as_secs_f64().max(1e-9);
+        let [clear, terrain, meshes, shadow, reflection] =
+            sums.map(|sum| raster.mul_f64(sum.as_secs_f64() / all));
+        Self {
+            project,
+            clear,
+            terrain,
+            meshes,
+            shadow,
+            reflection,
+        }
+    }
 }
 
 /// Memory that the next frame uses again.
@@ -136,14 +162,25 @@ vectorized! {
 }
 
 /// Rows of the sample buffer that one thread draws.
-struct Band<'a> {
-    first_row: i32,
-    samples: &'a mut [Sample],
-    clear: Duration,
-    terrain: Duration,
-    meshes: Duration,
-    shadow: Duration,
-    reflection: Duration,
+pub struct Band<'a> {
+    pub first_row: i32,
+    pub samples: &'a mut [Sample],
+    pub timing: SceneTiming,
+}
+
+impl<'a> Band<'a> {
+    pub fn split(buffer: &'a mut SampleBuffer) -> Vec<Self> {
+        let rows = band_rows(buffer.height as usize, 16);
+        let bands = buffer.samples.chunks_mut(rows * buffer.width as usize);
+        bands
+            .enumerate()
+            .map(|(i, samples)| Self {
+                first_row: (i * rows) as i32,
+                samples,
+                timing: SceneTiming::default(),
+            })
+            .collect()
+    }
 }
 
 /// Draw the scene on `buffer`, whatever is there. For spheres, `spherical::draw` does this.
@@ -173,34 +210,9 @@ pub fn draw(scene: &Scene, buffer: &mut SampleBuffer, memory: &mut SceneMemory) 
     let project = start.elapsed();
 
     let start = Instant::now();
-    let rows = band_rows(size[1] as usize, 16);
-    let bands = buffer.samples.chunks_mut(rows * size[0] as usize);
-    let mut bands: Vec<Band> = bands
-        .enumerate()
-        .map(|(i, samples)| Band {
-            first_row: (i * rows) as i32,
-            samples,
-            clear: Duration::ZERO,
-            terrain: Duration::ZERO,
-            meshes: Duration::ZERO,
-            shadow: Duration::ZERO,
-            reflection: Duration::ZERO,
-        })
-        .collect();
+    let mut bands = Band::split(buffer);
     par_each(&mut bands, |band| draw_band(scene, &views, size[0], band));
-    let raster = start.elapsed();
-
-    let sum = |part: fn(&Band) -> Duration| bands.iter().map(part).sum::<Duration>();
-    let all = sum(|band| band.clear + band.terrain + band.meshes + band.shadow + band.reflection);
-    let share = |part| raster.mul_f64(sum(part).as_secs_f64() / all.as_secs_f64().max(1e-9));
-    let timing = SceneTiming {
-        project,
-        clear: share(|band| band.clear),
-        terrain: share(|band| band.terrain),
-        meshes: share(|band| band.meshes),
-        shadow: share(|band| band.shadow),
-        reflection: share(|band| band.reflection),
-    };
+    let timing = SceneTiming::of_bands(project, start.elapsed(), &bands);
     for (i, view) in views.into_iter().enumerate() {
         memory.patches[i] = emptied(view.patches);
         memory.meshes[i] = view.meshes;
@@ -218,7 +230,7 @@ vectorized! {
             start = now;
         };
         band.samples.fill(Sample::clear_state());
-        lap(&mut band.clear);
+        lap(&mut band.timing.clear);
 
         for view in views {
             let strips = if view.is_reflection {
@@ -238,10 +250,10 @@ vectorized! {
                 }
             }
             if !view.is_reflection {
-                lap(&mut band.terrain);
+                lap(&mut band.timing.terrain);
             }
             for mesh in &view.meshes[..view.visible_meshes.len()] {
-                mesh.draw_rows(
+                mesh.shapes.draw_rows(
                     band.samples,
                     buf_w,
                     rows.clone(),
@@ -251,9 +263,9 @@ vectorized! {
                 );
             }
             if view.is_reflection {
-                lap(&mut band.reflection);
+                lap(&mut band.timing.reflection);
             } else {
-                lap(&mut band.meshes);
+                lap(&mut band.timing.meshes);
                 if let Some(materials) = scene.materials {
                     draw_player_shadow(
                         band.samples,
@@ -263,7 +275,7 @@ vectorized! {
                         materials,
                     );
                 }
-                lap(&mut band.shadow);
+                lap(&mut band.timing.shadow);
             }
         }
     }
@@ -285,7 +297,7 @@ impl Strips {
 
     /// The strips that have samples below `height`.
     #[inline(always)]
-    fn below(samples: &[Sample], buf_w: i32, height: f32) -> Self {
+    pub fn below(samples: &[Sample], buf_w: i32, height: f32) -> Self {
         let mut strips = Self {
             open: 0,
             ..Self::all(buf_w)
@@ -298,6 +310,10 @@ impl Strips {
             }
         }
         strips
+    }
+
+    pub fn are_closed(&self) -> bool {
+        self.open == 0
     }
 
     /// Whether something in these screen columns touches an open strip.

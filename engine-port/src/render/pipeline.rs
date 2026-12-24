@@ -304,7 +304,7 @@ pub fn render_pipeline_system(
         water: water_surface,
     };
     let drawn = match sphere_view {
-        Some(view) => spherical::draw(view, &scene, &mut sample_buffer),
+        Some(view) => spherical::draw(view, &scene, &mut sample_buffer, &mut memory.sphere),
         None => scene_pass::draw(&scene, &mut sample_buffer, &mut memory.scene),
     };
     timing.project_us = us(drawn.project);
@@ -525,6 +525,7 @@ pub fn render_pipeline_system(
 #[derive(Default)]
 pub struct FrameMemory {
     scene: scene_pass::SceneMemory,
+    sphere: spherical::SphereMemory,
     cells: Vec<AnsiCell>,
     bands: Vec<cell_pass::BandMemory>,
     /// Of the materials.

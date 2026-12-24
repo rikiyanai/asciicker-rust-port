@@ -1,4 +1,6 @@
 # name x y yaw perspective frame columns rows mode, by map
+# Curvature and anchor after the name of a map make it a sphere. There, perspective means first
+# person, and frame is how many degrees the player looks up.
 map -
 spawn_small 0 15 45 0 0 106 60 original_only
 spawn_small_shapes 0 15 45 1 7 106 60 combined
@@ -19,3 +21,17 @@ campus_lamps 760 900 -57.4 0 0 213 120 combined
 campus_odd 978.86 986.82 12.5 1 4 45 36 combined
 campus_large 978.86 986.82 100 1 8 480 270 combined
 campus_large_flat 760 900 -57.4 0 9 480 270 original_only
+map game_map_y8_s3_local.a3d 1.5980577e-4 26 26 55
+sphere -2.8 -73.6 45 0 0 240 135 combined
+sphere_small -2.8 -73.6 200 0 0 106 60 original_only
+sphere_odd 60 -20 310 0 0 45 36 harri_priority
+sphere_eyes -2.8 -73.6 117 1 0 240 135 combined
+sphere_eyes_up 60 -20 80 1 35 320 180 original_only
+sphere_eyes_down -2.8 -73.6 10 1 -50 213 120 combined
+sphere_far 270 -168 150 0 0 320 180 combined
+sphere_large -2.8 -73.6 281.5 0 0 480 270 original_only
+sphere_large_shapes 60 -20 12.5 0 0 480 270 combined
+map ../numabe_town/output.a3d
+town 1787 1559 0 0 0 200 112 combined
+town_perspective 1787 1559 180 1 5 240 135 original_only
+town_large 1787 1559 180 0 0 480 270 combined

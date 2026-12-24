@@ -826,7 +826,6 @@ mod tests {
     #[test]
     fn resolve_auto_mat_horizontal_split_uses_upper_row_as_foreground() {
         let materials = test_materials();
-        let (samples, dw, _dh) = make_samples(4, 4);
 
         // Row 0 is the lower one: the sample buffer is y-up.
         let lower = Sample {
@@ -1092,7 +1091,6 @@ mod tests {
     #[test]
     fn test_resolve_auto_mat_equal_split_colors_fall_back_to_dither() {
         let materials = test_materials();
-        let backing = vec![Sample::clear_state(); 16];
         let sample = Sample {
             visual: 0x7FFF,
             diffuse: 255,

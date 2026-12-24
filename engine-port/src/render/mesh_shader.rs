@@ -104,7 +104,7 @@ pub(super) enum Shape {
 }
 
 /// Part of a mesh in sample-buffer coordinates, ready to rasterize.
-pub(super) struct ProjectedShape {
+struct ProjectedShape {
     vertices: [[i32; 4]; 3],
     /// Screen rows the shape can touch.
     rows: Range<i32>,
@@ -112,17 +112,6 @@ pub(super) struct ProjectedShape {
 }
 
 impl ProjectedShape {
-    /// `None` if it is entirely off one side of the buffer.
-    #[inline(always)]
-    pub fn new(vertices: [[i32; 4]; 3], shape: Shape) -> Option<Self> {
-        let [a, b, c] = &vertices;
-        (a[3] & b[3] & c[3] == 0).then(|| Self {
-            rows: a[1].min(b[1]).min(c[1])..a[1].max(b[1]).max(c[1]) + 1,
-            vertices,
-            shape,
-        })
-    }
-
     /// Edges mark samples of any height, so they count for all strips.
     #[inline(always)]
     fn touches(&self, strips: &Strips) -> bool {
@@ -131,7 +120,7 @@ impl ProjectedShape {
     }
 
     #[inline(always)]
-    pub fn draw_rows(
+    fn draw_rows(
         &self,
         buf: &mut [Sample],
         buf_w: i32,
@@ -241,13 +230,68 @@ impl<'a> MeshProjection<'a> {
     }
 }
 
+/// Shapes that are drawn in order.
+#[derive(Default)]
+pub(super) struct ShapeList {
+    shapes: Vec<ProjectedShape>,
+    /// Screen rows the shapes can touch.
+    rows: Range<i32>,
+}
+
+impl ShapeList {
+    pub fn clear(&mut self) {
+        self.shapes.clear();
+        self.rows = 0..0;
+    }
+
+    /// Add a shape, unless it is entirely off one side of the buffer.
+    #[inline(always)]
+    pub fn push(&mut self, vertices: [[i32; 4]; 3], shape: Shape) {
+        let [a, b, c] = &vertices;
+        if a[3] & b[3] & c[3] != 0 {
+            return;
+        }
+        let rows = a[1].min(b[1]).min(c[1])..a[1].max(b[1]).max(c[1]) + 1;
+        self.rows = if self.shapes.is_empty() {
+            rows.clone()
+        } else {
+            self.rows.start.min(rows.start)..self.rows.end.max(rows.end)
+        };
+        self.shapes.push(ProjectedShape {
+            vertices,
+            rows,
+            shape,
+        });
+    }
+
+    /// Draw what lies in the screen rows `rows`; `buf` holds only those. Faces that touch none
+    /// of `strips` are left out.
+    #[inline(always)]
+    pub fn draw_rows(
+        &self,
+        buf: &mut [Sample],
+        buf_w: i32,
+        rows: Range<i32>,
+        water: f32,
+        reflection: bool,
+        strips: &Strips,
+    ) {
+        if !overlap(&self.rows, &rows) {
+            return;
+        }
+        for shape in &self.shapes {
+            if overlap(&shape.rows, &rows) && shape.touches(strips) {
+                shape.draw_rows(buf, buf_w, rows.clone(), water, reflection);
+            }
+        }
+    }
+}
+
 /// The faces and edges of a mesh instance that can be seen.
 #[derive(Default)]
 pub(super) struct ProjectedMesh {
     vertices: Vec<Option<[i32; 4]>>,
-    shapes: Vec<ProjectedShape>,
-    /// Screen rows the shapes can touch.
-    rows: Range<i32>,
+    pub shapes: ShapeList,
 }
 
 impl ProjectedMesh {
@@ -283,7 +327,7 @@ impl ProjectedMesh {
                 continue;
             }
             let model = face.indices.map(|i| &mesh.vertices[i as usize]);
-            self.shapes.extend(ProjectedShape::new(
+            self.shapes.push(
                 [a, b, c],
                 Shape::Face {
                     colors: model.map(|v| [v.r, v.g, v.b]),
@@ -294,37 +338,11 @@ impl ProjectedMesh {
                     ),
                     double_sided: face.freestyle,
                 },
-            ));
+            );
         }
         for edge in &mesh.edges {
             if let (Some(a), Some(b)) = (vertex(edge.v0), vertex(edge.v1)) {
-                self.shapes
-                    .extend(ProjectedShape::new([a, b, b], Shape::Edge));
-            }
-        }
-        let rows = || self.shapes.iter().map(|shape| &shape.rows);
-        let start = rows().map(|rows| rows.start).min().unwrap_or(0);
-        self.rows = start..rows().map(|rows| rows.end).max().unwrap_or(0);
-    }
-
-    /// Draw what lies in the screen rows `rows`; `buf` holds only those. Faces that touch none
-    /// of `strips` are left out.
-    #[inline(always)]
-    pub fn draw_rows(
-        &self,
-        buf: &mut [Sample],
-        buf_w: i32,
-        rows: Range<i32>,
-        water: f32,
-        reflection: bool,
-        strips: &Strips,
-    ) {
-        if !overlap(&self.rows, &rows) {
-            return;
-        }
-        for shape in &self.shapes {
-            if overlap(&shape.rows, &rows) && shape.touches(strips) {
-                shape.draw_rows(buf, buf_w, rows.clone(), water, reflection);
+                self.shapes.push([a, b, b], Shape::Edge);
             }
         }
     }
@@ -359,11 +377,12 @@ pub fn render_meshes(
     });
     let buf_w = size[0];
     let strips = Strips::all(buf_w);
-    par_rows(buf, buf_w as usize, BAND_ROWS, |first_row, band| {
+    par_rows(buf, buf_w as usize, 16, |first_row, band| {
         let first_row = first_row as i32;
         let rows = first_row..first_row + band.len() as i32 / buf_w;
         for mesh in &projected {
-            mesh.draw_rows(band, buf_w, rows.clone(), water, reflection, &strips);
+            mesh.shapes
+                .draw_rows(band, buf_w, rows.clone(), water, reflection, &strips);
         }
     });
 }
