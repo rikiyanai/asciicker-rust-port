@@ -7,6 +7,7 @@ use asciicker_engine::app::add_game;
 use asciicker_engine::cli::{self, Command, Invocation, LaunchOptions};
 use asciicker_engine::commands;
 use asciicker_engine::observe::ObservePlugin;
+use asciicker_engine::render::parallel::task_pools;
 use asciicker_engine::session::hosting;
 use asciicker_engine::terminal::{HeadlessPlugins, TerminalPlugin, terminal_cells};
 use asciicker_engine::web_pack;
@@ -94,7 +95,7 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
             primary_window: Some(primary_window(&options)),
             ..default()
         };
-        app.add_plugins(DefaultPlugins.set(window).set(assets));
+        app.add_plugins(DefaultPlugins.set(window).set(assets).set(task_pools()));
     }
 
     let is_observed = options.observe.is_some();
