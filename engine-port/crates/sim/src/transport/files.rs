@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 /// The answer to a request for a file in `root`; `None` if the request is for something else.
 pub fn answer(root: &Path, lines: &[String]) -> Option<Vec<u8>> {
     let target = lines[0].strip_prefix("GET ")?.strip_suffix(" HTTP/1.1")?;
-    let (path, version) = target.split_once('?').unwrap_or((target, ""));
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let path = match path {
         "/" => "/index.html",
         path => path,
@@ -16,10 +16,10 @@ pub fn answer(root: &Path, lines: &[String]) -> Option<Vec<u8>> {
         return Some(missing.into_bytes());
     };
     let mut headers = format!("Content-Type: {}", content_type(&file));
-    // The page asks for its other files with a version.
-    headers += match version {
-        "" => "\r\nCache-Control: no-cache",
-        _ => "\r\nCache-Control: max-age=31536000, immutable",
+    // The page asks for its other files with a version. Its own address can say what to play.
+    headers += match query.starts_with("v=") {
+        true => "\r\nCache-Control: max-age=31536000, immutable",
+        false => "\r\nCache-Control: no-cache",
     };
     let encodings = super::http::header(lines, "Accept-Encoding").unwrap_or_default();
     let packed = encodings.contains("gzip").then(|| {

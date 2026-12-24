@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -121,12 +122,12 @@ pub fn set_maps(list: &str) -> Result<(), String> {
 
 /// Downloads and loads the map.
 pub fn load_aside(
-    choice: MapChoice,
+    mut choice: MapChoice,
     progress: Arc<Progress>,
     result: Sender<Result<LoadedMap, LoadError>>,
 ) {
     spawn_local(async move {
-        let loaded = match download_map(&choice, progress.clone()).await {
+        let loaded = match download_map(&mut choice, progress.clone()).await {
             Ok(pack) => load_in_steps(&choice, &pack, &progress).await,
             Err(error) => Err(LoadError::Download(error)),
         };
@@ -171,15 +172,18 @@ async fn pause() {
     let _ = JsFuture::from(drawn).await;
 }
 
-/// Returns the pack of the map.
-async fn download_map(choice: &MapChoice, progress: Arc<Progress>) -> Result<Vec<u8>, String> {
+/// Returns the pack of the map, and puts the path of the map in the pack into the choice.
+async fn download_map(choice: &mut MapChoice, progress: Arc<Progress>) -> Result<Vec<u8>, String> {
     const STEPS: usize = 100;
     let maps = maps();
     let map = match &choice.map {
-        Some(name) => maps.iter().find(|map| map.map.ends_with(name.as_str())),
+        Some(name) => maps.iter().find(|map| Path::new(&map.map).ends_with(name)),
         None => maps.first(),
     };
     let map = map.ok_or("this map does not exist here")?;
+    if let Some(name) = &mut choice.map {
+        name.clone_from(&map.map);
+    }
     let page = PAGE.with_borrow(Clone::clone).ok_or("there is no page")?;
     progress.expect(STEPS);
     let mut done = 0;

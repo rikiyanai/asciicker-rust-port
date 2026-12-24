@@ -71,8 +71,8 @@ async function findOwnServer() {
 
 async function download() {
   maps = await (await request("maps.json")).text();
-  const wanted = parameters.get("map") ?? "";
-  const map = JSON.parse(maps).find(({ map }) => map.endsWith(wanted));
+  const wanted = parameters.get("map");
+  const map = JSON.parse(maps).find(({ map }) => !wanted || `/${map}`.endsWith(`/${wanted}`));
   const shares = { "asciicker_bg.wasm": 0.7, "game.pack": 0.2 };
   if (map) shares[map.pack] = 0.1;
   const done = {};

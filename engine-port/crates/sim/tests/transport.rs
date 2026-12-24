@@ -487,9 +487,11 @@ fn the_page_and_nothing_else_is_handed_out() {
 
     let index = get("/?player=ann", "");
     assert!(index.starts_with("HTTP/1.1 200") && index.ends_with("\r\n\r\npage"));
+    assert!(index.contains("Cache-Control: no-cache"));
     assert!(get("/game.wasm?v=1", "").ends_with("\r\n\r\nlong"));
     let packed = get("/game.wasm?v=1", "Accept-Encoding: gzip, br\r\n");
     assert!(packed.contains("Content-Type: application/wasm\r\n"));
+    assert!(packed.contains("immutable"));
     assert!(packed.contains("Content-Encoding: gzip\r\n") && packed.ends_with("\r\n\r\ngz"));
     for path in [
         "/../secret.txt",
