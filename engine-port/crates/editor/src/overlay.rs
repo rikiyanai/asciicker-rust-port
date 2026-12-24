@@ -54,7 +54,7 @@ impl Place {
 /// direction in which they are `step` apart. The middle between two cells goes to one of them,
 /// also if it is not hit exactly.
 fn is_on_line(from_line: f64, step: f64) -> bool {
-    const BIAS: f64 = 1e-3;
+    const BIAS: f64 = 1e-6;
     (-0.5..0.5).contains(&(from_line / step + BIAS))
 }
 
