@@ -163,57 +163,33 @@ impl RuntimeTerrain {
         find_patch(root, self.level, [self.base_x, self.base_y], [x, y])
     }
 
-    /// Bilinear height interpolation at arbitrary world coordinates.
+    /// Height of the ground in world units, `None` where there is no terrain.
     ///
-    /// Returns `None` if `(world_x, world_y)` is outside all loaded terrain
-    /// patches. Phase 5 shadow uses f64 directly. Phase 6 physics callers
-    /// must cast to f32 at call site:
-    /// `let h = terrain.interpolate_height(x, y).map(|v| v as f32)`.
-    ///
-    /// P5-120 FIX: All callers MUST handle the `None` return (position outside
-    /// all terrain patches). The shadow system (Plan 05-06) calls this inside
-    /// a raycast loop -- if the ray exits terrain bounds, `interpolate_height`
-    /// returns `None` and the caller must `continue` the loop.
-    ///
-    /// P5-312 FIX: Returns `Option<f64>`. Phase 5 shadow uses f64 directly.
-    /// Phase 6 physics callers must cast to f32 at call site.
+    /// On the triangles that are drawn, as C++ `HitTerrain`.
     pub fn interpolate_height(&self, world_x: f64, world_y: f64) -> Option<f64> {
-        // Convert world coordinates to patch coordinates
-        let patch_x = (world_x / VISUAL_CELLS as f64).floor() as i32;
-        let patch_y = (world_y / VISUAL_CELLS as f64).floor() as i32;
+        let size = VISUAL_CELLS as f64;
+        let [patch_x, patch_y] = [world_x, world_y].map(|v| (v / size).floor());
+        let patch = self.get_patch_at(patch_x as i32, patch_y as i32)?;
 
-        let patch = self.get_patch_at(patch_x, patch_y)?;
+        let split = |world: f64, patch: f64| {
+            let pos = (world / size - patch) * HEIGHT_CELLS as f64;
+            let cell = (pos as usize).min(HEIGHT_CELLS - 1);
+            (cell, pos - cell as f64)
+        };
+        let ((hx, fx), (hy, fy)) = (split(world_x, patch_x), split(world_y, patch_y));
+        let h = |dx: usize, dy: usize| patch.height[hy + dy][hx + dx] as f64;
 
-        // Local coordinates within the patch [0..VISUAL_CELLS)
-        let local_x = world_x - (patch_x as f64 * VISUAL_CELLS as f64);
-        let local_y = world_y - (patch_y as f64 * VISUAL_CELLS as f64);
-
-        // Map local coords to height grid [0..HEIGHT_CELLS]
-        let hx = local_x / VISUAL_CELLS as f64 * HEIGHT_CELLS as f64;
-        let hy = local_y / VISUAL_CELLS as f64 * HEIGHT_CELLS as f64;
-
-        let ix = hx.floor() as usize;
-        let iy = hy.floor() as usize;
-        let fx = hx - ix as f64;
-        let fy = hy - iy as f64;
-
-        // Clamp to valid indices for bilinear interpolation
-        let ix0 = ix.min(HEIGHT_CELLS - 1);
-        let iy0 = iy.min(HEIGHT_CELLS - 1);
-        let ix1 = ix0 + 1;
-        let iy1 = iy0 + 1;
-
-        let h00 = patch.height[iy0][ix0] as f64;
-        let h10 = patch.height[iy0][ix1] as f64;
-        let h01 = patch.height[iy1][ix0] as f64;
-        let h11 = patch.height[iy1][ix1] as f64;
-
-        let height = h00 * (1.0 - fx) * (1.0 - fy)
-            + h10 * fx * (1.0 - fy)
-            + h01 * (1.0 - fx) * fy
-            + h11 * fx * fy;
-
-        // Convert raw u16 height to world units (F238 FIX: was * HEIGHT_SCALE, must be /)
+        let height = if patch.diag & (1 << (hx + hy * HEIGHT_CELLS)) != 0 {
+            if fx + fy <= 1.0 {
+                h(0, 0) + fx * (h(1, 0) - h(0, 0)) + fy * (h(0, 1) - h(0, 0))
+            } else {
+                h(1, 1) + (1.0 - fx) * (h(0, 1) - h(1, 1)) + (1.0 - fy) * (h(1, 0) - h(1, 1))
+            }
+        } else if fx <= fy {
+            h(0, 0) + fx * (h(1, 1) - h(0, 1)) + fy * (h(0, 1) - h(0, 0))
+        } else {
+            h(0, 0) + fx * (h(1, 0) - h(0, 0)) + fy * (h(1, 1) - h(1, 0))
+        };
         Some(height / HEIGHT_SCALE as f64)
     }
 
@@ -402,6 +378,20 @@ mod tests {
             expected,
             h.unwrap()
         );
+    }
+
+    #[test]
+    fn ground_lies_on_the_triangles() {
+        let mut patch = make_patch(0, 0, 0);
+        patch.height[0][1] = 160; // at (2, 0)
+        for (diag, east, north, middle) in [(0, 5.0, 0.0, 0.0), (1, 5.0, 0.0, 5.0)] {
+            patch.diag = diag;
+            let terrain = make_runtime_terrain(std::slice::from_ref(&patch));
+            let ground = |x, y| terrain.interpolate_height(x, y).unwrap();
+            assert_eq!(ground(1.0, 0.0), east, "diag {diag}");
+            assert_eq!(ground(0.0, 1.0), north, "diag {diag}");
+            assert_eq!(ground(1.0, 1.0), middle, "diag {diag}");
+        }
     }
 
     #[test]
