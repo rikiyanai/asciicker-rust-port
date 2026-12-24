@@ -81,9 +81,9 @@ mod writer {
         base.extend(read_all(files_in(folders))?);
 
         let installed = available_maps();
-        let is_installed = |map: &&String| {
+        let is_installed = |map: &str| {
             let mut paths = installed.iter().filter_map(|entry| entry.map.as_ref());
-            LOCAL_MAP.ends_with(map.as_str()) || paths.any(|path| path.ends_with(map))
+            LOCAL_MAP.ends_with(map) || paths.any(|path| path.ends_with(map))
         };
         if let Some(map) = maps.iter().find(|map| !is_installed(map)) {
             return Err(format!("{map} is not one of the installed maps"));
