@@ -493,17 +493,29 @@ fn swing_in_reach(player: &mut Player, enemy: [f32; 2]) {
 /// "In reach" is where the enemy is on the server; see `fights_by_the_picture`.
 #[test]
 fn a_player_wins_who_swings_at_an_enemy_in_reach() {
-    assert!(wins_a_fight(false, swing_in_reach));
+    assert_wins(false, swing_in_reach);
 }
 
-fn wins_of_60(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2]) + Sync) -> usize {
+/// The server rolls dice, so that a single fight can be lost by chance.
+fn assert_wins(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2]) + Sync) {
+    let won = wins(6, 1, auto_attack, defends);
+    assert!(won >= 5, "{won} of 6 fights won");
+}
+
+/// How many fights are won by some players at the same time, one after the other by each.
+fn wins(
+    players: usize,
+    fights: usize,
+    auto_attack: bool,
+    defends: impl Fn(&mut Player, [f32; 2]) + Sync,
+) -> usize {
     std::thread::scope(|scope| {
         let fight = || {
-            (0..5)
+            (0..fights)
                 .filter(|_| wins_a_fight(auto_attack, &defends))
                 .count()
         };
-        let threads: Vec<_> = (0..12).map(|_| scope.spawn(fight)).collect();
+        let threads: Vec<_> = (0..players).map(|_| scope.spawn(fight)).collect();
         threads
             .into_iter()
             .map(|thread| thread.join().unwrap())
@@ -516,7 +528,7 @@ fn wins_of_60(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2]) + Sync)
 #[test]
 #[ignore = "a measurement"]
 fn fights_by_the_picture() {
-    let won = wins_of_60(false, |player, enemy| {
+    let won = wins(12, 5, false, |player, enemy| {
         player.face(enemy);
         if player.distance(enemy) < 3.4 {
             press_r(player);
@@ -545,7 +557,7 @@ fn the_companion_is_no_target() {
 #[test]
 fn a_player_with_a_sword_wins_without_a_key() {
     assert!(Settings::default().auto_attack);
-    assert!(wins_a_fight(true, |_, _| ()));
+    assert_wins(true, |_, _| ());
 }
 
 #[test]

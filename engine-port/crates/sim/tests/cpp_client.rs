@@ -365,7 +365,8 @@ fn a_cpp_player_bears_items_that_it_does_not_know() {
 fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
     let limits = Limits {
         ping: Duration::from_millis(300),
-        idle: Duration::from_millis(1500),
+        // The client connects before it loads its sprites, and answers only after that.
+        idle: Duration::from_secs(10),
         ..Limits::default()
     };
     let mut host = Host::start(2, limits, map(), Arc::new(Flat));
@@ -421,11 +422,11 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         &mut host,
         &mut [&mut ann, &mut bob],
         None,
-        5,
+        15,
         "waiting",
         |cpp, _| {
             assert_eq!([&cpp[0].end, &cpp[1].end], [&None, &None]);
-            begin.elapsed() > Duration::from_secs(4)
+            begin.elapsed() > Duration::from_secs(12)
         },
     );
     assert_eq!(ann.report.players[&1].2, "Bob");

@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use asciicker_sim::client::*;
@@ -87,12 +87,15 @@ pub struct Report {
     pub items: BTreeMap<u16, [u16; 3]>,
 }
 
+const SILENT_END: &str = "ended without a word:";
+
 pub struct CppClient {
     pub process: Child,
     lines: Receiver<String>,
     coming: Report,
     pub report: Report,
     pub said: Vec<(u16, String)>,
+    /// How it ended: its last word, or how the process ended without one.
     pub end: Option<String>,
 }
 
@@ -147,7 +150,20 @@ impl CppClient {
     }
 
     pub fn read(&mut self) {
-        while let Ok(line) = self.lines.try_recv() {
+        loop {
+            let line = match self.lines.try_recv() {
+                Ok(line) => line,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    // It crashes if the connection ends while it sends.
+                    if self.end.is_none()
+                        && let Some(status) = self.process.try_wait().unwrap()
+                    {
+                        self.end = Some(format!("{SILENT_END} {status}"));
+                    }
+                    return;
+                }
+            };
             let words: Vec<&str> = line.splitn(8, ' ').collect();
             let number = |at: usize| words[at].parse::<f64>().unwrap();
             let id = || number(1) as u16;
@@ -242,8 +258,12 @@ pub fn play_until(
         if is_true(cpp, rust.as_deref()) {
             return;
         }
+        let has_crashed = cpp.iter().any(|client| {
+            let end = client.end.as_deref();
+            end.is_some_and(|end| end.starts_with(SILENT_END))
+        });
         assert!(
-            start.elapsed() < Duration::from_secs(seconds),
+            start.elapsed() < Duration::from_secs(seconds) && !has_crashed,
             "{what}: {:?} {:?}",
             cpp[0].report,
             cpp[0].end

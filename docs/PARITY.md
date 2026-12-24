@@ -50,6 +50,7 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 - The default map is the original map, which the C++ runtime no longer loads. Its old items are mapped to the current catalog. Players start on the ground, not 40960 above it.
 - A native C++ client that joins our server on the original map or on `fresh_map` needs `ASCIICKER_SPAWN_Z=0`: it forgets the start of the map while it loads, and from its own at height 40960 it refuses to be placed near the origin. For `fresh_map` this is concluded from the source, not tried.
 - A C++ client does not see all items of a map with more than about 30: while it loads the map, it keeps only 32 messages and forgets the rest, and items are sent once, on joining. The C++ server sends them the same way.
+- A C++ client crashes if the server ends the connection while the client sends: it frees the connection and goes on using it. This happens to one that starts slowly, too, if the server allows less silence than it needs for its sprites. The server of the port allows 60 seconds.
 - Code that cannot be reached in C++ is not ported.
 
 ## The same in both, though it may surprise
