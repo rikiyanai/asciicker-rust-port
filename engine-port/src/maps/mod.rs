@@ -36,6 +36,8 @@ pub struct MapChoice {
     /// contains `assets`.
     pub mesh_root: Option<PathBuf>,
     pub trains: TrainOptions,
+    /// Lay out the structures that nobody has approved yet too.
+    pub has_candidates: bool,
 }
 
 /// Where the game starts, and the water level (raw height). `None` leaves it to the map or the
@@ -53,6 +55,7 @@ impl From<&LaunchOptions> for MapChoice {
         Self {
             map: options.map.clone(),
             start: options.start.clone(),
+            has_candidates: options.new_structures,
             mesh_root: options.mesh_root.clone(),
             trains: TrainOptions {
                 routes: options.train_routes.clone(),

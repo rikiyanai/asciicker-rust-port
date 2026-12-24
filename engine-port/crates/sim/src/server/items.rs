@@ -10,7 +10,7 @@ use crate::protocol::{
     ItemAction, ItemChange, NOBODY, ServerMessage, item_action, item_change, item_state,
 };
 
-const PICKUP_RADIUS: f32 = 6.0;
+pub const PICKUP_RADIUS: f32 = 6.0;
 /// Items a player can carry.
 const CAPACITY: usize = 160;
 /// The one who drops an item cannot pick it up at once.

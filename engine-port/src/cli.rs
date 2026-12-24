@@ -35,6 +35,8 @@ Options:
   --bind ADDRESS            address on which they listen, 127.0.0.1 admits only this
                             computer [0.0.0.0, everyone]
   --max-players N           players that host and server admit, 1-50 [5]
+  --new-structures          lay out structures that are still being tried, on the server that
+                            this starts
   --break-blocks            swords break placed blocks on the server that this starts
   --web DIR                 page of the browser client, for host and server to hand out and for
                             web-pack and editor-pack to write to
@@ -124,6 +126,8 @@ pub struct LaunchOptions {
     pub fly: bool,
     /// Weapons break blocks on servers in this process.
     pub break_blocks: bool,
+    /// The maps of servers in this process have structures that nobody has approved yet.
+    pub new_structures: bool,
     pub start: StartOptions,
     pub mesh_root: Option<PathBuf>,
     pub train_routes: Option<PathBuf>,
@@ -156,6 +160,7 @@ impl Default for LaunchOptions {
             world_geometry: WorldGeometry::Euclidean,
             fly: false,
             break_blocks: false,
+            new_structures: false,
             start: StartOptions::default(),
             mesh_root: None,
             train_routes: None,
@@ -230,6 +235,7 @@ pub fn parse(
                 options.max_players = number(&arg, &value()?, 1..=MAX_PLAYERS)?;
             }
             "--break-blocks" => options.break_blocks = true,
+            "--new-structures" => options.new_structures = true,
             "--web" => options.web = Some(value()?.into()),
             "--world-geometry" => {
                 options.world_geometry = match value()?.as_str() {
@@ -480,6 +486,12 @@ mod tests {
             let options = run_with(args, &[("ASCIICKER_DEBUG_BLOCK_BREAK", value)]).unwrap();
             assert!(options.break_blocks);
         }
+        assert!(!options.new_structures);
+        assert!(
+            run_with("host --new-structures", &[])
+                .unwrap()
+                .new_structures
+        );
 
         let variables = [
             ("ASCIICKER_CELL_PX", "legacy"),

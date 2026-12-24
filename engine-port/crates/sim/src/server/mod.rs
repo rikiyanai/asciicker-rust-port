@@ -35,6 +35,7 @@ use crate::transport::{Health, ServerEvent, ServerTransport, close_code};
 pub use combat::is_in_reach;
 use combat::{Projectile, SwingOrder};
 use events::Events;
+pub use items::PICKUP_RADIUS;
 use items::WorldItem;
 use npc::Npc;
 use player::{Phase, Player};
