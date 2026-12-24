@@ -9,23 +9,27 @@
 //! In the samples the place of the height is taken by a key that falls with the length of
 //! the way.
 
+mod angles;
 mod meshes;
 mod terrain;
 
 use std::f64::consts::PI;
+use std::time::Duration;
 
 use asciicker_sim::movement::spherical::{Sphere, SpherePose};
+use bevy::platform::time::Instant;
 
-use super::assembly::MeshRegistry;
-use super::camera::GameCamera;
-use super::mesh_shader::MeshInstance;
-use super::parallel::par_rows;
+use super::parallel::par_each;
 use super::sample_buffer::{Sample, SampleBuffer, spare_bits};
+use super::scene_pass::{Band, Scene, SceneTiming, Strips};
+use super::simd::vectorized;
 use super::sprite_blit::SpritePlace;
 use super::types::AnsiCell;
 use crate::asset_loader::constants::HEIGHT_SCALE;
-use crate::terrain::RuntimeTerrain;
-use crate::world::RuntimeWorld;
+use crate::terrain::patch_runtime::RuntimePatch;
+
+use meshes::ProjectedMesh;
+use terrain::{PATCHES, PatchChunk};
 
 type Vec3 = [f64; 3];
 type Vec4 = [f64; 4];
@@ -122,17 +126,16 @@ enum Way {
 }
 
 /// A point on the screen.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Seen {
     way: Way,
     at: [f32; 2],
-    /// Length of the way in world units.
-    dist: f32,
     key: f32,
 }
 
 impl Seen {
     /// Rounded position and depth key, as the rasterizer takes them.
+    #[inline(always)]
     fn vertex(&self) -> [i32; 3] {
         [self.at[0], self.at[1], self.key].map(|v| (v + 0.5).floor() as i32)
     }
@@ -254,6 +257,11 @@ impl SphereView {
 
     /// `None` if a point is beside or too near to the camera.
     fn see(&self, point: Vec4) -> Option<Seen> {
+        Some(self.look(point)?.0)
+    }
+
+    /// See a point, with the length of the way in world units.
+    fn look(&self, point: Vec4) -> Option<(Seen, f32)> {
         let [right, up, forward, near] =
             [self.right, self.up, self.forward, self.eye].map(|axis| dot4(point, axis));
         let arc = near.clamp(-1.0, 1.0).acos();
@@ -268,31 +276,70 @@ impl SphereView {
             (Way::Long, 2.0 * PI - arc)
         };
         let inverse = 1.0 / forward;
-        Some(Seen {
+        let seen = Seen {
             way,
             at: [
                 (self.center[0] + self.focal[0] * right * inverse) as f32,
                 (self.center[1] + self.focal[1] * up * inverse) as f32,
             ],
-            dist: (arc * self.radius) as f32,
             key: (NEAREST - arc * DEPTH_PER_RADIAN) as f32,
-        })
+        };
+        Some((seen, (arc * self.radius) as f32))
     }
 
-    /// Whether a box on the map is outside of the screen, both ways. It is given by its ends
-    /// along each axis, with raw heights. `axes` is 1 if only left and right count.
-    fn is_outside(&self, ends: [[f32; 2]; 3], axes: usize) -> bool {
-        /// For what is rounded.
-        const MARGIN: f64 = 0.01;
+    /// [`see`](Self::see) for up to `BLOCK` points, faster than one by one.
+    #[inline(always)]
+    fn see_block(&self, points: &[Vec4], seen: &mut [Option<Seen>]) {
+        let count = points.len().min(seen.len()).min(BLOCK);
+        let (points, seen) = (&points[..count], &mut seen[..count]);
+        let (mut x, mut y, mut keys) = ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
+        // Integers as large as the floats that decide about them, so the loop has one width.
+        let mut are_seen = [0u64; BLOCK];
+        let mut are_long = [0u64; BLOCK];
+        let mut are_certain = [0u64; BLOCK];
+        for (i, &point) in points.iter().enumerate() {
+            let [right, up, forward, near] =
+                [self.right, self.up, self.forward, self.eye].map(|axis| dot4(point, axis));
+            let arc = angles::acos(near.clamp(-1.0, 1.0));
+            let length = (right * right + up * up + forward * forward).sqrt();
+            let is_ahead = forward > 0.0;
+            let way = if is_ahead { arc } else { 2.0 * PI - arc };
+            let (key, is_certain) = angles::rounded(NEAREST - way * DEPTH_PER_RADIAN, KEY_ERROR);
+            let inverse = 1.0 / forward;
+            x[i] = (self.center[0] + self.focal[0] * right * inverse) as f32;
+            y[i] = (self.center[1] + self.focal[1] * up * inverse) as f32;
+            keys[i] = key;
+            let is_seen = (length > 1e-9) & (forward.abs() >= MIN_FORWARD * length);
+            are_seen[i] = (is_seen & (arc * self.radius >= NEAR)) as u64;
+            are_long[i] = !is_ahead as u64;
+            let is_clear = (arc * self.radius - NEAR).abs() > self.radius * angles::ERROR;
+            are_certain[i] = (is_certain & is_clear) as u64;
+        }
+        for (i, seen) in seen.iter_mut().enumerate() {
+            *seen = if are_certain[i] == 0 {
+                self.see(points[i])
+            } else {
+                (are_seen[i] != 0).then_some(Seen {
+                    way: if are_long[i] != 0 {
+                        Way::Long
+                    } else {
+                        Way::Short
+                    },
+                    at: [x[i], y[i]],
+                    key: keys[i],
+                })
+            };
+        }
+    }
 
-        let point = self.embed(ends.map(|[min, max]| 0.5 * (min + max)));
-        let half = ends.map(|[min, max]| 0.5 * (max - min) as f64);
-        // Nothing is farther away on the sphere than on the map.
-        let reach = half[0].hypot(half[1]) + half[2] / HEIGHT_SCALE as f64;
-        let reach = reach / self.radius + MARGIN;
-        let sides = &self.sides[..2 * axes];
-        sides.iter().any(|&side| dot4(point, side) < -reach)
-            && sides.iter().any(|&side| dot4(point, side) > reach)
+    /// Whether a box on the map is outside of the screen, both ways. `axes` is 1 if only left
+    /// and right count.
+    #[inline(always)]
+    fn is_outside(&self, bounds: &Bounds, axes: usize) -> bool {
+        let sides = self.sides.map(|side| dot4(bounds.middle, side));
+        let sides = &sides[..2 * axes];
+        sides.iter().any(|&side| side < -bounds.reach)
+            && sides.iter().any(|&side| side > bounds.reach)
     }
 
     /// See a position on the map with a raw height.
@@ -309,7 +356,10 @@ impl SphereView {
     }
 
     pub(super) fn project_sprite(&self, pos: [f32; 3]) -> Option<SpritePlace> {
-        let seen = self.see_position(pos)?;
+        if !self.is_on_sphere(pos[0], pos[1]) {
+            return None;
+        }
+        let (seen, dist) = self.look(self.embed(pos))?;
         let [x, y, key] = seen.vertex();
         // Around the world and halfway around, things look as large as nearby.
         let arc = arc(seen.key) as f32;
@@ -323,44 +373,16 @@ impl SphereView {
         Some(SpritePlace {
             sample: [x, y],
             height: key,
-            dist: seen.dist,
+            dist,
             scale: (scale.clamp(1.0, MAX_SPRITE_SCALE) + 0.5) as i32,
             is_upside_down: is_upside_down(seen.key),
         })
     }
 
-    /// Fill what is not hidden with water at a raw height.
-    fn draw_water(&self, buf: &mut [Sample], width: usize, water: f32) {
-        const BAND_ROWS: usize = 16;
-
-        let height = (water as f64 - self.anchor[2]) / HEIGHT_SCALE as f64;
-        let level = (height / self.radius).sin();
-        let slope = |axis: usize, i: usize| (i as f64 + 0.5 - self.center[axis]) / self.focal[axis];
-        let across: Vec<f64> = (0..width).map(|x| slope(0, x)).collect();
-        let waves: Vec<f64> = across.iter().map(|dx| (11.0 * dx + 0.7).sin()).collect();
-        par_rows(buf, width, BAND_ROWS, |first_row, band| {
-            for (i, row) in band.chunks_exact_mut(width).enumerate() {
-                let dy = slope(1, first_row + i);
-                let wave = (13.0 * dy + 2.1).sin();
-                for ((sample, &dx), across_wave) in row.iter_mut().zip(&across).zip(&waves) {
-                    let ray: Vec4 =
-                        from_fn(|i| dx * self.right[i] + dy * self.up[i] + self.forward[i]);
-                    let ray_up = ray[3] / dot4(ray, ray).sqrt();
-                    let key =
-                        (NEAREST - self.way_to_level(ray_up, level) * DEPTH_PER_RADIAN) as f32;
-                    if sample.height >= key {
-                        continue;
-                    }
-                    let diffuse = (130.0 + 35.0 * (across_wave + wave)) as i32;
-                    *sample = Sample {
-                        visual: WATER_COLOR,
-                        diffuse: diffuse.clamp(40, 255) as u8,
-                        spare: spare_bits::MESH_FLAG,
-                        height: key,
-                    };
-                }
-            }
-        });
+    /// Slope of the line of sight through the middle of a column (axis 0) or row of samples.
+    #[inline(always)]
+    fn slope(&self, axis: usize, i: i32) -> f64 {
+        (i as f64 + 0.5 - self.center[axis]) / self.focal[axis]
     }
 
     /// Angle after which a line of sight, whose direction has the fourth coordinate `up`,
@@ -381,40 +403,247 @@ impl SphereView {
             first
         }
     }
+
+    /// Depth key of water in the direction `up`, as in `way_to_level`, and whether it is
+    /// certain to be the same as with that.
+    #[inline(always)]
+    fn key_of_level(&self, up: f64, level: f64) -> (f32, bool) {
+        let here = self.eye[3];
+        let highest = (here * here + up * up).sqrt();
+        let peak = angles::atan2(up, here);
+        let to_level = angles::acos((level / highest).clamp(-1.0, 1.0));
+        let turned = |arc: f64| if arc < 0.0 { arc + 2.0 * PI } else { arc };
+        let (a, b) = (turned(peak + to_level), turned(peak - to_level));
+        let (first, last) = (a.min(b), a.max(b));
+        let is_near = first * self.radius < NEAR;
+        let way = if is_near { last } else { first };
+        let (key, is_certain) = angles::rounded(NEAREST - way * DEPTH_PER_RADIAN, KEY_ERROR);
+        // Near these values a small difference leads somewhere else.
+        let error = 4.0 * angles::ERROR;
+        let is_clear = (highest > 1e-9)
+            & (first > error)
+            & (last < 2.0 * PI - error)
+            & ((first * self.radius - NEAR).abs() > error * self.radius);
+        (key, is_certain & is_clear)
+    }
 }
 
-/// Draw terrain, meshes and water as `camera` sees them.
-#[allow(clippy::too_many_arguments)]
+/// Points that are seen at once.
+const BLOCK: usize = 32;
+/// More than depth keys differ if the angles in them do.
+const KEY_ERROR: f64 = 4.0 * angles::ERROR * DEPTH_PER_RADIAN;
+
+/// A box on the map, given by its ends along each axis with raw heights, and where it is.
+struct Bounds {
+    ends: [[f32; 2]; 3],
+    middle: Vec4,
+    /// Nothing in it is farther from the middle, in radians.
+    reach: f64,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            ends: [[f32::NAN; 2]; 3],
+            middle: [0.0; 4],
+            reach: 0.0,
+        }
+    }
+}
+
+impl Bounds {
+    /// Keep the box if it is the same as before, because finding out where it is takes long.
+    #[inline(always)]
+    fn update(&mut self, view: &SphereView, ends: [[f32; 2]; 3]) {
+        /// For what is rounded.
+        const MARGIN: f64 = 0.01;
+
+        if self.ends == ends {
+            return;
+        }
+        let half = ends.map(|[min, max]| 0.5 * (max - min) as f64);
+        // Nothing is farther away on the sphere than on the map.
+        let reach = half[0].hypot(half[1]) + half[2] / HEIGHT_SCALE as f64;
+        *self = Self {
+            ends,
+            middle: view.embed(ends.map(|[min, max]| 0.5 * (min + max))),
+            reach: reach / view.radius + MARGIN,
+        };
+    }
+}
+
+/// Water at one height, which hides what is behind it.
+struct Water {
+    /// The fourth coordinate of its surface.
+    level: f64,
+    /// Slope of the lines of sight in the columns of samples, and what the waves add there.
+    across: Vec<f64>,
+    waves: Vec<f64>,
+}
+
+impl Water {
+    /// `None` without water.
+    fn new(view: &SphereView, height: f32, width: i32) -> Option<Self> {
+        let across: Vec<f64> = (0..width).map(|x| view.slope(0, x)).collect();
+        height.is_finite().then(|| Self {
+            level: ((height as f64 - view.anchor[2]) / HEIGHT_SCALE as f64 / view.radius).sin(),
+            waves: across.iter().map(|dx| (11.0 * dx + 0.7).sin()).collect(),
+            across,
+        })
+    }
+
+    /// Fill what is not hidden in a row of samples.
+    #[inline(always)]
+    fn draw_row(&self, view: &SphereView, y: i32, row: &mut [Sample]) {
+        const COLUMNS: usize = 64;
+
+        let dy = view.slope(1, y);
+        let wave = (13.0 * dy + 2.1).sin();
+        let columns = self.across.chunks(COLUMNS).zip(self.waves.chunks(COLUMNS));
+        for (samples, (across, waves)) in row.chunks_mut(COLUMNS).zip(columns) {
+            let mut ups = [0.0; COLUMNS];
+            let mut keys = [0.0f32; COLUMNS];
+            let mut are_certain = [0u64; COLUMNS];
+            for (i, &dx) in across.iter().enumerate() {
+                let ray: Vec4 = from_fn(|i| dx * view.right[i] + dy * view.up[i] + view.forward[i]);
+                ups[i] = ray[3] / dot4(ray, ray).sqrt();
+                let (key, is_certain) = view.key_of_level(ups[i], self.level);
+                keys[i] = key;
+                are_certain[i] = is_certain as u64;
+            }
+            for (i, sample) in samples.iter_mut().enumerate() {
+                let key = if are_certain[i] != 0 {
+                    keys[i]
+                } else {
+                    let way = view.way_to_level(ups[i], self.level);
+                    (NEAREST - way * DEPTH_PER_RADIAN) as f32
+                };
+                if sample.height >= key {
+                    continue;
+                }
+                let diffuse = (130.0 + 35.0 * (waves[i] + wave)) as i32;
+                *sample = Sample {
+                    visual: WATER_COLOR,
+                    diffuse: diffuse.clamp(40, 255) as u8,
+                    spare: spare_bits::MESH_FLAG,
+                    height: key,
+                };
+            }
+        }
+    }
+}
+
+/// Memory that the next frame uses again. Most of it is where things are on the sphere, which
+/// does not depend on the camera.
+#[derive(Default)]
+pub struct SphereMemory {
+    /// Radius and anchor of the sphere.
+    sphere: Option<(f64, [f64; 3])>,
+    patches: Vec<PatchChunk>,
+    meshes: Vec<ProjectedMesh>,
+}
+
+/// Draw terrain, meshes and water on `buffer`, whatever is there.
+///
+/// As in `scene_pass`, everything is projected first, and then every band of rows is drawn from
+/// start to end.
 pub(super) fn draw(
     view: &SphereView,
-    camera: &GameCamera,
-    samples: &mut SampleBuffer,
-    terrain: &RuntimeTerrain,
-    world: &RuntimeWorld,
-    registry: &MeshRegistry,
-    placed: &[MeshInstance],
-    water: f32,
-) {
-    let size = [samples.width, samples.height].map(|v| v as i32);
-    let buf = &mut samples.samples;
-    let patches = terrain::project(view, camera, terrain, size);
-    let meshes = meshes::project(view, camera, world, registry, placed, size);
-    for way in [Way::Short, Way::Long] {
-        terrain::draw(buf, size, &patches, way);
-        meshes::draw(buf, size, &meshes, way);
-        // Water that is nearer than what is seen the long way is there already.
-        if way == Way::Short && water.is_finite() {
-            view.draw_water(buf, size[0] as usize, water);
+    scene: &Scene,
+    buffer: &mut SampleBuffer,
+    memory: &mut SphereMemory,
+) -> SceneTiming {
+    let start = Instant::now();
+    let size = [buffer.width, buffer.height].map(|v| v as i32);
+    let sphere = Some((view.radius, view.anchor));
+    if memory.sphere != sphere {
+        *memory = SphereMemory {
+            sphere,
+            ..Default::default()
+        };
+    }
+    let patches = terrain::project(view, scene, size, &mut memory.patches);
+    let meshes = meshes::project(view, scene, size, &mut memory.meshes);
+    let water = Water::new(view, scene.water, size[0]);
+    let project = start.elapsed();
+
+    let start = Instant::now();
+    let world = Projected {
+        patches: &patches,
+        chunks: &memory.patches,
+        meshes: &memory.meshes[..meshes],
+        water: water.as_ref(),
+    };
+    let mut bands = Band::split(buffer);
+    par_each(&mut bands, |band| draw_band(view, &world, size[0], band));
+    SceneTiming::of_bands(project, start.elapsed(), &bands)
+}
+
+/// What there is to draw.
+struct Projected<'a> {
+    patches: &'a [&'a RuntimePatch],
+    chunks: &'a [PatchChunk],
+    meshes: &'a [ProjectedMesh],
+    water: Option<&'a Water>,
+}
+
+vectorized! {
+    fn draw_band(view: &SphereView, world: &Projected<'_>, width: i32, band: &mut Band<'_>) {
+        /// What is seen the long way has smaller keys. Marks can be a little in front of it.
+        const FAR: f64 = NEAREST - PI * DEPTH_PER_RADIAN + 2.0 * HEIGHT_SCALE as f64;
+
+        let rows = band.first_row..band.first_row + band.samples.len() as i32 / width;
+        let mut start = Instant::now();
+        let mut lap = |time: &mut Duration| {
+            let now = Instant::now();
+            *time += now - start;
+            start = now;
+        };
+        band.samples.fill(Sample::clear_state());
+        lap(&mut band.timing.clear);
+
+        for way in [Way::Short, Way::Long] {
+            let strips = match way {
+                Way::Short => Strips::all(width),
+                Way::Long => Strips::below(band.samples, width, FAR as f32),
+            };
+            if strips.are_closed() {
+                break;
+            }
+            for (chunk, patches) in world.chunks.iter().zip(world.patches.chunks(PATCHES)) {
+                chunk.draw_rows(patches, band.samples, width, rows.clone(), way, &strips);
+            }
+            lap(&mut band.timing.terrain);
+            for mesh in world.meshes.iter().filter(|mesh| mesh.way == Some(way)) {
+                let water = f32::NEG_INFINITY;
+                let shapes = &mesh.shapes;
+                shapes.draw_rows(band.samples, width, rows.clone(), water, false, &strips);
+            }
+            lap(&mut band.timing.meshes);
+            // Water that is nearer than what is seen the long way is there already.
+            if way == Way::Short && let Some(water) = world.water {
+                let samples = band.samples.chunks_exact_mut(width as usize);
+                for (y, row) in rows.clone().zip(samples) {
+                    water.draw_row(view, y, row);
+                }
+                lap(&mut band.timing.reflection);
+            }
         }
     }
 }
 
 /// Turn the glyphs of materials around where the world is seen upside down. Cells with meshes
-/// show their samples, which are upside down already.
-pub(super) fn flip_glyphs(cells: &mut [AnsiCell], width: usize, samples: &SampleBuffer) {
+/// show their samples, which are upside down already. The cells begin at `first_row`.
+#[inline(always)]
+pub(super) fn flip_glyphs(
+    cells: &mut [AnsiCell],
+    width: usize,
+    first_row: usize,
+    samples: &SampleBuffer,
+) {
     let stride = samples.width as usize;
     for (i, cell) in cells.iter_mut().enumerate() {
-        let first = 2 + 2 * (i % width) + (2 + 2 * (i / width)) * stride;
+        let first = 2 + 2 * (i % width) + (2 + 2 * (first_row + i / width)) * stride;
         let quadrants = [first, first + 1, first + stride, first + stride + 1];
         let quadrants = quadrants.map(|i| &samples.samples[i]);
         let upside_down = quadrants.iter().filter(|s| is_upside_down(s.height));
@@ -444,16 +673,19 @@ pub(super) fn flipped_glyph(glyph: u8) -> u8 {
 }
 
 /// Angle that the light with a depth key has travelled.
+#[inline(always)]
 fn arc(key: f32) -> f64 {
     (NEAREST - key as f64) / DEPTH_PER_RADIAN
 }
 
 /// Whether the light has crossed that from the opposite side of the world.
+#[inline(always)]
 fn is_upside_down(key: f32) -> bool {
     let arc = arc(key);
     arc > 0.5 * PI && arc < 1.5 * PI
 }
 
+#[inline(always)]
 fn from_fn<const N: usize>(f: impl FnMut(usize) -> f64) -> [f64; N] {
     std::array::from_fn(f)
 }
@@ -462,6 +694,7 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+#[inline(always)]
 fn dot4(a: Vec4, b: Vec4) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
 }
@@ -504,16 +737,17 @@ mod tests {
     fn everything_is_seen_in_front_one_way_or_the_other() {
         let planet = planet(5.0, -5.0);
         let view = SphereView::new(&planet, 55.0, 0.0, SIZE, [0, 0]);
-        let ahead = view.see_position([5.0, 15.0, 55.0]).unwrap();
-        let behind = view.see_position([5.0, -45.0, 55.0]).unwrap();
+        let look = |pos| view.look(view.embed(pos)).unwrap();
+        let (ahead, ahead_dist) = look([5.0, 15.0, 55.0]);
+        let (behind, behind_dist) = look([5.0, -45.0, 55.0]);
         assert_eq!((ahead.way, behind.way), (Way::Short, Way::Long));
         // The camera is a little behind the player.
-        assert!((ahead.dist - 23.0).abs() < 0.2, "{}", ahead.dist);
+        assert!((ahead_dist - 23.0).abs() < 0.2, "{}", ahead_dist);
         let around = 2.0 * std::f32::consts::PI * 60.0;
         assert!(
-            (behind.dist - (around - 37.0)).abs() < 0.2,
+            (behind_dist - (around - 37.0)).abs() < 0.2,
             "{}",
-            behind.dist
+            behind_dist
         );
         assert!((ahead.at[0] - 242.0).abs() < 0.01 && (behind.at[0] - 242.0).abs() < 0.01);
         assert!(view.project([5.0, -45.0, 55.0]).is_none());
@@ -531,7 +765,9 @@ mod tests {
         for (x, y) in (-20..20).flat_map(|y| (-20..20).map(move |x| (x, y))) {
             let ends = [x, y].map(|v| [v as f32 * 8.0, v as f32 * 8.0 + 8.0]);
             let ends = [ends[0], ends[1], [50.0, 150.0]];
-            if view.is_outside(ends, 2) {
+            let mut bounds = Bounds::default();
+            bounds.update(&view, ends);
+            if view.is_outside(&bounds, 2) {
                 outside += 1;
                 for corner in 0..8 {
                     let pos = std::array::from_fn(|i| ends[i][corner >> i & 1]);
@@ -540,6 +776,55 @@ mod tests {
             }
         }
         assert!(outside > 400, "only {outside} of 1600");
+    }
+
+    #[test]
+    fn many_points_are_seen_like_single_ones() {
+        let planet = planet(40.0, 20.0);
+        for yaw in 0..24 {
+            let view = SphereView::new(&planet, 60.0, 15.0 * yaw as f32, SIZE, [0, 0]);
+            for i in 0..200 {
+                // All around the player, from much nearer than `NEAR` on.
+                let points: Vec<Vec4> = (0..BLOCK)
+                    .map(|j| {
+                        let (sin, cos) = (j as f32 * 0.21 + i as f32).sin_cos();
+                        let way = 1.05f32.powi(i) * 0.01;
+                        view.embed([40.0 + way * sin, 20.0 + way * cos, 50.0 + 2.0 * j as f32])
+                    })
+                    .chain([view.eye])
+                    .collect();
+                for points in points.chunks(BLOCK) {
+                    let mut seen = [None; BLOCK];
+                    view.see_block(points, &mut seen);
+                    for (&point, seen) in points.iter().zip(seen) {
+                        assert_eq!(seen, view.see(point), "{point:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn water_is_as_far_away_as_its_level() {
+        let planet = planet(40.0, 20.0);
+        let mut certain = 0;
+        for height in [40.0, 60.0, 90.0, 2000.0] {
+            let view = SphereView::new(&planet, height, 0.0, SIZE, [0, 0]);
+            // The last level is the one of the camera, where it is never certain.
+            for level in [-0.01, 0.0, 0.002, view.eye[3]] {
+                for i in -10_000..=10_000 {
+                    let up = i as f64 / 10_000.0;
+                    let (key, is_certain) = view.key_of_level(up, level);
+                    if is_certain {
+                        certain += 1;
+                        let way = view.way_to_level(up, level);
+                        let expected = (NEAREST - way * DEPTH_PER_RADIAN) as f32;
+                        assert_eq!(key, expected, "{height} {level} {up}");
+                    }
+                }
+            }
+        }
+        assert!(certain > 240_000, "only {certain} of 240012");
     }
 
     #[test]

@@ -23,7 +23,7 @@ The bindings are those of the Classic CP437 runtime, except that `R` attacks ins
 | `Q` `F1` `Page Up` `Delete` | turn left |
 | `E` `F2` `Page Down` `Insert` | turn right |
 | `Space` | jump |
-| `R` | attack; pressed too early, it follows as soon as the weapon is ready |
+| `R` | attack; does nothing within half a second of the last swing |
 | `F` | fly, on servers that allow it (`ASCIICKER_DEBUG_FLY_MODE=1`); `2` and `X` then go up and down |
 | `V` `F4` | first person; `T` `G` `H` `L` or the mouse look around |
 | `1` to `9` | take an item from the pickup strip |

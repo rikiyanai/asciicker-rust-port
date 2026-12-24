@@ -86,19 +86,20 @@ pub struct UiCells {
 }
 
 impl UiCells {
-    pub fn from_cells(width: u32, cells: Vec<AnsiCell>) -> Self {
+    pub fn from_cells(width: u32, mut cells: Vec<AnsiCell>) -> Self {
         let mut ui = Self::default();
-        ui.load_world(width, cells);
+        ui.load_world(width, &mut cells);
         ui
     }
 
-    /// Start a frame with the world. `cells` belongs to a grid of `width` columns.
-    pub fn load_world(&mut self, width: u32, cells: Vec<AnsiCell>) {
+    /// Start a frame with the world. `cells` belongs to a grid of `width` columns; it gets the
+    /// cells of the last frame, so that their memory can be used again.
+    pub fn load_world(&mut self, width: u32, cells: &mut Vec<AnsiCell>) {
         self.width = width as i32;
         self.height = (cells.len() / width as usize) as i32;
         self.touched.clear();
         self.touched.resize(cells.len(), false);
-        self.cells = cells;
+        std::mem::swap(&mut self.cells, cells);
         self.has_world = true;
     }
 

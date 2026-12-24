@@ -1,0 +1,27 @@
+one24 one24.png 1 1 24 key_color
+grid24 grid24.png 2 4 24 key_color
+grid24_two grid24.png 2 2,2 24 key_color
+grid24_default grid24.png 1 1 24 key_color
+grid48 grid48.png 2 3 48 key_color
+alpha48 alpha48.png 2 3 48 auto
+noisy48 noisy48.png 2 3 48 auto
+noisy48_key noisy48.png 2 3 48 key_color
+green24 green24.png 2 4 24 key_color
+green24_auto green24.png 2 4 24 auto
+green24_none green24.png 2 4 24 none
+photo photo.png 1 1 96 key_color
+photo_none photo.png 6 8 12 none
+palette24 palette24.png 2 4 24 key_color
+gray24 gray24.png 1 3 24 key_color
+gray24_none gray24.png 1 3 24 none
+jpeg48 jpeg48.jpg 2 3 48 key_color
+jpeg48_auto jpeg48.jpg 2 3 48 auto
+tiny12 tiny12.png 1 4 12 key_color
+mid36 mid36.png 1 1,2 36 key_color
+uneven24 uneven24.png 2 4 24 key_color
+soft30 soft30.png 2 4 24 auto
+noise24 noise24.png 1 3 24 none
+noise24_12 noise24.png 2 6 12 none
+holes holes.png 1 2 48 key_color
+holes24 holes.png 2 4 24 key_color
+walk12 walk12.png 8 1,8 12 key_color player_idle_walk

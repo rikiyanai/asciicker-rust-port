@@ -167,92 +167,44 @@ pub fn find_patch(
 // Frustum culling
 // ---------------------------------------------------------------------------
 
-/// Result of testing an AABB against a frustum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrustumResult {
-    /// Entirely outside the frustum (no intersection).
-    Outside,
-    /// Entirely inside the frustum (all corners on inside of all planes).
-    Inside,
-    /// Partially overlapping (some corners inside, some outside).
-    Partial,
-}
-
-/// Compute the 8 corners of an axis-aligned bounding box.
-///
-/// Box spans `[x0..x1] x [y0..y1] x [z0..z1]` in world space.
-fn aabb_corners(x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64) -> [[f64; 3]; 8] {
-    [
-        [x0, y0, z0],
-        [x1, y0, z0],
-        [x0, y1, z0],
-        [x1, y1, z0],
-        [x0, y0, z1],
-        [x1, y0, z1],
-        [x0, y1, z1],
-        [x1, y1, z1],
-    ]
-}
-
-/// Dot product of a frustum plane `[a, b, c, d]` with a point `[x, y, z]`.
-///
-/// Returns `a*x + b*y + c*z + d`. Positive means inside (or on the plane).
+/// Which of the planes `cutting` (bits) cut the box `[x0, x1, y0, y1, z0, z1]`, or `None` if it is
+/// outside one of them.
 #[inline]
-fn dot_plane(plane: &[f64; 4], point: &[f64; 3]) -> f64 {
-    plane[0] * point[0] + plane[1] * point[1] + plane[2] * point[2] + plane[3]
-}
-
-/// Test an AABB against a set of frustum planes.
-///
-/// Returns `FrustumResult` and a reduced set of planes (eliminating planes
-/// that the AABB is fully inside of, per Pitfall 5: plane elimination).
-fn test_aabb_frustum(
-    corners: &[[f64; 3]; 8],
-    planes: &[[f64; 4]],
-) -> (FrustumResult, Vec<[f64; 4]>) {
-    let mut remaining_planes = Vec::with_capacity(planes.len());
-    let mut all_inside = true;
-
-    for plane in planes {
-        let mut inside_count = 0;
-        let mut outside_count = 0;
-
-        for corner in corners {
-            if dot_plane(plane, corner) >= 0.0 {
-                inside_count += 1;
-            } else {
-                outside_count += 1;
-            }
+fn planes_through(bounds: Bbox, planes: &[[f64; 4]], cutting: u32) -> Option<u32> {
+    let mut still_cutting = 0;
+    for (i, plane) in planes.iter().enumerate() {
+        if cutting >> i & 1 == 0 {
+            continue;
         }
-
-        if inside_count == 0 {
-            // All corners outside this plane -> entire AABB outside frustum
-            return (FrustumResult::Outside, vec![]);
+        // The corners that are farthest inside and farthest outside.
+        let distance = |outer: usize| {
+            let axis = |axis: usize| {
+                let is_negative = (plane[axis] < 0.0) as usize;
+                plane[axis] * bounds[2 * axis + (is_negative ^ outer)]
+            };
+            axis(0) + axis(1) + axis(2) + plane[3]
+        };
+        if distance(1) < 0.0 {
+            return None;
         }
-
-        if outside_count > 0 {
-            // Some corners outside -> partial; keep this plane for children
-            remaining_planes.push(*plane);
-            all_inside = false;
+        if distance(0) < 0.0 {
+            still_cutting |= 1 << i;
         }
-        // If all 8 corners inside this plane -> eliminate plane (don't add to remaining)
     }
-
-    if all_inside {
-        (FrustumResult::Inside, vec![])
-    } else {
-        (FrustumResult::Partial, remaining_planes)
-    }
+    Some(still_cutting)
 }
 
 /// Query the terrain quadtree with frustum culling and plane elimination.
 ///
-/// Calls `callback` for each visible `RuntimePatch`. Uses plane elimination
-/// (Pitfall 5): when a node's AABB is fully inside a plane, that plane is
-/// not tested against children.
+/// Calls `callback` for each visible `RuntimePatch`. When a node is fully inside
+/// a plane, that plane is not tested against its children.
 ///
-/// `planes` is a slice of frustum planes `[a, b, c, d]` where `ax+by+cz+d >= 0`
-/// means inside.
+/// # Arguments
+/// * `node` - Current quadtree node
+/// * `level` - Height of the node above the leaves
+/// * `bx`, `by` - Base coordinates of this node's region
+/// * `planes` - Frustum planes `[a, b, c, d]` where `ax+by+cz+d >= 0` means inside
+/// * `callback` - Called for each visible patch
 pub fn query_terrain_frustum<'a, F>(
     node: &'a QuadNode,
     level: i32,
@@ -263,70 +215,47 @@ pub fn query_terrain_frustum<'a, F>(
 ) where
     F: FnMut(&'a RuntimePatch),
 {
-    // AABB in camera-pos-space (same as the frustum planes), where a patch is
-    // VISUAL_CELLS wide. Matches C++ QueryTerrain: origin `x * VISUAL_CELLS`,
-    // size `VISUAL_CELLS << level`.
-    let size = (VISUAL_CELLS << level) as f64;
-    let x0 = bx as f64 * VISUAL_CELLS as f64;
-    let y0 = by as f64 * VISUAL_CELLS as f64;
-    let x1 = x0 + size;
-    let y1 = y0 + size;
+    assert!(planes.len() < 32);
+    let cutting = (1 << planes.len()) - 1;
+    query_cut(node, level, [bx, by], planes, cutting, callback);
+}
 
-    let (lo, hi) = node.height_bounds();
-    // Z in raw height units (same space as frustum planes, which are derived
-    // from inv(view_tm) — the view matrix operates on raw heightmap z values).
-    // +HEIGHT_SCALE accounts for terrain shader's bit-15 elevation boost.
-    let z0 = lo as f64;
-    let z1 = hi as f64 + HEIGHT_SCALE as f64;
-
-    let corners = aabb_corners(x0, x1, y0, y1, z0, z1);
-
-    if planes.is_empty() {
-        // No planes to test -> node is fully inside frustum
+/// [`query_terrain_frustum`] for a node that only the planes `cutting` can cut.
+fn query_cut<'a, F>(
+    node: &'a QuadNode,
+    level: i32,
+    [bx, by]: [i32; 2],
+    planes: &[[f64; 4]],
+    cutting: u32,
+    callback: &mut F,
+) where
+    F: FnMut(&'a RuntimePatch),
+{
+    if cutting == 0 {
         visit_all(node, callback);
         return;
     }
-
-    let (result, remaining) = test_aabb_frustum(&corners, planes);
-
-    match result {
-        FrustumResult::Outside => {
-            // Skip entire subtree
-        }
-        FrustumResult::Inside => {
-            // All descendants visible
-            visit_all(node, callback);
-        }
-        FrustumResult::Partial => {
-            match node {
-                QuadNode::Leaf(patch) => {
-                    callback(patch);
-                }
-                QuadNode::Interior { children, .. } => {
-                    let half = 1i32 << (level - 1);
-                    let mid_x = bx + half;
-                    let mid_y = by + half;
-
-                    let child_offsets = [
-                        (bx, by),       // NW
-                        (mid_x, by),    // NE
-                        (bx, mid_y),    // SW
-                        (mid_x, mid_y), // SE
-                    ];
-
-                    for (i, child) in children.iter().enumerate() {
-                        if let Some(child_node) = child {
-                            // Pitfall 5: clone remaining planes for each child
-                            query_terrain_frustum(
-                                child_node,
-                                level - 1,
-                                child_offsets[i].0,
-                                child_offsets[i].1,
-                                &remaining,
-                                callback,
-                            );
-                        }
-                    }
+    // Bounds in camera-pos-space (same as the frustum planes), where a patch is
+    // VISUAL_CELLS wide. Matches C++ QueryTerrain: origin `x * VISUAL_CELLS`,
+    // size `VISUAL_CELLS << level`.
+    let size = (VISUAL_CELLS << level) as f64;
+    let [x0, y0] = [bx, by].map(|v| v as f64 * VISUAL_CELLS as f64);
+    // Raw heights, like the planes. HEIGHT_SCALE accounts for the terrain shader's
+    // bit-15 elevation boost.
+    let (lo, hi) = node.height_bounds();
+    let top = hi as f64 + HEIGHT_SCALE as f64;
+    let bounds = [x0, x0 + size, y0, y0 + size, lo as f64, top];
+    let Some(cutting) = planes_through(bounds, planes, cutting) else {
+        return;
+    };
+    match node {
+        QuadNode::Leaf(patch) => callback(patch),
+        QuadNode::Interior { children, .. } => {
+            let half = 1i32 << (level - 1);
+            for (i, child) in children.iter().enumerate() {
+                if let Some(child) = child {
+                    let base = [bx + (i % 2) as i32 * half, by + (i / 2) as i32 * half];
+                    query_cut(child, level - 1, base, planes, cutting, callback);
                 }
             }
         }

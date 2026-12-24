@@ -10,6 +10,7 @@ mod rules;
 mod view;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use asciicker_sim::a3d::Geometry;
 use asciicker_sim::client::{ClientSession, Connect, Ending, News, Phase};
@@ -92,6 +93,8 @@ struct Running {
     lift: f32,
     /// Blood was painted on the terrain.
     is_stained: bool,
+    /// When the player last wanted to jump, since the start of the program.
+    jumped: Option<Duration>,
 }
 
 impl Game {
@@ -164,6 +167,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
                 news: Vec::new(),
                 lift: 0.0,
                 is_stained: false,
+                jumped: None,
             });
         }
         Err(reason) => exit.show_menu(reason),

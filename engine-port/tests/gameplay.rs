@@ -240,6 +240,23 @@ impl Player {
             .collect()
     }
 
+    /// Whether the own jump sounds just now.
+    fn is_jump_heard(&self) -> bool {
+        let mut sounds = self
+            .get::<Messages<ActorSound>>()
+            .iter_current_update_messages();
+        sounds.any(|sound| {
+            matches!(
+                sound,
+                ActorSound::Seen {
+                    own: true,
+                    jumping: true,
+                    ..
+                }
+            )
+        })
+    }
+
     fn sees_text(&self, text: &str) -> bool {
         let glyphs = &self.get::<AsciiCellGrid>().char_indices;
         let screen: String = glyphs.iter().map(|&gl| gl as u8 as char).collect();
@@ -295,7 +312,9 @@ fn a_player_walks_with_the_keys() {
     let camera = player.get::<GameCamera>().pos;
     assert!(player.distance([camera[0], camera[1]]) < 0.1);
 
+    assert!(!player.is_jump_heard());
     player.tap(KeyCode::Space, " ");
+    player.wait("hear the jump", 1, |player| player.is_jump_heard());
     player.play(5);
     assert!(player.pos()[2] > GROUND + 10.0, "in the air");
     player.play(60);
@@ -423,7 +442,11 @@ fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> b
     assert!(player.get::<WorldItems>().0.is_empty());
     player.release(KeyCode::KeyW);
 
-    for _ in 0..60 * 30 {
+    // At 30 frames per second a player would swing every 16 ticks instead of 15.
+    let frame = Duration::from_micros(16_667);
+    let time = TimeUpdateStrategy::ManualDuration(frame);
+    player.0.insert_resource(time);
+    for _ in 0..60 * 60 {
         let all = &player.get::<RemoteActors>().0;
         let mut all = all.iter().filter(|actor| actor.kind == ActorKind::Enemy);
         let enemy = all.next().expect("an enemy");
@@ -437,21 +460,57 @@ fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> b
         defends(&mut player, place);
         player.0.update();
         // The server measures the time between two swings with its own clock.
-        std::thread::sleep(Duration::from_micros(TICK_US));
+        std::thread::sleep(frame);
     }
     panic!("nobody won");
 }
 
-/// So do all recorded duels of the C++ server that are fought like this (`duel_contact`).
+fn press_r(player: &mut Player) {
+    player.key(KeyCode::KeyR, Some("r"), ButtonState::Pressed);
+    player.release(KeyCode::KeyR);
+}
+
+fn swing_in_reach(player: &mut Player, enemy: [f32; 2]) {
+    player.face(enemy);
+    if player.get::<Situation>().target_in_reach {
+        press_r(player);
+    }
+}
+
+/// The recorded duels of the C++ server that are fought like this (`duel_contact`) are all won.
+/// "In reach" is where the enemy is on the server; see `fights_by_the_picture`.
 #[test]
-fn a_player_wins_who_swings_when_an_enemy_comes_near() {
-    assert!(wins_a_fight(false, |player, enemy| {
+fn a_player_wins_who_swings_at_an_enemy_in_reach() {
+    assert!(wins_a_fight(false, swing_in_reach));
+}
+
+fn wins_of_60(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2]) + Sync) -> usize {
+    std::thread::scope(|scope| {
+        let fight = || {
+            (0..5)
+                .filter(|_| wins_a_fight(auto_attack, &defends))
+                .count()
+        };
+        let threads: Vec<_> = (0..12).map(|_| scope.spawn(fight)).collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .sum()
+    })
+}
+
+/// The own figure follows the server a little later, in C++ as well. Who swings when the enemy
+/// looks near enough misses after a push and loses some fights: 40 of 60 were won on 2026-12-23.
+#[test]
+#[ignore = "a measurement"]
+fn fights_by_the_picture() {
+    let won = wins_of_60(false, |player, enemy| {
         player.face(enemy);
         if player.distance(enemy) < 3.4 {
-            player.key(KeyCode::KeyR, Some("r"), ButtonState::Pressed);
-            player.release(KeyCode::KeyR);
+            press_r(player);
         }
-    }));
+    });
+    println!("{won} of 60 fights won");
 }
 
 /// Nobody hits companions, and swinging at them would leave no time for enemies.

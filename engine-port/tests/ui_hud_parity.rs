@@ -79,7 +79,7 @@ fn names() {
             [width / 3, 0],
         ][case / 2];
         let anchor = if case < 4 { player.anchors[0][1] } else { 0 };
-        let is_local = case % 2 == 0;
+        let is_local = case.is_multiple_of(2);
         let name: &[u8] = if is_local { b"player" } else { b"Friend \x01" };
         labels::name(cells, cell, anchor, name, is_local);
     });

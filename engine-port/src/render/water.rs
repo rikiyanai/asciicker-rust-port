@@ -1,133 +1,90 @@
-//! Water reflection rendering and Perlin ripple effect.
+//! The Perlin noise that moves the water.
 //!
-//! Port of C++ render.cpp Stage 5 (lines 3266-3374) for water reflections
-//! and lines 3860-3903 for Perlin ripple color shift.
-//!
-//! Two public functions:
-//! - `render_water_reflections`: Re-runs terrain+world rendering with flipped
-//!   view matrix below water plane, producing reflected geometry in SampleBuffer.
-//! - `apply_water_ripple_pass`: Applies Perlin noise color shifts to all water
-//!   cells in the resolve buffer (xterm-256 palette domain).
+//! Port of C++ render.cpp:3860-3903. The reflections are drawn by `scene_pass`.
 
-use crate::asset_loader::akm_mesh::AkmMesh;
-use crate::render::assembly::MeshRegistry;
 use crate::render::camera::GameCamera;
 use crate::render::debug_cells::{RenderDebugCell, debug_flags};
 use crate::render::math::mat4_mul_vec4;
-use crate::render::mesh_shader::render_meshes;
-use crate::render::parallel::par_rows2;
-use crate::render::perlin::octave_noise;
-use crate::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
-use crate::render::terrain_shader::render_patches;
+use crate::render::perlin::{LANES, OctaveNoise};
+use crate::render::sample_buffer::{SampleBuffer, spare_bits};
 use crate::render::types::AnsiCell;
-use crate::terrain::RuntimeTerrain;
-use crate::world::RuntimeWorld;
-use crate::world::instance::RuntimeInstance;
-
-/// Render the world mirrored about the water plane into the water area.
-///
-/// Port of C++ render_scene.cpp stage 5. The lake bed was not drawn by the
-/// terrain pass, so mirrored geometry lands on samples that are still clear and
-/// marks them with `REFLECTION`. Where nothing is mirrored, plain water remains.
-/// `placed` are meshes that do not belong to the map.
-pub fn render_water_reflections(
-    sample_buffer: &mut SampleBuffer,
-    terrain: &RuntimeTerrain,
-    world: &RuntimeWorld,
-    mesh_registry: &MeshRegistry,
-    placed: &[(&AkmMesh, &[f64; 16])],
-    camera: &GameCamera,
-    water_z: f32,
-) {
-    let size = [sample_buffer.width as i32, sample_buffer.height as i32];
-    let camera = camera.reflected(water_z);
-
-    let mut patches = Vec::new();
-    let planes = camera.planes_above_water(water_z);
-    terrain.query_visible(&planes, |patch| patches.push(patch));
-    render_patches(
-        &mut sample_buffer.samples,
-        size[0],
-        size[1],
-        &patches,
-        &camera,
-        Some(water_z),
-        true,
-    );
-
-    let meshes: Vec<_> = world
-        .query_visible(&planes)
-        .into_iter()
-        .filter_map(|instance| match instance {
-            RuntimeInstance::Mesh { mesh_id, tm, .. } => {
-                Some((mesh_registry.loaded.get(mesh_id)?, tm))
-            }
-            _ => None,
-        })
-        .chain(placed.iter().copied())
-        .collect();
-    render_meshes(
-        &mut sample_buffer.samples,
-        size,
-        &meshes,
-        &camera,
-        Some(water_z),
-        true,
-    );
-}
 
 /// How fast the noise evolves. C++ advances it by 0.02 per 16666 microseconds.
 const NOISE_PER_SECOND: f64 = 0.02 / 0.016666;
 
-/// Animate the water surface with Perlin noise color shifts.
+/// Animates the water surface with Perlin noise color shifts.
 ///
 /// Port of the C++ water pass in render_resolve.cpp. Applies to every cell whose
 /// four samples all lie below the water: reflections as well as open water. The
 /// noise is sampled where the cell meets the water plane, so waves stay put when
 /// the camera moves.
-///
-/// # Arguments
-/// * `samples` - Sample buffer the cells were resolved from
-/// * `cells` - Resolve buffer (AnsiCell with xterm-256 palette indices)
-/// * `grid_w` - ASCII grid width
-/// * `camera` - Camera the frame was rendered with
-/// * `water_z` - Water surface height
-/// * `time` - Animation time for noise offset
-pub fn apply_water_ripple_pass(
-    samples: &[Sample],
-    cells: &mut [AnsiCell],
-    grid_w: i32,
-    camera: &GameCamera,
+pub struct Ripples {
+    surface: WaterPlane,
     water_z: f32,
-    time: f32,
-    debug_cells: &mut [RenderDebugCell],
-) {
-    let surface = WaterPlane::new(camera, water_z);
-    let time = time as f64 * NOISE_PER_SECOND;
-    let grid_w = grid_w as usize;
-    let sample_w = 2 * grid_w + 4;
-    par_rows2(cells, debug_cells, grid_w, 4, |first_row, cells, debug| {
-        for (i, (cell, debug)) in cells.iter_mut().zip(debug).enumerate() {
-            let (cx, cy) = (i % grid_w, first_row + i / grid_w);
-            // Skip the 2-sample border
-            let corner = (2 + 2 * cy) * sample_w + 2 + 2 * cx;
-            let block = [corner, corner + 1, corner + sample_w, corner + sample_w + 1];
-            if !block.iter().all(|&i| samples[i].height < water_z)
-                || block
-                    .iter()
-                    .any(|&i| samples[i].spare & spare_bits::WIREFRAME != 0)
-            {
+    noise: OctaveNoise,
+}
+
+impl Ripples {
+    /// The water at `water_z` after `time` seconds, seen with `camera`.
+    pub fn new(camera: &GameCamera, water_z: f32, time: f32) -> Self {
+        Self {
+            surface: WaterPlane::new(camera, water_z),
+            water_z,
+            noise: OctaveNoise::new(time as f64 * NOISE_PER_SECOND),
+        }
+    }
+
+    /// Move the water in `cells`, which begin at `first_row` and were resolved from `samples`.
+    #[inline(always)]
+    pub fn apply(
+        &self,
+        samples: &SampleBuffer,
+        first_row: usize,
+        cells: &mut [AnsiCell],
+        mut debug: Option<&mut [RenderDebugCell]>,
+    ) {
+        let stride = samples.width as usize;
+        let width = (stride - 4) / 2;
+        for (block, cells) in cells.chunks_mut(LANES).enumerate() {
+            let first = block * LANES;
+            // Where the cells meet the water plane.
+            let (mut x, mut y) = ([0.0; LANES], [0.0; LANES]);
+            let mut is_moving = [false; LANES];
+            for (i, cell) in cells.iter_mut().enumerate() {
+                let (cx, cy) = ((first + i) % width, first_row + (first + i) / width);
+                // Skip the 2-sample border
+                let corner = (2 + 2 * cy) * stride + 2 + 2 * cx;
+                let quadrants = [corner, corner + 1, corner + stride, corner + stride + 1];
+                let quadrants = quadrants.map(|i| samples.samples[i]);
+                if !quadrants.iter().all(|sample| sample.height < self.water_z)
+                    || quadrants
+                        .iter()
+                        .any(|sample| sample.spare & spare_bits::WIREFRAME != 0)
+                {
+                    continue;
+                }
+                let screen = [2 * cx, 2 * cy].map(|v| v as f32);
+                let Some(point) = self.surface.unproject(screen) else {
+                    cell.gl = b' '; // beyond the horizon
+                    continue;
+                };
+                [x[i], y[i]] = point.map(|v| v * 0.05);
+                is_moving[i] = true;
+            }
+            if is_moving == [false; LANES] {
                 continue;
             }
-            let Some([x, y]) = surface.unproject([2 * cx, 2 * cy].map(|v| v as f32)) else {
-                cell.gl = b' '; // beyond the horizon
-                continue;
-            };
-            if ripple_cell(cell, octave_noise([x * 0.05, y * 0.05, time])) {
-                debug.flags |= debug_flags::APPLIED_RIPPLE;
+            let noise = self.noise.at(x, y);
+            for (i, cell) in cells.iter_mut().enumerate() {
+                if is_moving[i]
+                    && ripple_cell(cell, noise[i])
+                    && let Some(debug) = &mut debug
+                {
+                    debug[first + i].flags |= debug_flags::APPLIED_RIPPLE;
+                }
             }
         }
-    });
+    }
 }
 
 /// Maps screen positions back onto the water plane, in render-space units.
@@ -182,6 +139,7 @@ impl WaterPlane {
     }
 
     /// `None` if the view ray through `screen` misses the plane in front of the camera.
+    #[inline(always)]
     fn unproject(&self, screen: [f32; 2]) -> Option<[f64; 2]> {
         match self {
             Self::Parallel { inv_tm, water_z } => {
@@ -370,16 +328,7 @@ mod tests {
         }
         let run = |time| {
             let mut cells = vec![cell(16 + 2 * 36 + 2 * 6 + 2); grid_w * grid_h];
-            let mut debug = vec![RenderDebugCell::default(); cells.len()];
-            apply_water_ripple_pass(
-                &buf.samples,
-                &mut cells,
-                grid_w as i32,
-                &camera,
-                WATER_Z,
-                time,
-                &mut debug,
-            );
+            Ripples::new(&camera, WATER_Z, time).apply(&buf, 0, &mut cells, None);
             cells
         };
         let cells = run(0.0);

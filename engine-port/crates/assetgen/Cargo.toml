@@ -1,0 +1,23 @@
+[package]
+name = "asciicker-assetgen"
+version = "0.1.0"
+edition = "2024"
+description = "Console wizard that turns a picture, a sprite sheet or a Blender scene into a sprite sheet"
+
+[[bin]]
+name = "asset_generator"
+path = "src/main.rs"
+
+[dependencies]
+asciicker-viewer = { path = "../viewer" }
+base64 = "0.22"
+clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+crossterm = { version = "0.29", default-features = false, features = ["windows"] }
+ctrlc = "3.5"
+flate2 = "1.0"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+thiserror = "2.0"
+uuid = { version = "1", features = ["v4"] }

@@ -48,6 +48,8 @@ pub enum Command {
     GamepadScreen,
     MapEditor,
     ContractViewer,
+    SpriteEditor,
+    AssetGenerator,
     /// To the level above.
     Back,
     Exit,
@@ -117,6 +119,8 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
         let tools = vec![
             action("MAP EDITOR", Command::MapEditor),
             action("CONTRACT VIEWER", Command::ContractViewer),
+            action("XP SPRITE EDITOR", Command::SpriteEditor),
+            action("ASSET GENERATOR", Command::AssetGenerator),
         ];
         items.insert(items.len() - 1, menu("TOOLS", tools));
         items.push(exit());

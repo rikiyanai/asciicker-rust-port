@@ -28,6 +28,7 @@ pub(super) fn send(
     mut actions: MessageReader<Action>,
     mut texts: MessageReader<SayText>,
     mut ui: ResMut<ui::UiState>,
+    time: Res<Time<Real>>,
 ) {
     let Some(running) = &mut game.0 else {
         actions.clear();
@@ -81,10 +82,14 @@ pub(super) fn send(
     for SayText(text) in texts.read() {
         client.say(text);
     }
+    let jump = intent.take_jump();
+    if jump {
+        running.jumped = Some(time.elapsed());
+    }
     client.control(Control {
         force: intent.force,
         yaw: intent.yaw,
-        jump: intent.take_jump(),
+        jump,
         fly: intent.fly,
     });
 }
