@@ -9,7 +9,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Server movement | `MpStepOnce`, placed blocks as collision boxes, spherical variant | done: every recorded step is equal (`tests/server_movement.rs`) |
 | Game rules | 30 Hz server tick, spawning, enemy AI, Gromit, melee, crossbow, death, respawn, items, equipment, mounts, chat | done: recorded scenes and duels of the C++ server are replayed byte for byte (`crates/sim`) |
 | Playable blocks | pick up, hold, preview, place, snap, stack, stand on, remove, break | done: with the game rules, whose recorded scenes have blocks. Breaking is off as in C++ and has no recorded scene |
-| Multiplayer | C++ wire protocol, WebSocket server and client, single player as a local server | done: tried live between C++ and Rust in both directions, on level ground. Open: combat and reconnecting with the C++ client, a real map |
+| Multiplayer | C++ wire protocol, WebSocket server and client, single player as a local server | done: tried live between C++ and Rust in both directions, on level ground, and with a C++ player who walks and fights on the original map (`engine-port/tests/cpp_client_on_map.rs`). Open: reconnecting with the C++ client |
 | Skins | Wallace, Gromit, Grandma, Dracula, Witch, adventurer; rapture | done: tables and 21 frames compared (`tests/looks_parity.rs`) |
 | Maps | A3D v0-v6 reader and writer, map choice, start positions, markers, signs, trains | done: compared (`tests/map_parity.rs`, `crates/sim/tests/a3d_maps.rs`) |
 | Stony Brook campus | `sbu_work`, `sbu_work2`, `work` | done: all three compared cell by cell (`tests/map_parity.rs`) |
@@ -49,6 +49,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 
 ## The same in both, though it may surprise
 
+- Players can get stuck in the rocks of the original map, for example at [126.6, 103.3, 160.7], where only some directions and some jumps lead out. The C++ server got stuck in 16 of 60 recorded walks of four legs; the port got stuck in the same places.
 - Trains are only drawn: players neither collide with them nor ride on them.
 - Numabe starts with a house between the camera and the player. `Q` and `E` turn the camera.
 - The HTML map editor deletes and restores, but does not move or add objects.

@@ -229,6 +229,8 @@ fn with_one_enemy(data: &MapData, land: &dyn Surroundings) -> MapData {
     }
 }
 
+/// Ann can get stuck in the rocks, depending on when exactly she jumps. Then this fails. On the C++
+/// server that happened in 16 of 60 such walks.
 #[test]
 #[ignore = "needs the C++ client"]
 fn a_cpp_player_walks_on_the_map_of_the_port() {
