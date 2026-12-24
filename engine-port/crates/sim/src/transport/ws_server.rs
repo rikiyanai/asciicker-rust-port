@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,7 @@ const CONNECTIONS_PER_ADDRESS: usize = 2;
 /// The same behind a proxy on this machine, which names the address.
 const CONNECTIONS_PER_FORWARDED_ADDRESS: usize = 4;
 const FULL: &str = "SORRY, SERVER CURRENTLY AT MAX PLAYERS, PLEASE REFRESH YOUR BROWSER";
+const TOO_MANY: &str = "Too many players from the same computer or network.";
 const TICK_RATE: u32 = 30;
 
 #[derive(Debug, Clone)]
@@ -59,6 +60,7 @@ struct Shared {
     clock: Clock,
     started: Instant,
     health: Mutex<Health>,
+    map: OnceLock<String>,
     handshakes: AtomicUsize,
     /// Messages of each slot that the server has not taken yet.
     unread: Vec<AtomicUsize>,
@@ -99,6 +101,7 @@ impl WsServer {
             clock: Clock::new(),
             started: Instant::now(),
             health: Mutex::default(),
+            map: OnceLock::new(),
             handshakes: AtomicUsize::new(0),
             unread: (0..slots).map(|_| AtomicUsize::new(0)).collect(),
             connections: Mutex::new(Connections {
@@ -118,6 +121,11 @@ impl WsServer {
             events,
             addr,
         })
+    }
+
+    /// Tells everybody who asks `/health` which map is played, so that they load the same.
+    pub fn announce_map(&self, name: &str) {
+        let _ = self.shared.map.set(name.to_owned());
     }
 
     /// The port that was chosen, if port 0 was asked for.
@@ -204,9 +212,12 @@ impl Shared {
 
     fn health_answer(&self) -> String {
         let health = *self.health.lock().expect("no panics with the lock");
+        let map = self.map.get().map_or(String::new(), |name| {
+            format!(",\"map\":\"{}\"", http::escaped(name))
+        });
         let body = format!(
             "{{\"process_alive\":{},\"tick_rate_hz\":{TICK_RATE},\"connected_players\":{},\
-             \"memory_mb\":{:.1},\"uptime_seconds\":{:.0}}}\n",
+             \"memory_mb\":{:.1},\"uptime_seconds\":{:.0}{map}}}\n",
             health.ticking,
             health.connected_players,
             resident_megabytes(),
@@ -218,7 +229,9 @@ impl Shared {
             } else {
                 "503 Service Unavailable"
             },
-            "Content-Type: application/json\r\nCache-Control: no-store",
+            // Pages from elsewhere ask as well, before they join.
+            "Content-Type: application/json\r\nCache-Control: no-store\r\n\
+             Access-Control-Allow-Origin: *",
             &body,
         )
     }
@@ -321,7 +334,7 @@ fn open_connection(
     let mut connections = shared.lock();
     let state = &mut connections.slots[usize::from(slot)];
     match opened {
-        Ok(Some((address, link, message_limit))) => {
+        Ok(Ok((address, link, message_limit))) => {
             *state = Slot::Open {
                 link: link.clone(),
                 message_limit,
@@ -333,29 +346,41 @@ fn open_connection(
             }
             Ok(Some((slot, address, link)))
         }
-        other => {
+        Ok(Err(stream)) => {
             *state = Slot::Free;
-            other.map(|_| None)
+            drop(connections);
+            // C++ hangs up without a word.
+            let mut bytes = Vec::new();
+            let payload = close_payload(close_code::POLICY, TOO_MANY);
+            write_frame(&mut bytes, frame::CLOSE, &payload, None);
+            finish(shared, stream, &bytes)
+        }
+        Err(error) => {
+            *state = Slot::Free;
+            Err(error)
         }
     }
 }
 
-/// Answers the request and applies the limit per address; `None` if that is reached.
+/// Address, connection and largest message, or the stream if the address has too many.
+type Greeted = Result<(IpAddr, Arc<Link>, usize), TcpStream>;
+
+/// Answers the request and applies the limit per address.
 fn greet(
     shared: &Shared,
     mut stream: TcpStream,
     peer: IpAddr,
     upgrade: &http::Upgrade,
-) -> io::Result<Option<(IpAddr, Arc<Link>, usize)>> {
+) -> io::Result<Greeted> {
     stream.write_all(http::accepted(&upgrade.key).as_bytes())?;
     let (address, limit) = match upgrade.forwarded_for {
         Some(address) if peer == Ipv4Addr::LOCALHOST => {
-            (address.into(), CONNECTIONS_PER_FORWARDED_ADDRESS)
+            (address, CONNECTIONS_PER_FORWARDED_ADDRESS)
         }
         _ => (peer, CONNECTIONS_PER_ADDRESS),
     };
     if !shared.lock().enter(address, limit) {
-        return Ok(None);
+        return Ok(Err(stream));
     }
     let message_limit = if upgrade.user_agent.starts_with(NATIVE_USER_AGENT) {
         NATIVE_MESSAGE_LIMIT
@@ -363,7 +388,7 @@ fn greet(
         MESSAGE_LIMIT
     };
     match Link::new(stream, Side::Server, shared.keepalive, shared.limits) {
-        Ok(link) => Ok(Some((address, Arc::new(link), message_limit))),
+        Ok(link) => Ok(Ok((address, Arc::new(link), message_limit))),
         Err(error) => {
             shared.lock().leave(address);
             Err(error)

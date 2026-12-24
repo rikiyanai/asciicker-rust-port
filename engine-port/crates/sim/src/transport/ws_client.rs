@@ -17,6 +17,9 @@ use super::{
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+/// For the question which map is played.
+const QUESTION_LIMIT: Duration = Duration::from_secs(4);
+const LONGEST_ANSWER: u64 = 65_536;
 
 /// Connects to C++ and Rust servers.
 pub struct WsClient {
@@ -104,8 +107,26 @@ fn run(address: &ServerAddress, state: &Mutex<State>, events: &Sender<ClientEven
     })
 }
 
-/// Connects and shakes hands. Returns the first bytes after the handshake, too.
-fn open(address: &ServerAddress) -> Result<(TcpStream, Vec<u8>), Closed> {
+/// The map that is played on a server, if it tells; C++ servers do not. Takes a while.
+pub fn announced_map(address: &ServerAddress) -> Option<String> {
+    let stream = reach(address, QUESTION_LIMIT).ok()?;
+    let ask = || -> io::Result<String> {
+        stream.set_read_timeout(Some(QUESTION_LIMIT))?;
+        stream.set_write_timeout(Some(QUESTION_LIMIT))?;
+        let request = format!(
+            "GET /health HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: asciicker-rust\r\n\
+             Connection: close\r\n\r\n",
+            address.host, address.port
+        );
+        (&stream).write_all(request.as_bytes())?;
+        let mut answer = String::new();
+        (&stream).take(LONGEST_ANSWER).read_to_string(&mut answer)?;
+        Ok(answer)
+    };
+    http::text_field(&ask().ok()?, "map")
+}
+
+fn reach(address: &ServerAddress, limit: Duration) -> Result<TcpStream, Closed> {
     let unreachable = |error: io::Error| Closed::Unreachable(error.to_string());
     let targets = (address.host.as_str(), address.port)
         .to_socket_addrs()
@@ -114,12 +135,18 @@ fn open(address: &ServerAddress) -> Result<(TcpStream, Vec<u8>), Closed> {
     // C++ servers listen on IPv4 only, so those addresses first.
     let (first, second): (Vec<_>, Vec<_>) = targets.partition(|target| target.is_ipv4());
     for target in first.iter().chain(&second) {
-        connected = TcpStream::connect_timeout(target, CONNECT_LIMIT).map_err(unreachable);
+        connected = TcpStream::connect_timeout(target, limit).map_err(unreachable);
         if connected.is_ok() {
             break;
         }
     }
-    let mut stream = connected?;
+    connected
+}
+
+/// Connects and shakes hands. Returns the first bytes after the handshake, too.
+fn open(address: &ServerAddress) -> Result<(TcpStream, Vec<u8>), Closed> {
+    let unreachable = |error: io::Error| Closed::Unreachable(error.to_string());
+    let mut stream = reach(address, CONNECT_LIMIT)?;
     let prepare = |stream: &TcpStream| {
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(HANDSHAKE_LIMIT))?;

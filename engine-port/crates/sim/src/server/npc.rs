@@ -191,13 +191,14 @@ impl Server {
                 body.refresh_presentation(self.tick, false);
 
                 // The generators give the shortest and longest time as powers of two in seconds.
-                let [shortest, longest] =
-                    [generator.revive_min, generator.revive_max].map(|power| 1 << power);
+                // Some maps have much larger powers, of which processors take the last five bits.
+                let [shortest, longest] = [generator.revive_min, generator.revive_max]
+                    .map(|power| 1 << (power & 31).min(30));
                 let mut seconds = shortest;
                 if longest > shortest {
                     seconds += self.rng.below(longest - shortest);
                 }
-                npc.respawn_ticks = seconds as u32 * TICKS_PER_SECOND;
+                npc.respawn_ticks = (seconds as u32).saturating_mul(TICKS_PER_SECOND);
                 self.npcs.push(npc);
             }
         }

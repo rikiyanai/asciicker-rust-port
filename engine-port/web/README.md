@@ -12,6 +12,8 @@ and open <http://127.0.0.1:8765/>. The server hands out the page and the game co
 Without a server, *Play alone* runs the whole game in the page.
 
 The address of the page can say what to play: `?player=NAME&server=HOST:PORT&map=NAME.a3d&skin=witch`.
+`map` is for playing alone: a server tells which map it plays, and everybody who joins gets that
+one. Only servers in C++ do not tell. Choose the map with `server --map FILE`.
 
 ## Host it
 
@@ -61,7 +63,8 @@ For nginx:
         }
     }
 
-The page asks `/health` to learn whether there is a server at its own address. Start that one with
+The page asks `/health` to learn whether there is a server at its own address, and any server for
+its map. Start that one with
 `--bind 127.0.0.1`, so that nobody goes around nginx. The headers `Cross-Origin-Opener-Policy`
 and `Cross-Origin-Embedder-Policy`, which the C++ page needs for its sound, are not needed: the
 game uses neither threads nor shared memory.

@@ -6,6 +6,8 @@
 mod control;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hosting;
+#[cfg(not(target_arch = "wasm32"))]
+mod question;
 pub mod rules;
 mod view;
 
@@ -38,10 +40,17 @@ pub(crate) use view::map_markers;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionSet;
 
+/// Where a game starts, once it is known on which map.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct StartSet;
+
 pub struct SessionPlugin;
 
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
+        // In a browser the page asks.
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_plugins(question::QuestionPlugin);
         app.init_resource::<Game>()
             .init_resource::<LaunchOptions>()
             .add_systems(OnEnter(GameState::Loading), stop)
@@ -49,7 +58,9 @@ impl Plugin for SessionPlugin {
                 Update,
                 (
                     stop_without_map.run_if(in_state(GameState::Loading)),
-                    start.run_if(in_state(GameState::Loading).and(is_ready)),
+                    start
+                        .run_if(in_state(GameState::Loading).and(is_ready))
+                        .in_set(StartSet),
                     control::send,
                     update,
                     follow_phase,
@@ -213,6 +224,7 @@ impl Wishes<'_> {
                 max_players,
             } => {
                 let transport = hosting::listen(*address, *max_players, self.options.web.clone())?;
+                transport.announce_map(&crate::maps::shared_name(&map.current.path));
                 let address = hosting::own_address(&transport);
                 let client = self.client(connect_to(address), Contract::numabe());
                 Ok((serve(*max_players, Box::new(transport)), client))

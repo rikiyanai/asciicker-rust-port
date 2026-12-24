@@ -31,6 +31,7 @@ use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_engine::world::instance::RuntimeInstance;
 use asciicker_sim::a3d::ItemId;
+use asciicker_sim::catalog;
 use bevy::prelude::*;
 
 use golden::{TOLERATED_CELLS, check_frame, golden, read_gz};
@@ -213,8 +214,14 @@ fn items_are_found_in_the_order_of_the_cp437_runtime() {
             ..Default::default()
         };
         let items = load_map(&choice, &Progress::default()).expect("map");
-        let items = items.map.data.items;
-        assert_eq!(items.len(), expected.len(), "{map:?}");
+        let mut items = items.map.data.items;
+        // The port adds blocks to build with after those of the map.
+        let added = items.split_off(expected.len());
+        let is_block = |id| catalog::item(id).is_some_and(|item| item.block.is_some());
+        assert!(
+            added.iter().all(|item| is_block(item.definition)),
+            "{map:?}"
+        );
         for (item, (definition, pos, story_id)) in items.iter().zip(&expected) {
             let ids = (item.definition, item.story_id);
             assert_eq!(ids, (*definition, *story_id), "{map:?}");

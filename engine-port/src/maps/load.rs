@@ -181,19 +181,24 @@ pub fn load_without_shadows(
 
     let known = known::find(&path);
     let meshes = MeshRegistry { loaded: meshes };
-    let start = find_start(&choice.start, map.start, &terrain, known, |at| {
+    let ground = |at| {
         let surroundings = MapSurroundings::new(&terrain, &world, &meshes);
         standing_height(&surroundings, at, height(Mount::None))
-    });
+    };
+    let start = find_start(&choice.start, map.start, &terrain, known, ground);
+    let water = choice.start.water.unwrap_or(DEFAULT_WATER);
     let mut items = map_items(&world, &instances.instances);
-    items.extend(known.into_iter().flat_map(|known| known.items(&terrain)));
+    if let Some(known) = known {
+        items.extend(known.items(&terrain));
+        items.extend(known::blocks_around(start.pos, water, &terrain, ground));
+    }
     let loaded = LoadedMap {
         materials,
         map: CurrentMap {
             path,
             geometry: map.geometry,
             start,
-            water: choice.start.water.unwrap_or(DEFAULT_WATER),
+            water,
             markers: map.markers.unwrap_or_default(),
             data: MapData {
                 items,
@@ -413,6 +418,41 @@ mod tests {
                 assert!(item.pos[2] > map.water, "{item:?} is in the water");
             }
         }
+    }
+
+    #[test]
+    fn every_map_has_blocks_of_all_kinds_near_the_start() {
+        let is_known = |map: &known::MapEntry| {
+            let file = map.map.as_ref();
+            file.is_none_or(|file| known::find(Path::new(file)).is_some())
+        };
+        let maps = known::available_maps().into_iter().filter(is_known);
+        std::thread::scope(|scope| {
+            for map in maps {
+                scope.spawn(move || {
+                    let loaded = load(map.map.as_deref(), StartOptions::default());
+                    let start = loaded.map.start.pos;
+                    let near = |id| {
+                        let items = loaded.map.data.items.iter();
+                        let is_near = |item: &&MapItem| {
+                            let [dx, dy] = [0, 1].map(|i| item.pos[i] - start[i]);
+                            item.definition == id && dx.hypot(dy) < 60.0
+                        };
+                        items.filter(is_near).count()
+                    };
+                    let kinds = catalog::ITEMS.iter().filter(|item| item.block.is_some());
+                    let counts: Vec<_> = kinds.map(|kind| near(kind.id)).collect();
+                    let [x, y] = [start[0], start[1]].map(f64::from);
+                    let ground = loaded.terrain.interpolate_height(x, y).map(|z| z * 16.0);
+                    let water = loaded.map.water;
+                    let title = map.title;
+                    assert_eq!(
+                        counts, [6; 4],
+                        "{title}: start {start:?}, ground {ground:?}, water {water}"
+                    );
+                });
+            }
+        });
     }
 
     /// The heights at which a line up through `[x, y]` enters and leaves a mesh or some boxes.

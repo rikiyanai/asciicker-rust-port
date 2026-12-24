@@ -10,6 +10,7 @@
 # options are those of build-web.sh in the project that the runtime was taken from, without the
 # renderer that the Classic game does not have.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(cd "$1" && pwd)
 cd "$runtime"
 
@@ -72,8 +73,9 @@ found=$(emcc --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 
-preload=()
-for asset in "${assets[@]}"; do preload+=(--preload-file "$asset"); done
+# In a file, because Windows does not allow command lines of this length.
+preload=$out/preload.txt
+printf -- '--preload-file\n"%s"\n' "${assets[@]}" > "$preload"
 
 includes=(-I. -Iengine -Iengine/render -Iplatform -Iserver -Iweb)
 # Some files ask for the old name of the macro before they include emscripten.h.
@@ -93,7 +95,9 @@ emcc -O2 -fno-exceptions "${defines[@]}" -DASCIICKER_DEBUG_SPRITE_SCALE "${inclu
   -s MIN_WEBGL_VERSION=2 -s MAX_WEBGL_VERSION=2 -s GL_PREINITIALIZED_CONTEXT=1 -s MINIFY_HTML=0 \
   -s EXPORTED_FUNCTIONS="$(printf '_%s,' "${exports[@]}" | sed 's/,$//')" \
   -s EXPORTED_RUNTIME_METHODS=ccall,cwrap,HEAPU8,HEAP16 \
-  -lidbfs.js "${preload[@]}"
+  -lidbfs.js "@$preload"
+rm "$preload"
+{ printf '<script>\n'; cat "$here/classic_picture.js"; printf '</script>\n'; } >> "$out/index.html"
 
 mkdir -p "$out/fonts" "$out/assets/glyphs/atlases"
 cp -r assets/fonts/. "$out/fonts"

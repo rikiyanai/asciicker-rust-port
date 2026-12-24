@@ -29,7 +29,7 @@ pub use browser::WsClient;
 pub use link::Limits;
 pub use memory::{MemoryClient, MemoryConnector, MemoryServer};
 #[cfg(not(target_arch = "wasm32"))]
-pub use ws_client::WsClient;
+pub use ws_client::{WsClient, announced_map};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws_server::{WsServer, WsServerConfig};
 

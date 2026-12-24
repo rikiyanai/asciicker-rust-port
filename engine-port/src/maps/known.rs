@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use asciicker_sim::catalog;
 use asciicker_sim::map_data::MapItem;
 
 use crate::asset_loader::constants::HEIGHT_SCALE;
@@ -49,19 +50,12 @@ const fn known(file: &'static str, title: &'static str) -> KnownMap {
 /// The start of `work.a3d`, a later version of the campus.
 const CAMPUS_START: Option<[f32; 2]> = Some([978.86, 986.82]);
 
-/// The original map is older than mounts and blocks.
-const NEW_ITEMS: &[(u16, [f32; 2])] = &[
-    (412, [14.0, 6.0]),
-    (413, [-14.0, 6.0]),
-    (420, [8.0, 22.0]),
-    (420, [10.0, 22.0]),
-    (420, [12.0, 22.0]),
-    (420, [14.0, 22.0]),
-    (421, [8.0, 18.0]),
-    (421, [11.0, 18.0]),
-    (422, [2.0, 22.0]),
-    (423, [-5.0, 20.0]),
-];
+/// The original map is older than mounts.
+const NEW_ITEMS: &[(u16, [f32; 2])] = &[(412, [14.0, 6.0]), (413, [-14.0, 6.0])];
+
+/// How many blocks of each kind lie around the start of every map that comes with the game. None
+/// of the maps has any itself.
+const BLOCKS_OF_A_KIND: usize = 6;
 
 /// In the order of the menu.
 const KNOWN_MAPS: &[KnownMap] = &[
@@ -88,6 +82,64 @@ const KNOWN_MAPS: &[KnownMap] = &[
     known("game_map_y8_s3_local.a3d", "SPHERE"),
     known("numabe_town/output.a3d", "NUMABE TOWN"),
 ];
+
+/// Blocks to build with: a pile of each kind, on open and level ground around the `start`.
+/// The start may be on a roof; then they lie below.
+/// `standing_height` says where a player would stand, on a mesh or on the ground.
+pub(super) fn blocks_around(
+    start: [f32; 3],
+    water: f32,
+    terrain: &RuntimeTerrain,
+    standing_height: impl Fn([f32; 2]) -> Option<f32>,
+) -> Vec<MapItem> {
+    const SPACING: i32 = 4;
+    const MOST_SPACES: i32 = 15;
+    /// From where players appear and between the piles, so that none hides the others.
+    const LEAST_DISTANCE: f32 = 14.0;
+    /// In raw heights.
+    const LEVEL: f32 = 32.0;
+    let kinds = catalog::ITEMS.iter().filter(|item| item.block.is_some());
+    let along = || -MOST_SPACES..=MOST_SPACES;
+    let mut offsets: Vec<[i32; 2]> = along().flat_map(|y| along().map(move |x| [x, y])).collect();
+    offsets.sort_by_key(|[x, y]| x * x + y * y);
+    let ground = |[x, y]: [f32; 2]| {
+        let height = terrain.interpolate_height(x as f64, y as f64)?;
+        Some(height as f32 * HEIGHT_SCALE as f32)
+    };
+    let level = ground([start[0], start[1]]).unwrap_or(start[2]);
+    let mut taken = vec![[start[0], start[1]]];
+    let mut places = offsets.into_iter().filter_map(|offset| {
+        let [dx, dy] = offset.map(|v| (v * SPACING) as f32);
+        let at = [start[0] + dx, start[1] + dy];
+        let is_apart = |[x, y]: &[f32; 2]| (at[0] - x).hypot(at[1] - y) >= LEAST_DISTANCE;
+        if !taken.iter().all(is_apart) {
+            return None;
+        }
+        let ground = ground(at)?;
+        let is_open = standing_height(at).is_some_and(|height| (height - ground).abs() < 4.0);
+        if ground <= water || (ground - level).abs() >= LEVEL || !is_open {
+            return None;
+        }
+        taken.push(at);
+        Some([at[0], at[1], ground])
+    });
+    let mut blocks = Vec::new();
+    for item in kinds {
+        let Some(pos) = places.next() else {
+            break;
+        };
+        blocks.extend(std::iter::repeat_n(
+            MapItem {
+                definition: item.id,
+                style: 0,
+                pos,
+                story_id: -1,
+            },
+            BLOCKS_OF_A_KIND,
+        ));
+    }
+    blocks
+}
 
 pub(super) fn find(map: &Path) -> Option<&'static KnownMap> {
     if map.ends_with(LOCAL_MAP) {
@@ -158,6 +210,33 @@ fn title_of(file: &Path) -> String {
     words.join(" ").to_ascii_uppercase()
 }
 
+/// What a server tells others about the map that it plays: the path from `assets` on, or the name
+/// of a file elsewhere.
+pub fn shared_name(file: &Path) -> String {
+    if file.ends_with(LOCAL_MAP) || file.ends_with(TRACKED_MAP.trim_start_matches("../")) {
+        return LOCAL_MAP.to_string();
+    }
+    let base = files::base_path();
+    let inside = file.strip_prefix(&base).ok();
+    let name = inside.or_else(|| file.file_name().map(Path::new));
+    name.unwrap_or(file).to_string_lossy().replace('\\', "/")
+}
+
+/// The choice that gives the map with a name from [`shared_name`], if it is installed here.
+/// `current` is the choice so far, which may be a file that no menu shows.
+pub fn find_shared(name: &str, current: &Option<String>) -> Option<Option<String>> {
+    if name == LOCAL_MAP {
+        return Some(None);
+    }
+    let is_it = |map: &&Option<String>| {
+        let map = map.as_ref().map(Path::new);
+        map.is_some_and(|map| !name.is_empty() && map.ends_with(name))
+    };
+    let maps = available_maps();
+    let mut choices = std::iter::once(current).chain(maps.iter().map(|entry| &entry.map));
+    choices.find(is_it).cloned()
+}
+
 /// Where the chosen map is.
 pub(super) fn map_file(base: &Path, map: Option<&str>) -> PathBuf {
     let Some(map) = map else {
@@ -184,6 +263,24 @@ mod tests {
         let maps = available_maps();
         assert_eq!(maps[0].title, "ORIGINAL MAP");
         assert!(map_file(&files::base_path(), None).is_file());
+    }
+
+    #[test]
+    fn everybody_finds_the_map_that_a_server_names() {
+        for entry in available_maps() {
+            let file = map_file(&files::base_path(), entry.map.as_deref());
+            let name = shared_name(&file);
+            assert!(name.starts_with("assets/"), "{name}");
+            assert!(!name.contains('\\'), "{name}");
+            assert_eq!(find_shared(&name, &None), Some(entry.map), "{name}");
+        }
+        // Files elsewhere are known by their names, if they are chosen here as well.
+        let elsewhere = Path::new("elsewhere/mine.a3d");
+        assert_eq!(shared_name(elsewhere), "mine.a3d");
+        let mine = Some("other/mine.a3d".to_string());
+        assert_eq!(find_shared("mine.a3d", &mine), Some(mine));
+        assert_eq!(find_shared("mine.a3d", &None), None);
+        assert_eq!(find_shared("", &None), None);
     }
 
     #[test]

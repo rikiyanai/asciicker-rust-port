@@ -3,6 +3,7 @@
 
 use std::f32::consts::PI;
 use std::net::{Ipv4Addr, TcpListener};
+use std::path::Path;
 use std::time::Duration;
 
 use asciicker_engine::actors::items::{HeldPreview, WorldItems};
@@ -13,7 +14,7 @@ use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
 use asciicker_engine::input::{InputPlugin, Intent, Situation};
-use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus};
+use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus, available_maps, shared_name};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
 use asciicker_engine::render::assembly::MeshRegistry;
@@ -37,6 +38,7 @@ use asciicker_sim::a3d::Geometry;
 use asciicker_sim::appearance::Life;
 use asciicker_sim::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use asciicker_sim::protocol::TICK_US;
+use asciicker_sim::transport::{Health, Limits, ServerTransport, WsServer, WsServerConfig};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
@@ -798,6 +800,49 @@ fn wait_together(
 }
 
 #[test]
+fn players_are_taken_to_the_map_of_the_server() {
+    let maps = available_maps();
+    let other = maps.iter().find_map(|entry| entry.map.clone());
+    let other = other.expect("a map besides the original one");
+    let join_server_on = |name: &str| {
+        let server = WsServer::bind(WsServerConfig {
+            addr: (Ipv4Addr::LOCALHOST, 0).into(),
+            max_players: 1,
+            keepalive: false,
+            limits: Limits::default(),
+            page: None,
+        });
+        let mut server = server.expect("a server");
+        server.set_health(Health {
+            ticking: true,
+            connected_players: 0,
+        });
+        server.announce_map(name);
+        let address = server.local_addr().to_string();
+        let mut player = [Player::new(
+            Session::Join { address },
+            meadow(Vec::new(), Vec::new()),
+        )];
+        wait_together(&mut player, "hear of the map", |player| {
+            let is_told = !player[0].get::<MenuNotice>().0.is_empty();
+            is_told || player[0].get::<MapChoice>().map.is_some()
+        });
+        // The map is not the right one yet.
+        assert!(player[0].get::<Game>().client().is_none());
+        player[0].play(1);
+        let [player] = player;
+        (player.state(), player.get::<MapChoice>().map.clone())
+    };
+    let name = shared_name(Path::new(&other));
+    let (state, map) = join_server_on(&name);
+    assert_eq!(state, GameState::Loading);
+    assert_eq!(map, Some(other));
+    let (state, map) = join_server_on("assets/a3d/nobody_has_this.a3d");
+    assert_eq!(state, GameState::MainMenu);
+    assert_eq!(map, None);
+}
+
+#[test]
 fn two_players_meet_over_the_network() {
     let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     let port = free.local_addr().expect("address").port();
@@ -805,6 +850,10 @@ fn two_players_meet_over_the_network() {
     let named = |name: &str, session| {
         let mut player = Player::new(session, meadow(Vec::new(), Vec::new()));
         player.0.insert_resource(TimeUpdateStrategy::Automatic);
+        player.0.insert_resource(MapChoice {
+            map: Some("meadow.a3d".into()),
+            ..default()
+        });
         let mut settings = player.0.world_mut().resource_mut::<Settings>();
         settings.name = name.into();
         settings.phrases[0] = "hello".into();

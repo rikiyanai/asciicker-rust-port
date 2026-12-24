@@ -59,11 +59,12 @@ pub fn play(
 
 /// Starts another game when the last one has ended.
 #[wasm_bindgen]
-pub fn play_again(player: &str, server: Option<String>, skin: &str) {
+pub fn play_again(player: &str, server: Option<String>, map: Option<String>, skin: &str) {
     web::request(Request {
         name: short(player),
         skin: skin.to_string(),
         session: session_on(server),
+        map,
     });
 }
 

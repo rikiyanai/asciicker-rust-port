@@ -17,6 +17,12 @@ export function serverHost(text) {
   return (text ?? "").trim().replace(/^wss?:\/\//i, "").replace(/[/?#].*$/, "") || undefined;
 }
 
+/** Where to ask a server something from a page with this protocol, as the game connects to it. */
+export function originOf(server, protocol) {
+  const isHere = /^(localhost|127\.0\.0\.1)(:|$)/.test(server);
+  return `${protocol === "https:" && !isHere ? "https:" : "http:"}//${server}`;
+}
+
 /** The address of the page with what is played, to come back to. */
 export function addressWith(address, { player, server, skin }) {
   const url = new URL(address);

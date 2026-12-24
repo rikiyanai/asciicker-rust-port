@@ -1,7 +1,7 @@
 //! The HTTP request and answer that open a WebSocket.
 
 use std::io::{self, Read};
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Instant;
 
 use data_encoding::BASE64;
@@ -57,13 +57,40 @@ pub fn header<'a>(lines: &'a [String], wanted: &str) -> Option<&'a str> {
 pub struct Upgrade {
     pub key: String,
     /// Address of the client according to a proxy.
-    pub forwarded_for: Option<Ipv4Addr>,
+    pub forwarded_for: Option<IpAddr>,
     pub user_agent: String,
     pub is_browser: bool,
 }
 
 pub fn is_health_request(lines: &[String]) -> bool {
     lines[0].starts_with("GET /health")
+}
+
+/// For a string in JSON.
+pub fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    for char in text.chars() {
+        match char {
+            '"' | '\\' => out.extend(['\\', char]),
+            char if char.is_control() => {}
+            char => out.push(char),
+        }
+    }
+    out
+}
+
+/// The string that JSON without nesting has under this name.
+pub fn text_field(json: &str, name: &str) -> Option<String> {
+    let (_, rest) = json.split_once(&format!("\"{name}\":\""))?;
+    let mut text = String::new();
+    let mut chars = rest.chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some(text),
+            '\\' => text.push(chars.next()?),
+            char => text.push(char),
+        }
+    }
 }
 
 /// Checks a request as strictly as the C++ server. The error is its word for what is wrong.
@@ -244,8 +271,25 @@ mod tests {
             change("Pragma: no-cache", "X-Forwarded-For: 10.1.2.3, 127.0.0.1")
                 .unwrap()
                 .forwarded_for,
-            Some(Ipv4Addr::new(10, 1, 2, 3))
+            Some(IpAddr::from([10, 1, 2, 3]))
         );
+        // C++ knows only the shorter addresses and counts all others as one computer.
+        assert_eq!(
+            change("Pragma: no-cache", "X-Forwarded-For: 2001:db8::7")
+                .unwrap()
+                .forwarded_for,
+            Some("2001:db8::7".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn names_survive_json() {
+        for name in ["assets/a3d/numabe/game_map_y8.a3d", "a \"b\" \\ \u{e4}.a3d"] {
+            let json = format!("{{\"uptime_seconds\":4,\"map\":\"{}\"}}\n", escaped(name));
+            assert_eq!(text_field(&json, "map").as_deref(), Some(name));
+        }
+        assert_eq!(text_field("{\"uptime_seconds\":4}", "map"), None);
+        assert_eq!(text_field("{\"map\":\"cut", "map"), None);
     }
 
     /// The example in RFC 6455.

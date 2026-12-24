@@ -657,6 +657,28 @@ impl ServerTransport for Narrow {
     }
 }
 
+/// The sandbox map has 1000 and 2000.
+#[test]
+fn enemies_appear_whatever_the_map_says_of_their_return() {
+    for (revive_min, revive_max) in [(1000, 2000), (30, 30), (-1, i32::MAX), (i32::MIN, 31)] {
+        let mut map = map();
+        map.enemy_generators.push(EnemyGenerator {
+            pos: START,
+            alive_max: 2,
+            revive_min,
+            revive_max,
+            armor: 0,
+            helmet: 0,
+            shield: 0,
+            sword: 0,
+            crossbow: 0,
+        });
+        let (mut server, _) = start(config(), map);
+        server.tick();
+        assert_eq!(server.npcs.iter().filter(|npc| npc.is_enemy()).count(), 2);
+    }
+}
+
 #[test]
 fn a_native_client_hears_of_the_nearest_only() {
     let generator = |x: f32| EnemyGenerator {

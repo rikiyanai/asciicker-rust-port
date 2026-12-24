@@ -11,8 +11,8 @@ use asciicker_sim::transport::{Limits, ServerAddress, WsServer, WsServerConfig};
 
 use super::rules::Rules;
 use crate::cli::LaunchOptions;
-use crate::maps::MapChoice;
 use crate::maps::load::{Progress, load_map};
+use crate::maps::{MapChoice, shared_name};
 use crate::physics::environment::MapSurroundings;
 
 /// Accepts players at `addr`. The address 0.0.0.0 admits them from everywhere. `page` is the folder
@@ -54,6 +54,7 @@ pub fn run(options: &LaunchOptions) -> Result<(), String> {
     let surroundings = MapSurroundings::new(&loaded.terrain, &loaded.world, &loaded.meshes);
     let page = options.web.clone();
     let transport = listen(options.listen_address(), options.max_players, page)?;
+    transport.announce_map(&shared_name(&loaded.map.path));
     let address = transport.local_addr();
     let rules = Rules::new(
         options.max_players,

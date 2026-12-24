@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressWith, isBrowserKey, playerName, serverHost, skinName } from "./address.js";
+import {
+  addressWith, isBrowserKey, originOf, playerName, serverHost, skinName,
+} from "./address.js";
 
 test("names are trimmed, limited and never empty", () => {
   assert.equal(playerName(null), "player");
@@ -19,6 +21,12 @@ test("servers lose scheme and path", () => {
   assert.equal(serverHost("wss://example.org/ws/y8/?a=1"), "example.org");
   assert.equal(serverHost(" 127.0.0.1:8080 "), "127.0.0.1:8080");
   assert.equal(serverHost(""), undefined);
+});
+
+test("servers are asked as encrypted as the page, but for this computer", () => {
+  assert.equal(originOf("example.org", "https:"), "https://example.org");
+  assert.equal(originOf("example.org:8080", "http:"), "http://example.org:8080");
+  assert.equal(originOf("127.0.0.1:8080", "https:"), "http://127.0.0.1:8080");
 });
 
 test("the address keeps the map and forgets the last server", () => {

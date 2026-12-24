@@ -306,6 +306,14 @@ fn a_full_server_answers_with_a_close_frame() {
     assert!(answer.contains(
         "\r\n\r\n{\"process_alive\":true,\"tick_rate_hz\":30,\"connected_players\":1,\"memory_mb\":"
     ));
+    assert!(!answer.contains("\"map\""), "{answer}");
+    let address = server.local_addr().to_string().parse().unwrap();
+    assert_eq!(announced_map(&address), None);
+    server.announce_map("assets/a3d/numabe/game_map_y8.a3d");
+    assert_eq!(
+        announced_map(&address).as_deref(),
+        Some("assets/a3d/numabe/game_map_y8.a3d")
+    );
     server.set_health(Health::default());
     let mut stream = raw(&server);
     stream.write_all(b"GET /health HTTP/1.1\r\n\r\n").unwrap();
@@ -336,11 +344,18 @@ fn an_address_gets_two_connections_and_four_behind_a_proxy() {
         let mut stream = raw(&server);
         stream.write_all(native_request(header).as_bytes()).unwrap();
         read_answer(&mut stream);
-        // Refused connections are closed without a word.
         stream
             .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
-        let open = !matches!(stream.read(&mut [0]), Ok(0));
+        let mut answer = [0; 100];
+        let open = match stream.read(&mut answer) {
+            Ok(size) => {
+                let answer = String::from_utf8_lossy(&answer[..size]);
+                assert!(answer.contains("Too many players"), "{answer}");
+                false
+            }
+            Err(_) => true,
+        };
         streams.push(stream);
         open
     };
@@ -349,10 +364,12 @@ fn an_address_gets_two_connections_and_four_behind_a_proxy() {
     let forwarded = [0; 5].map(|_| connect("X-Forwarded-For: 10.1.2.3, 10.9.9.9\r\n"));
     assert_eq!(forwarded, [true, true, true, true, false]);
     assert!(connect("X-Forwarded-For: 10.1.2.4\r\n"));
-    let slots: Vec<u16> = (0..7).map(|_| expect_connected(&mut server)).collect();
-    assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6]);
+    // Longer addresses are not counted as this computer's.
+    assert!(connect("X-Forwarded-For: 2001:db8::7\r\n"));
+    let slots: Vec<u16> = (0..8).map(|_| expect_connected(&mut server)).collect();
+    assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6, 7]);
     drop(streams);
-    for _ in 0..7 {
+    for _ in 0..8 {
         expect_disconnected(&mut server);
     }
     assert!(server.poll().is_none());

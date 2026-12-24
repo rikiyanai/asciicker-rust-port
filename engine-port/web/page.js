@@ -1,6 +1,8 @@
 // The page around the game: name and server, download, sound, keys and errors.
 
-import { addressWith, isBrowserKey, playerName, serverHost, skinName } from "./address.js";
+import {
+  addressWith, isBrowserKey, originOf, playerName, serverHost, skinName,
+} from "./address.js";
 import { startRain, stopRain } from "./rain.js";
 
 const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
@@ -31,11 +33,10 @@ export async function start(info) {
   }
   const ownServer = findOwnServer();
   try {
-    await download();
+    await download(ownServer);
   } catch (error) {
     return fail(`The game cannot be downloaded: ${error.message}. Refresh the page.`);
   }
-  await ownServer;
   showStatus("");
   element("play").textContent = "PLAY";
   element("play").disabled = false;
@@ -64,14 +65,27 @@ async function findOwnServer() {
     const answer = await fetch("/health", { signal: AbortSignal.timeout(5000) });
     const health = answer.ok && (await answer.json());
     if (health && !element("server").value) element("server").placeholder = location.host;
+    return health?.map;
   } catch {
     // No server here.
   }
 }
 
-async function download() {
+/** The map that is played on a server, if it tells; those in C++ do not. */
+async function mapOn(server) {
+  try {
+    const url = `${originOf(server, location.protocol)}/health`;
+    const answer = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    return (await answer.json()).map;
+  } catch {
+    // Joining will tell what is wrong.
+  }
+}
+
+async function download(ownServer) {
   maps = await (await request("maps.json")).text();
-  const wanted = parameters.get("map");
+  const ownMap = await ownServer;
+  const wanted = (!element("server").value && ownMap) || parameters.get("map");
   const map = JSON.parse(maps).find(({ map }) => !wanted || `/${map}`.endsWith(`/${wanted}`));
   const shares = { "asciicker_bg.wasm": 0.7, "game.pack": 0.2 };
   if (map) shares[map.pack] = 0.1;
@@ -141,17 +155,20 @@ const page = {
   },
 };
 
-function play(server) {
+async function play(server) {
   const player = playerName(element("player").value);
   const skin = element("skin").value;
   history.replaceState(null, "", addressWith(location.href, { player, server, skin }));
   remember({ name: player, skin });
   lastServer = server;
   showError("");
+  // Everybody has to be on the map of the server.
+  element("play").disabled = true;
+  const map = (server && (await mapOn(server))) || parameters.get("map") || undefined;
+  element("play").disabled = false;
   showLogin(false);
-  if (isStarted) return game.play_again(player, server, skin);
+  if (isStarted) return game.play_again(player, server, map, skin);
   isStarted = true;
-  const map = parameters.get("map") || undefined;
   try {
     game.play(page, files, maps, player, server, map, skin);
   } catch (error) {

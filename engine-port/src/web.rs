@@ -56,6 +56,8 @@ pub struct Request {
     pub name: String,
     pub skin: String,
     pub session: Session,
+    /// As in [`MapChoice`].
+    pub map: Option<String>,
 }
 
 pub fn request(request: Request) {
@@ -72,12 +74,16 @@ pub fn add_page(app: &mut App, page: Page) {
 fn obey_page(
     mut settings: ResMut<Settings>,
     mut session: ResMut<Session>,
+    mut choice: ResMut<MapChoice>,
     mut state: ResMut<NextState<GameState>>,
 ) {
     for request in REQUESTS.take() {
         settings.name = request.name;
         settings.skin = request.skin;
         *session = request.session;
+        if choice.map != request.map {
+            choice.map = request.map;
+        }
         state.set(GameState::Loading);
     }
 }
