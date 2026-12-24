@@ -1,5 +1,7 @@
 //! The window: choice of the font, the grid that fits, zoom, full screen, title and icon.
 
+use std::time::Duration;
+
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -228,13 +230,21 @@ fn add_extended_glyphs(
     commands.remove_resource::<ExtendedGlyphs>();
 }
 
-/// Save the pixels of the fifth frame if [`LaunchOptions::capture_frame`] asks for it.
-fn capture_frame(options: Res<LaunchOptions>, mut frames: Local<u32>, mut commands: Commands) {
+/// Save the pixels of the window if [`LaunchOptions::capture_frame`] asks for it. Not before a
+/// second has passed: until the shaders are compiled, the window stays grey.
+fn capture_frame(
+    options: Res<LaunchOptions>,
+    time: Res<Time<Real>>,
+    mut start: Local<Option<Duration>>,
+    mut is_done: Local<bool>,
+    mut commands: Commands,
+) {
     let Some(path) = &options.capture_frame else {
         return;
     };
-    *frames += 1;
-    if *frames == 5 {
+    let start = *start.get_or_insert(time.elapsed());
+    if !*is_done && time.elapsed() - start >= Duration::from_secs(1) {
+        *is_done = true;
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path.clone()));

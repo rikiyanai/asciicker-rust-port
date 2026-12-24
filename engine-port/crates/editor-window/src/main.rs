@@ -9,7 +9,7 @@ use asciicker_editor::session::Editor;
 use asciicker_editor::window::NoWindow;
 use asciicker_editor_window::app;
 use asciicker_editor_window::desk::Desk;
-use asciicker_engine::commands::install_dir;
+use asciicker_engine::commands::{check_assets, install_dir};
 use bevy::app::AppExit;
 
 const USAGE: &str = include_str!("usage.txt");
@@ -97,6 +97,13 @@ fn main() -> ExitCode {
     }
     if let Some(script) = &options.script {
         return run_script(&mut editor, script);
+    }
+
+    if !options.is_batch
+        && let Err(error) = check_assets()
+    {
+        write_out(&format!("[EDITOR] {error}\n"));
+        return ExitCode::FAILURE;
     }
 
     let size = window_size();
