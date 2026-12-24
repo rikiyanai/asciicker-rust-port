@@ -1,7 +1,7 @@
 # Parity with the Classic CP437 Runtime
 
 Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-runtime](https://github.com/rikiyanai/AsciickerY92-CP437-runtime), commit `9d404893`).
-Status words: **done** (integrated and checked as stated), **in work**, **open**.
+**Done** means: integrated, and checked as stated.
 
 | Area | What it covers | Status |
 |---|---|---|
@@ -19,13 +19,13 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Menus, settings, talk box, on-screen keyboard, gamepad mapping | | done: compared, with random input (`tests/menu_parity.rs`) |
 | Input | keyboard, mouse, touch, gamepad | done: forces and mappings compared. Not tried with a real gamepad or touch screen |
 | Audio, weather | | done: triggers and snow compared. Nobody has listened yet |
-| Window, fonts, zoom, command line, installers | | in work: zoom, full screen and the installers are not tried by hand |
+| Window, fonts, zoom, command line, installers | | done: zoom and full screen tried in the real window on Windows. The installers fetch a release and can only be tried after the next one |
 | Terminal client | Windows, Linux, macOS | bytes compared (`tests/terminal_output.rs`); tried on Windows only |
 | Source contract viewers | layer contract viewer, UV/body inspector | done: 952 recorded sessions (`crates/viewer`) |
 | XP sprite editor | the Tk editor `xp_tool.py` | done: 8560 scripted steps on 214 sheets (`crates/xpedit`) |
 | Spherical world | drawing, first person | done: compared cell by cell with the CPU renderer of `numabe/engine`, corrected as `scripts/cp437_reference/record_sphere_frames.sh` says (`tests/sphere_parity.rs`); not compared: terrain drawn by the graphics card |
 | Player scripts (`ak.*`) | | done: 53 recorded steps are equal; scripts typed by others never run |
-| Native map editor (`asciiid`) | | in work |
+| Native map editor (`asciiid`) | terrain, materials, meshes, sprites, items, undo, scripts, the game in a panel | done: 14 scripts of commands give the same answers and maps as in C++ (`engine-port/crates/editor/tests/commands.rs`). Its window was looked at on Windows. The game in its panel has no sound |
 | Asset generator | console wizard of `scripts/pipeline` | done: 27 recorded runs are equal (`crates/assetgen`). Its Blender steps are not tried with a real Blender |
 | Browser client | page, WebGL2, WebSocket, single player in the page, `ClassicLoadMap` and its companions for the HTML map editor | done: single player, multiplayer, reconnecting, chat and scripts tried in Chrome on Windows. The answers for the editor are equal to those of C++, its pictures differ by the cells described below; its page starts, picks and turns with this renderer, saving was not tried with it. Touch and gamepad only simulated; not tried: a phone, other browsers |
 
