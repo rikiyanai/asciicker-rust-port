@@ -3,7 +3,7 @@
 use asciicker_engine::crash;
 use bevy::app::AppExit;
 
-/// One test, because only the first fault of a program counts.
+/// One test, because the panic hook belongs to the whole program.
 #[test]
 fn the_reason_of_an_end_is_kept() {
     let folder = std::env::temp_dir().join(format!("asciicker_crash_{}", std::process::id()));
@@ -25,7 +25,28 @@ fn the_reason_of_an_end_is_kept() {
     let report = std::fs::read_to_string(&file).unwrap();
     assert!(report.contains("no picture") && report.contains("crash_report.rs"));
 
-    let main_thread = crash::run(file.clone(), || panic!("a later fault"));
-    assert!(main_thread.unwrap_err().contains("no picture"), "the first");
+    // The game goes on after a fault in a map. It must not hide what ends the game later.
+    let later = crash::run(file.clone(), || {
+        let loading = std::thread::spawn(|| panic!("a bad map"));
+        assert!(loading.join().is_err());
+        panic!("the end")
+    });
+    assert!(later.unwrap_err().contains("the end"));
+    let report = std::fs::read_to_string(&file).unwrap();
+    assert!(report.contains("a bad map") && report.contains("the end"));
+    assert!(!report.contains("no picture"), "of the game before");
+
+    // Whoever plays on and leaves in peace is told nothing.
+    let peaceful = crash::run(file.clone(), || {
+        let loading = std::thread::spawn(|| panic!("a bad map"));
+        assert!(loading.join().is_err());
+        Ok(AppExit::Success)
+    });
+    assert_eq!(peaceful, Ok(AppExit::Success));
+
+    // Without the file the user still sees the reason.
+    let unwritten = crash::run(folder.clone(), || panic!("no file"));
+    let unwritten = unwritten.unwrap_err();
+    assert!(unwritten.contains("no file") && !unwritten.contains("More is in"));
     std::fs::remove_dir_all(folder).unwrap();
 }
