@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { addressWith, isBrowserKey, playerName, serverHost, skinName } from "./address.js";
+
+test("names are trimmed, limited and never empty", () => {
+  assert.equal(playerName(null), "player");
+  assert.equal(playerName("  ann "), "ann");
+  assert.equal(playerName("x".repeat(40)).length, 30);
+});
+
+test("unknown skins are the first one", () => {
+  const skins = ["adventurer", "witch"];
+  assert.equal(skinName("Witch", skins), "witch");
+  assert.equal(skinName("default", skins), "adventurer");
+  assert.equal(skinName(undefined, skins), "adventurer");
+});
+
+test("servers lose scheme and path", () => {
+  assert.equal(serverHost("wss://example.org/ws/y8/?a=1"), "example.org");
+  assert.equal(serverHost(" 127.0.0.1:8080 "), "127.0.0.1:8080");
+  assert.equal(serverHost(""), undefined);
+});
+
+test("the address keeps the map and forgets the last server", () => {
+  const address = "https://example.org/?map=a.a3d&server=old";
+  assert.equal(
+    addressWith(address, { player: "ann b", server: "new:1", skin: "witch" }),
+    "https://example.org/?map=a.a3d&server=new%3A1&player=ann+b&skin=witch",
+  );
+  assert.equal(
+    addressWith(address, { player: "ann", skin: "witch" }),
+    "https://example.org/?map=a.a3d&player=ann&skin=witch",
+  );
+});
+
+test("the browser keeps full screen and zoom", () => {
+  assert.ok(isBrowserKey({ code: "F11", key: "F11" }));
+  assert.ok(isBrowserKey({ code: "Equal", key: "+", ctrlKey: true }));
+  assert.ok(!isBrowserKey({ code: "Digit0", key: "0" }));
+  assert.ok(!isBrowserKey({ code: "KeyW", key: "w", ctrlKey: true }));
+});

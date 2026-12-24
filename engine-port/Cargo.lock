@@ -290,9 +290,13 @@ dependencies = [
  "ctrlc",
  "flate2",
  "image",
+ "js-sys",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows-sys 0.52.0",
  "winit",
 ]
@@ -301,8 +305,10 @@ dependencies = [
 name = "asciicker-script"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "rquickjs",
  "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -311,8 +317,12 @@ version = "0.1.0"
 dependencies = [
  "data-encoding",
  "flate2",
+ "js-sys",
  "sha1_smol",
  "thiserror 2.0.18",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]

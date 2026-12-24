@@ -5,9 +5,25 @@ edition = "2024"
 description = "Rules, movement and network protocol of Asciicker, without a window or an engine"
 
 [dependencies]
+thiserror = "2.0"
+# The clocks of the browser, elsewhere those of `std`.
+web-time = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 data-encoding = "2"
 sha1_smol = "1"
-thiserror = "2.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "BinaryType",
+    "CloseEvent",
+    "Location",
+    "MessageEvent",
+    "WebSocket",
+    "Window",
+] }
 
 [dev-dependencies]
 flate2 = "1.0"

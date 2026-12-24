@@ -37,10 +37,7 @@ struct Occluder {
 /// How many patches are done between two calls of `on_step`.
 pub const PATCHES_PER_STEP: usize = 512;
 
-/// Recompute the `dark` bits of every patch, on all processors.
-///
-/// `light_dir` points toward the light and must point up. Meshes missing from
-/// `meshes` and sprites missing from `sprites` cast no shadow.
+/// Recompute the `dark` bits of every patch, see [`ShadowPass`].
 pub fn update_terrain_dark(
     terrain: &mut RuntimeTerrain,
     world: &RuntimeWorld,
@@ -49,37 +46,76 @@ pub fn update_terrain_dark(
     light_dir: [f64; 3],
     on_step: impl Fn(),
 ) {
-    assert!(light_dir[2] > 0.0, "the light must be above the terrain");
-    let dir = [
-        light_dir[0],
-        light_dir[1],
-        light_dir[2] * HEIGHT_SCALE as f64,
-    ];
-    let occluders = Lanes::new(collect_occluders(world, meshes), dir);
-    let sprites = collect_sprites(world, sprites, dir);
-    let items = world.instances.iter().filter(|inst| inst.is_visible());
-    let items: Vec<Bbox> = items
-        .filter(|inst| inst.is_item())
-        .map(|inst| *inst.bbox())
-        .collect();
-
-    let mut patches = Vec::new();
-    terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
-    let mut dark = vec![0u64; patches.len()];
-    let shared = &*terrain;
-    let steps = patches.chunks(PATCHES_PER_STEP);
-    for (patches, dark) in steps.zip(dark.chunks_mut(PATCHES_PER_STEP)) {
-        par_fill_cells(dark, 1, |_, i| {
-            let (x, y) = patches[i];
-            shared.get_patch_at(x, y).map_or(0, |patch| {
-                patch_dark(shared, patch, &occluders, &sprites, &items, dir)
-            })
-        });
+    let mut pass = ShadowPass::new(terrain, world, meshes, sprites, light_dir);
+    while pass.pending() > 0 {
+        pass.advance(terrain, PATCHES_PER_STEP);
         on_step();
     }
+}
 
-    let mut dark = dark.into_iter();
-    terrain.for_each_patch_mut(|patch| patch.dark = dark.next().unwrap_or(0));
+/// The shadows of a map, computed in steps.
+pub struct ShadowPass {
+    occluders: Lanes,
+    sprites: Vec<SpriteOccluder>,
+    items: Vec<Bbox>,
+    dir: [f64; 3],
+    patches: Vec<(i32, i32)>,
+    /// How many of the patches have their shadows.
+    done: usize,
+}
+
+impl ShadowPass {
+    /// `light_dir` points toward the light and must point up. Meshes missing from
+    /// `meshes` and sprites missing from `sprites` cast no shadow.
+    pub fn new(
+        terrain: &RuntimeTerrain,
+        world: &RuntimeWorld,
+        meshes: &HashMap<String, AkmMesh>,
+        sprites: &HashMap<String, SpriteAtlas>,
+        light_dir: [f64; 3],
+    ) -> Self {
+        assert!(light_dir[2] > 0.0, "the light must be above the terrain");
+        let dir = [
+            light_dir[0],
+            light_dir[1],
+            light_dir[2] * HEIGHT_SCALE as f64,
+        ];
+        let items = world.instances.iter().filter(|inst| inst.is_visible());
+        let items = items.filter(|inst| inst.is_item());
+        let mut patches = Vec::new();
+        terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
+        Self {
+            occluders: Lanes::new(collect_occluders(world, meshes), dir),
+            sprites: collect_sprites(world, sprites, dir),
+            items: items.map(|inst| *inst.bbox()).collect(),
+            dir,
+            patches,
+            done: 0,
+        }
+    }
+
+    /// How many patches are not done.
+    pub fn pending(&self) -> usize {
+        self.patches.len() - self.done
+    }
+
+    /// Put the shadows on the next patches, computed on all processors.
+    pub fn advance(&mut self, terrain: &mut RuntimeTerrain, patches: usize) {
+        let patches = &self.patches[self.done..][..patches.min(self.pending())];
+        let mut dark = vec![0; patches.len()];
+        par_fill_cells(&mut dark, 1, |_, i| {
+            let (x, y) = patches[i];
+            terrain
+                .get_patch_at(x, y)
+                .map_or(0, |patch| patch_dark(terrain, patch, self))
+        });
+        for (&(x, y), dark) in patches.iter().zip(dark) {
+            if let Some(patch) = terrain.patch_at_mut(x, y) {
+                patch.dark = dark;
+            }
+        }
+        self.done += patches.len();
+    }
 }
 
 /// Occluders by the lane they stand in. The lanes run along the light, seen from above,
@@ -156,7 +192,7 @@ fn collect_occluders(world: &RuntimeWorld, meshes: &HashMap<String, AkmMesh>) ->
 }
 
 /// A sprite as the light sees it: upright and facing the light.
-struct SpriteOccluder<'a> {
+struct SpriteOccluder {
     pos: [f64; 3],
     /// From the anchor to the right edge.
     half_width: [f64; 2],
@@ -164,14 +200,14 @@ struct SpriteOccluder<'a> {
     z: [f64; 2],
     frame_size: [usize; 2],
     anchor_z: i32,
-    cells: &'a [AnsiCell],
+    cells: Vec<AnsiCell>,
 }
 
-fn collect_sprites<'a>(
+fn collect_sprites(
     world: &RuntimeWorld,
-    sprites: &'a HashMap<String, SpriteAtlas>,
+    sprites: &HashMap<String, SpriteAtlas>,
     dir: [f64; 3],
-) -> Vec<SpriteOccluder<'a>> {
+) -> Vec<SpriteOccluder> {
     // C++ looks along the light, away from its source.
     let light_yaw = (-dir[1]).atan2(-dir[0]).to_degrees() - 90.0;
     let visible = world.instances.iter().filter(|inst| inst.is_visible());
@@ -202,13 +238,13 @@ fn collect_sprites<'a>(
                 z: [bounds[4], bounds[5]],
                 frame_size: atlas.frame_size,
                 anchor_z: atlas.anchors[0][2],
-                cells: atlas.frame(anim, frame, angle as usize, false),
+                cells: atlas.frame(anim, frame, angle as usize, false).to_vec(),
             })
         })
         .collect()
 }
 
-impl SpriteOccluder<'_> {
+impl SpriteOccluder {
     /// Whether lines along `dir` that pass `point` within `distance` can meet the
     /// sprite, seen from above.
     fn is_near_line(&self, point: [f64; 2], dir: [f64; 3], distance: f64) -> bool {
@@ -246,14 +282,15 @@ impl SpriteOccluder<'_> {
     }
 }
 
-fn patch_dark(
-    terrain: &RuntimeTerrain,
-    patch: &RuntimePatch,
-    occluders: &Lanes,
-    sprites: &[SpriteOccluder],
-    items: &[Bbox],
-    dir: [f64; 3],
-) -> u64 {
+fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass) -> u64 {
+    let ShadowPass {
+        occluders,
+        sprites,
+        items,
+        dir,
+        ..
+    } = pass;
+    let dir = *dir;
     let inv_dir = dir.map(|d| 1.0 / d);
 
     // Skip what no ray from this patch can reach. A ray may start anywhere in the patch,
@@ -318,7 +355,7 @@ fn bounds(triangle: &Triangle) -> Bbox {
 }
 
 /// The 32 triangles the patch is drawn with, with raw heights.
-fn patch_triangles(patch: &RuntimePatch) -> impl Iterator<Item = Triangle> + '_ {
+pub(crate) fn patch_triangles(patch: &RuntimePatch) -> impl Iterator<Item = Triangle> + '_ {
     let step = (VISUAL_CELLS / HEIGHT_CELLS) as f64;
     let origin = [patch.x, patch.y].map(|v| (v * VISUAL_CELLS as i32) as f64);
     (0..HEIGHT_CELLS * HEIGHT_CELLS).flat_map(move |cell| {
@@ -352,7 +389,7 @@ fn blocks<'a>(
 /// Where the line through `origin` crosses the triangle, in multiples of `dir`.
 ///
 /// C++ `RayIntersectsTriangle` (matrix.h): two-sided, edges included.
-fn line_hit(origin: [f64; 3], dir: [f64; 3], [v0, v1, v2]: &Triangle) -> Option<f64> {
+pub(crate) fn line_hit(origin: [f64; 3], dir: [f64; 3], [v0, v1, v2]: &Triangle) -> Option<f64> {
     let sub = |a: &[f64; 3], b: &[f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cross = |a: [f64; 3], b: [f64; 3]| {

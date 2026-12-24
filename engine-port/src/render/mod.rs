@@ -25,6 +25,7 @@ pub mod sprite_atlas;
 pub mod sprite_blit;
 pub mod terrain_shader;
 pub mod types;
+mod unproject;
 pub mod water;
 
 use bevy::prelude::*;
@@ -332,7 +333,7 @@ mod tests {
 
         // Time 100 iterations of clear + resolve
         let iterations = 100;
-        let start = std::time::Instant::now();
+        let start = bevy::platform::time::Instant::now();
         for _ in 0..iterations {
             // Clear: restore samples from template
             samples.copy_from_slice(&clear_template);

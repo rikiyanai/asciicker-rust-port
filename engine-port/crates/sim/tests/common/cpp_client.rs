@@ -49,6 +49,7 @@ impl Host {
             max_players: max_players.into(),
             keepalive: true,
             limits,
+            page: None,
         })
         .unwrap();
         let address = transport.local_addr();

@@ -4,6 +4,9 @@ use asciicker_sim::catalog::{SKINS, requested_skin};
 
 use crate::settings::Settings;
 
+/// A page cannot start programs, listen for players or close itself.
+const IN_BROWSER: bool = cfg!(target_arch = "wasm32");
+
 /// An entry of a menu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -87,21 +90,21 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
             Command::ChooseSkin(skin.alias),
         )
     });
+    let mut multiplayer = vec![text("JOIN SERVER", Field::Server)];
+    if !IN_BROWSER {
+        multiplayer.extend([
+            action("HOST GAME", Command::Host),
+            text(&format!("PORT {}", settings.port), Field::Port),
+            text(
+                &format!("PLAYERS {}", settings.max_players),
+                Field::MaxPlayers,
+            ),
+        ]);
+    }
     let mut items = vec![
         action("NEW GAME", Command::NewGame),
         menu("MAP", maps.collect()),
-        menu(
-            "MULTIPLAYER",
-            vec![
-                text("JOIN SERVER", Field::Server),
-                action("HOST GAME", Command::Host),
-                text(&format!("PORT {}", settings.port), Field::Port),
-                text(
-                    &format!("PLAYERS {}", settings.max_players),
-                    Field::MaxPlayers,
-                ),
-            ],
-        ),
+        menu("MULTIPLAYER", multiplayer),
         menu(
             "PLAYER",
             [text("NAME", Field::Name)]
@@ -111,18 +114,18 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
         ),
         menu("VIDEO", video(facts)),
         menu("CONTROLS", controls(facts)),
-        menu(
-            "TOOLS",
-            vec![
-                action("MAP EDITOR", Command::MapEditor),
-                action("CONTRACT VIEWER", Command::ContractViewer),
-                action("XP SPRITE EDITOR", Command::SpriteEditor),
-                action("ASSET GENERATOR", Command::AssetGenerator),
-            ],
-        ),
         switch("MUTE SOUND", settings.mute, Command::Mute),
-        exit(),
     ];
+    if !IN_BROWSER {
+        let tools = vec![
+            action("MAP EDITOR", Command::MapEditor),
+            action("CONTRACT VIEWER", Command::ContractViewer),
+            action("XP SPRITE EDITOR", Command::SpriteEditor),
+            action("ASSET GENERATOR", Command::AssetGenerator),
+        ];
+        items.insert(items.len() - 1, menu("TOOLS", tools));
+        items.push(exit());
+    }
     if facts.has_game {
         items.insert(0, action("CONTINUE", Command::Continue));
     }
@@ -137,13 +140,16 @@ pub fn game_menu(facts: &Facts) -> Vec<Item> {
         facts.is_first_person,
         Command::FirstPerson,
     ));
-    vec![
+    let mut items = vec![
         menu("VIDEO", video),
         switch("MUTE SOUND", facts.settings.mute, Command::Mute),
         menu("CONTROLS", controls(facts)),
         action("MAIN MENU", Command::MainMenu),
-        exit(),
-    ]
+    ];
+    if !IN_BROWSER {
+        items.push(exit());
+    }
+    items
 }
 
 fn video(facts: &Facts) -> Vec<Item> {
