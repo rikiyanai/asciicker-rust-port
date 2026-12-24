@@ -4,17 +4,14 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use asciicker_sim::catalog::{Part, STRUCTURES, Side, Structure};
+use asciicker_sim::catalog::{Drawing, Material, Part, STRUCTURES, Side, Structure};
 use asciicker_viewer::sheet::{Cell, Layer, Rgb, Sheet};
 
-use crate::{Error, Result, at, fail};
+use crate::{Result, at, fail};
 
-/// The sheet of C++ from which the others have their size, names and anchors.
-const MODEL: &str = "legacy-yy-block-angles";
 const ANGLES: usize = 24;
-/// Size of a frame.
+/// Width of a frame, as that of the block of C++.
 const COLUMNS: usize = 13;
-const ROWS: usize = 10;
 
 const KEY: Rgb = [255, 255, 85];
 const BLACK: Rgb = [0; 3];
@@ -30,15 +27,10 @@ const UPPER_HALF: u32 = 223;
 /// Compares the files of all structures in the folder `assets` with their boxes, and writes those
 /// that show something else if `is_writing`. Returns the names of these.
 pub fn update(assets: &Path, is_writing: bool) -> Result<Vec<String>> {
-    let sheet_path = |name: &str| assets.join("sprites").join(format!("{name}.xp"));
-    let model = Sheet::read(&sheet_path(MODEL)).map_err(|error| Error(error.to_string()))?;
     let mut outdated = Vec::new();
-    for structure in STRUCTURES.iter() {
-        if structure.drawing.is_none() {
-            continue;
-        }
-        let path = sheet_path(structure.item.sprite);
-        let sheet = sheet(structure, &model)?;
+    let mut update_sheet = |name: &str, structure: &Structure, drawing: &Drawing| -> Result<()> {
+        let path = assets.join("sprites").join(format!("{name}.xp"));
+        let sheet = sheet(structure, drawing)?;
         // Another program may have packed the same cells into other bytes.
         if !Sheet::read(&path).is_ok_and(|old| old == sheet) {
             outdated.push(path.display().to_string());
@@ -46,7 +38,17 @@ pub fn update(assets: &Path, is_writing: bool) -> Result<Vec<String>> {
                 std::fs::write(&path, sheet.to_bytes()).map_err(at(&path))?;
             }
         }
-
+        Ok(())
+    };
+    for structure in STRUCTURES.iter() {
+        if let Some(name) = &structure.proposed_sheet {
+            update_sheet(name, structure, &Drawing::default())?;
+        }
+        if let Some(drawing) = &structure.drawing {
+            update_sheet(structure.item.sprite, structure, drawing)?;
+        }
+    }
+    for structure in STRUCTURES.iter().filter(|s| s.drawing.is_some()) {
         let name = format!("{}.akm", structure.block().mesh);
         let path = assets.join("meshes").join(name);
         let faces = faces(structure);
@@ -71,7 +73,7 @@ struct Face {
     /// Lowest and highest corner along the two axes after `axis`.
     low: [f32; 2],
     high: [f32; 2],
-    shade: u8,
+    color: Rgb,
 }
 
 impl Face {
@@ -94,8 +96,8 @@ impl Face {
     /// The whole of this and a face right after it along one of its axes.
     fn joined(&self, next: &Face, along: usize) -> Option<Face> {
         let across = 1 - along;
-        let is_beside = (self.axis, self.is_up, self.level, self.shade)
-            == (next.axis, next.is_up, next.level, next.shade)
+        let is_beside = (self.axis, self.is_up, self.level, self.color)
+            == (next.axis, next.is_up, next.level, next.color)
             && self.high[along] == next.low[along]
             && self.low[across] == next.low[across]
             && self.high[across] == next.high[across];
@@ -109,8 +111,10 @@ impl Face {
 /// The surface of all boxes together, cut wherever a box begins or ends.
 fn faces(structure: &Structure) -> Vec<Face> {
     let parts = structure.block().parts;
-    let dark_sides = structure.drawing.iter().flat_map(|d| &d.dark_sides);
-    let dark_sides: Vec<_> = dark_sides.map(|&side| looks(side)).collect();
+    let drawing = structure.drawing.clone().unwrap_or_default();
+    let dark_sides: Vec<_> = drawing.dark_sides.into_iter().map(looks).collect();
+    let light = paint(drawing.material, GRAY);
+    let dark = light.map(|v| (f32::from(v) * drawing.dark_shade.unwrap_or(0.5)).round() as u8);
     let cuts = [0, 1, 2].map(|axis| {
         let mut cuts: Vec<f32> = parts.iter().flatten().map(|corner| corner[axis]).collect();
         cuts.sort_by(f32::total_cmp);
@@ -150,7 +154,7 @@ fn faces(structure: &Structure) -> Vec<Face> {
                         level,
                         low: [u[0], v[0]],
                         high: [u[1], v[1]],
-                        shade: if is_dark { DARK[0] } else { GRAY[0] },
+                        color: if is_dark { dark } else { light },
                     });
                 }
             }
@@ -190,11 +194,11 @@ fn merged(mut faces: Vec<Face>) -> Vec<Face> {
 
 /// The text of an `.akm` file.
 fn mesh(faces: &[Face]) -> String {
-    let mut vertices: Vec<([f32; 3], u8)> = Vec::new();
+    let mut vertices: Vec<([f32; 3], Rgb)> = Vec::new();
     let mut triangles = String::new();
     for face in faces {
         let [a, b, c, d] = face.corners().map(|corner| {
-            let vertex = (corner, face.shade);
+            let vertex = (corner, face.color);
             let known = vertices.iter().position(|other| *other == vertex);
             known.unwrap_or_else(|| {
                 vertices.push(vertex);
@@ -215,13 +219,13 @@ fn mesh(faces: &[Face]) -> String {
         text,
         "element face {count}\nproperty list uchar uint vertex_indices\nend_header\n"
     );
-    for ([x, y, z], shade) in vertices {
-        let _ = writeln!(text, "{x} {y} {z} {shade} {shade} {shade} 0");
+    for ([x, y, z], [red, green, blue]) in vertices {
+        let _ = writeln!(text, "{x} {y} {z} {red} {green} {blue} 0");
     }
     text + &triangles
 }
 
-type Triangle = [([f32; 3], u8); 3];
+type Triangle = [([f32; 3], Rgb); 3];
 
 /// The triangles of a mesh as [`mesh`] writes them.
 fn triangles(text: &str) -> Option<Vec<Triangle>> {
@@ -241,9 +245,7 @@ fn triangles(text: &str) -> Option<Vec<Triangle>> {
         return None;
     }
     let vertex = |index: f32| match vertices.get(index as usize)?[..] {
-        [x, y, z, red, green, blue, 0.0] if red == green && red == blue => {
-            Some(([x, y, z], red as u8))
-        }
+        [x, y, z, red, green, blue, 0.0] => Some(([x, y, z], [red, green, blue].map(|v| v as u8))),
         _ => None,
     };
     let triangle = |row: &Vec<f32>| match row[..] {
@@ -253,7 +255,7 @@ fn triangles(text: &str) -> Option<Vec<Triangle>> {
     faces.iter().map(triangle).collect()
 }
 
-/// Whether a mesh has the surface that `faces` make, with the same shades, and nothing else. How it
+/// Whether a mesh has the surface that `faces` make, with the same colors, and nothing else. How it
 /// is cut into triangles does not matter.
 fn shows(mesh: &str, faces: &[Face]) -> bool {
     let Some(triangles) = triangles(mesh) else {
@@ -266,8 +268,8 @@ fn shows(mesh: &str, faces: &[Face]) -> bool {
         (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
     };
     let covers = |triangle: &Triangle, face: &Face| {
-        let fits = |(corner, shade): &([f32; 3], u8)| {
-            corner[face.axis] == face.level && *shade == face.shade
+        let fits = |(corner, color): &([f32; 3], Rgb)| {
+            corner[face.axis] == face.level && *color == face.color
         };
         let whole = area(triangle, face.axis);
         if !triangle.iter().all(fits) || (whole > 0.0) != face.is_up {
@@ -298,76 +300,126 @@ fn shows(mesh: &str, faces: &[Face]) -> bool {
 /// A box in cells and rows.
 type Shape = [[f64; 3]; 2];
 
-/// The surface in the middle of a cell: its axis, whether it looks towards higher numbers, and
+/// A part of the surface: its axis, whether it looks towards higher numbers, and
 /// where it is, in thousandths.
 type Surface = (usize, bool, i64);
 
-/// How many rows something moves up that is one cell further away.
-const DEPTH: f64 = 0.42;
+/// What the upper and the lower half of a cell show.
+type Halves = [Surface; 2];
 
-/// The sheet of a structure: all angles from top to bottom, with the reflection on the right.
-fn sheet(structure: &Structure, model: &Sheet) -> Result<Sheet> {
+/// Cells of a sheet for a world unit, the same for all structures. The largest that lets eight
+/// units turned by 45 degrees fit into the columns. In the world a unit has 1.5 cells.
+const SCALE: f64 = 1.05;
+/// How many rows something moves up that is one cell further away. The game looks down by 30
+/// degrees.
+const DEPTH: f64 = 0.5;
+/// Raw heights of a world unit.
+const RAW: f64 = 16.0;
+/// Degrees by which the first angle of a sheet is turned. The item strip and the inventory show
+/// this one: a corner, as with the block of C++, and the low end of steps. The other angles are 15
+/// degrees apart, so that straight views are among them.
+const FIRST_ANGLE: f64 = 135.0;
+
+/// The sheet of a structure: all angles from top to bottom, with the reflection on the right. The
+/// frames are as high as the structure needs.
+fn sheet(structure: &Structure, drawing: &Drawing) -> Result<Sheet> {
     let slug = structure.item.slug;
-    let Some(drawing) = &structure.drawing else {
-        fail!("{slug} has no drawing");
-    };
-    let [names, heights, ..] = &model.layers[..] else {
-        fail!("{MODEL} has too few layers");
-    };
-    let (width, height) = (2 * COLUMNS, ANGLES * ROWS);
-    if (names.width, names.height) != (width, height) {
-        fail!("{MODEL} has another size");
-    }
     let block = structure.block();
-    let up = |part: f32| {
-        let raw = f64::from(part) * f64::from(block.height);
-        let drawn = drawing.drawn_heights.iter().find(|[from, _]| *from == raw);
-        drawn.map_or(raw, |[_, to]| *to) / f64::from(block.height) * drawing.rows
-    };
+    let half_width = f64::from(block.half_width) * SCALE;
+    let height = f64::from(block.height) / RAW * SCALE * 30f64.to_radians().cos();
+    let scale = [half_width, half_width, height];
     let shapes: Vec<Shape> = block
         .parts
         .iter()
-        .map(|corners| {
-            corners.map(|[x, y, z]| {
-                let [x, y] = [x, y].map(|v| f64::from(v) * drawing.half_width);
-                [x, y, up(z)]
-            })
-        })
+        .map(|corners| corners.map(|corner| [0, 1, 2].map(|i| f64::from(corner[i]) * scale[i])))
         .collect();
     let reflections: Vec<Shape> = shapes
         .iter()
         .map(|&[low, high]| [[low[0], low[1], -high[2]], [high[0], high[1], -low[2]]])
         .collect();
 
-    let mut picture = Layer::new(width, height, Cell::EMPTY);
+    let turn = |angle: usize| (FIRST_ANGLE + angle as f64 * 360.0 / ANGLES as f64).to_radians();
+    let mut rows = 0;
     for angle in 0..ANGLES {
-        let turn =
-            drawing.first_angle.to_radians() + angle as f64 * std::f64::consts::TAU / ANGLES as f64;
+        let ([left, right], [low, high]) = extent(&shapes, turn(angle));
+        if right - left > COLUMNS as f64 {
+            fail!("{slug} is too wide for its sheet");
+        }
+        // With the line around it.
+        rows = rows.max((high - low).ceil() as usize + 2);
+    }
+
+    let mut picture = Layer::new(2 * COLUMNS, ANGLES * rows, EMPTY);
+    for angle in 0..ANGLES {
         for (shapes, is_reflection) in [(&shapes, false), (&reflections, true)] {
-            let Some(cells) = frame(shapes, turn, is_reflection) else {
-                fail!("{slug} does not fit into its frame at angle {angle}");
-            };
+            let cells = frame(shapes, turn(angle), rows, is_reflection);
             for (index, cell) in cells.into_iter().enumerate() {
                 let x = index % COLUMNS + usize::from(is_reflection) * COLUMNS;
-                picture.set(x, angle * ROWS + index / COLUMNS, cell);
+                let cell = Cell {
+                    fg: paint(drawing.material, cell.fg),
+                    bg: paint(drawing.material, cell.bg),
+                    ..cell
+                };
+                picture.set(x, angle * rows + index / COLUMNS, cell);
             }
         }
     }
+    let [names, heights] = layout(rows);
     Ok(Sheet {
-        version: model.version,
-        layers: vec![names.clone(), heights.clone(), picture],
+        version: -1,
+        layers: vec![names, heights, picture],
     })
 }
 
-/// One frame, row by row. `None` if something reaches beyond it.
-fn frame(shapes: &[Shape], turn: f64, is_reflection: bool) -> Option<Vec<Cell>> {
+/// What a cell without anything looks like. The game would draw one with another glyph.
+const EMPTY: Cell = Cell {
+    glyph: ' ' as u32,
+    fg: KEY,
+    bg: KEY,
+};
+
+/// The two layers that say how a sheet is cut and how far each row is above the ground.
+fn layout(rows: usize) -> [Layer; 2] {
+    let digit =
+        |n: usize| char::from_digit(n as u32, 36).map_or(0, |c| c.to_ascii_uppercase() as u32);
+    let cell = |glyph, bg| Cell {
+        glyph,
+        fg: WHITE,
+        bg,
+    };
+    let (width, height) = (2 * COLUMNS, ANGLES * rows);
+    let mut names = Layer::new(width, height, Cell { glyph: 0, ..EMPTY });
+    names.set(0, 0, cell(digit(ANGLES), KEY));
+    names.set(1, 0, cell(digit(1), KEY));
+    let mut heights = Layer::new(width, height, Cell::EMPTY);
+    for y in 0..height {
+        for x in 0..width {
+            heights.set(x, y, cell(digit(rows - 1 - y % rows), BLACK));
+        }
+    }
+    [names, heights]
+}
+
+/// The color of a material for a shade of gray.
+fn paint(material: Material, gray: Rgb) -> Rgb {
+    match (material, gray) {
+        (Material::Wood, DARK) => [102, 51, 0],
+        (Material::Wood, GRAY) => [153, 119, 51],
+        (Material::Wood, WHITE) => [255, 204, 153],
+        _ => gray,
+    }
+}
+
+/// How far some boxes reach to both sides, and down and up.
+fn extent(shapes: &[Shape], turn: f64) -> ([f64; 2], [f64; 2]) {
     let (sin, cos) = turn.sin_cos();
-    let mut rows = [f64::INFINITY, f64::NEG_INFINITY];
-    let mut half_width = 0.0f64;
+    let mut columns = [f64::INFINITY, f64::NEG_INFINITY];
+    let mut rows = columns;
     for [low, high] in shapes {
         for x in [low[0], high[0]] {
             for y in [low[1], high[1]] {
-                half_width = half_width.max((cos * x - sin * y).abs());
+                let column = cos * x - sin * y;
+                columns = [columns[0].min(column), columns[1].max(column)];
                 for z in [low[2], high[2]] {
                     let row = (sin * x + cos * y) * DEPTH + z;
                     rows = [rows[0].min(row), rows[1].max(row)];
@@ -375,46 +427,67 @@ fn frame(shapes: &[Shape], turn: f64, is_reflection: bool) -> Option<Vec<Cell>> 
             }
         }
     }
-    let (columns, count) = (COLUMNS as f64, ROWS as f64);
-    if 2.0 * half_width > columns || rows[1] - rows[0] > count {
-        return None;
-    }
-    let lowest = rows[0] - (count - (rows[1] - rows[0])) / 2.0;
+    (columns, rows)
+}
 
-    let mut surfaces = [[None; COLUMNS]; ROWS];
-    for (row, line) in surfaces.iter_mut().enumerate() {
-        for (column, surface) in line.iter_mut().enumerate() {
-            // What most of nine points show; the first one if there are several.
-            let mut seen: Vec<(Option<Surface>, u32)> = Vec::new();
-            for right in [0.15, 0.5, 0.85] {
-                for up in [0.15, 0.5, 0.85] {
-                    let x = column as f64 + right - columns / 2.0;
-                    let y = lowest + (ROWS - 1 - row) as f64 + up;
-                    let hit = trace(shapes, [sin, cos], x, y);
-                    match seen.iter_mut().find(|(other, _)| *other == hit) {
-                        Some((_, count)) => *count += 1,
-                        None => seen.push((hit, 1)),
-                    }
-                }
+/// One frame, row by row.
+fn frame(shapes: &[Shape], turn: f64, count: usize, is_reflection: bool) -> Vec<Cell> {
+    let (sin, cos) = turn.sin_cos();
+    let (_, [low, high]) = extent(shapes, turn);
+    let lowest = low - (count as f64 - (high - low)) / 2.0;
+
+    let mut cells = vec![[None; COLUMNS]; count];
+    for (row, line) in cells.iter_mut().enumerate() {
+        for (column, cell) in line.iter_mut().enumerate() {
+            let look = |up: f64| {
+                [0.15, 0.5, 0.85].map(|right| {
+                    let x = column as f64 + right - COLUMNS as f64 / 2.0;
+                    let y = lowest + (count - 1 - row) as f64 + up;
+                    trace(shapes, [sin, cos], x, y)
+                })
+            };
+            let upper = [look(0.875), look(0.625)].concat();
+            let lower = [look(0.375), look(0.125)].concat();
+            let seen = upper.iter().chain(&lower).flatten().count();
+            if 2 * seen > upper.len() + lower.len() {
+                let halves = [most(&upper), most(&lower)];
+                // One of them may be empty, but not both.
+                let any = halves[0].or(halves[1]);
+                *cell = any.map(|any| halves.map(|half| half.unwrap_or(any)));
             }
-            let most = seen.iter().map(|(_, count)| *count).max()?;
-            *surface = seen.iter().find(|(_, count)| *count == most)?.0;
         }
     }
-    let at = |x: usize, y: usize| surfaces.get(y)?.get(x).copied().flatten();
-    let cells = (0..ROWS).flat_map(|y| (0..COLUMNS).map(move |x| (x, y)));
-    Some(
-        cells
-            .map(|(x, y)| {
-                let above = at(x, y.wrapping_sub(1));
-                let left = at(x.wrapping_sub(1), y);
-                match at(x, y) {
-                    Some(surface) => draw(surface, [x, y], above, left, is_reflection),
-                    None => outline([above, at(x, y + 1), left, at(x + 1, y)]),
-                }
-            })
-            .collect(),
-    )
+    let places = (0..count).flat_map(|y| (0..COLUMNS).map(move |x| (x, y)));
+    // Without corners that end in a single cell.
+    let whole = cells.clone();
+    let is_empty = |x: usize, y: usize| {
+        let line = whole.get(y);
+        line.is_none_or(|line| line.get(x).is_none_or(Option::is_none))
+    };
+    for (x, y) in places.clone() {
+        let is_alone = is_empty(x.wrapping_sub(1), y) && is_empty(x + 1, y);
+        if is_alone && (is_empty(x, y.wrapping_sub(1)) || is_empty(x, y + 1)) {
+            cells[y][x] = None;
+        }
+    }
+    let at = |x: usize, y: usize| cells.get(y)?.get(x).copied().flatten();
+    places
+        .map(|(x, y)| {
+            let above = at(x, y.wrapping_sub(1));
+            let left = at(x.wrapping_sub(1), y);
+            match at(x, y) {
+                Some(halves) => draw(halves, [x, y], above, left, is_reflection),
+                None => outline([above, at(x, y + 1), left, at(x + 1, y)]),
+            }
+        })
+        .collect()
+}
+
+/// What most points show, without those that show nothing. The first one if there are several.
+fn most(seen: &[Option<Surface>]) -> Option<Surface> {
+    let count = |surface: &Surface| seen.iter().flatten().filter(|s| *s == surface).count();
+    let surfaces = seen.iter().flatten().rev().copied();
+    surfaces.max_by_key(|surface| count(surface))
 }
 
 /// The surface at a place on the picture. The camera looks north from above.
@@ -450,44 +523,57 @@ fn trace(shapes: &[Shape], [sin, cos]: [f64; 2], x: f64, y: f64) -> Option<Surfa
     nearest.map(|(_, surface)| surface)
 }
 
+fn shade((axis, is_up, _): Surface) -> Rgb {
+    let is_light = axis == 2 || axis == 0 && is_up;
+    if is_light { GRAY } else { DARK }
+}
+
+/// A cell of a structure from what its upper and its lower half show.
 fn draw(
-    (axis, is_up, level): Surface,
+    [upper, lower]: Halves,
     [x, y]: [usize; 2],
-    above: Option<Surface>,
-    left: Option<Surface>,
+    above: Option<Halves>,
+    left: Option<Halves>,
     is_reflection: bool,
 ) -> Cell {
-    let is_top = |surface: Option<Surface>| surface.is_some_and(|(axis, ..)| axis == 2);
     let cell = |glyph: char, fg, bg| Cell {
         glyph: glyph as u32,
         fg,
         bg,
     };
-    if axis == 2 {
-        return match (is_reflection, (x + 2 * y) % 5) {
-            (true, _) => cell(' ', BLACK, BLACK),
-            (false, 0) => cell('\'', DARK, GRAY),
-            (false, _) => cell('`', WHITE, GRAY),
+    let is_top = |(axis, ..): Surface| axis == 2;
+    let half = |fg| Cell {
+        glyph: UPPER_HALF,
+        fg,
+        bg: shade(lower),
+    };
+    if is_reflection && is_top(lower) {
+        return cell(' ', BLACK, BLACK);
+    }
+    if shade(upper) != shade(lower) {
+        return half(shade(upper));
+    }
+    if is_top(lower) {
+        return match (x + 2 * y) % 5 {
+            0 => cell('\'', DARK, GRAY),
+            _ => cell('`', WHITE, GRAY),
         };
     }
-    let is_light = axis == 0 && is_up;
-    let bg = if is_light { GRAY } else { DARK };
-    if is_top(above) && !is_reflection {
-        let fg = if is_light { WHITE } else { GRAY };
-        return Cell {
-            glyph: UPPER_HALF,
-            fg,
-            bg,
-        };
+    let bg = shade(lower);
+    let is_below_top = is_top(upper) || above.is_some_and(|[_, above]| is_top(above));
+    if is_below_top && bg == GRAY && !is_reflection {
+        // The edge between two light sides.
+        return half(WHITE);
     }
-    if left.is_some_and(|other| other != (axis, is_up, level)) && !is_top(left) {
+    if left.is_some_and(|[_, other]| other != lower && !is_top(other)) {
         return Cell {
             glyph: LEFT_HALF,
             fg: BLACK,
             bg,
         };
     }
-    if axis == 0 && !is_light {
+    let is_west = lower.0 == 0 && !lower.1;
+    if is_west {
         cell('%', BLACK, bg)
     } else if (x + 2 * y).is_multiple_of(6) {
         cell(':', BLACK, bg)
@@ -497,18 +583,18 @@ fn draw(
 }
 
 /// What is drawn beside a structure, whose surfaces are above, below, left and right of the cell.
-fn outline(beside: [Option<Surface>; 4]) -> Cell {
-    let [above, below, left, right] = beside.map(|surface| surface.is_some());
+fn outline(beside: [Option<Halves>; 4]) -> Cell {
+    let [above, below, left, right] = beside.map(|halves| halves.is_some());
     let glyph = match () {
         () if below => LOWER_HALF,
         () if above => UPPER_HALF,
         () if right => RIGHT_HALF,
         () if left => LEFT_HALF,
-        () => 0,
+        () => return EMPTY,
     };
     Cell {
         glyph,
-        fg: if glyph == 0 { WHITE } else { BLACK },
+        fg: BLACK,
         bg: KEY,
     }
 }
@@ -526,6 +612,26 @@ mod tests {
     fn the_files_of_all_structures_show_their_boxes() {
         let outdated = update(&assets(), false).unwrap();
         assert!(outdated.is_empty(), "{outdated:#?}");
+    }
+
+    /// Whatever else is drawn without ink covers the game below it in the item strip.
+    #[test]
+    fn empty_cells_are_blank_and_every_angle_is_drawn() {
+        for structure in STRUCTURES.iter() {
+            let slug = structure.item.slug;
+            let sheet = sheet(structure, &Drawing::default()).unwrap();
+            let picture = &sheet.layers[2];
+            let rows = picture.height / ANGLES;
+            for angle in 0..ANGLES {
+                let frame = (0..rows).flat_map(|y| (0..COLUMNS).map(move |x| (x, y)));
+                let cells: Vec<Cell> = frame
+                    .map(|(x, y)| picture.cell(x, angle * rows + y))
+                    .collect();
+                let is_empty = |cell: &&Cell| cell.bg == KEY && cell.fg != BLACK;
+                assert!(cells.iter().filter(is_empty).all(|cell| *cell == EMPTY));
+                assert!(cells.iter().any(|cell| cell.bg != KEY), "{slug} {angle}");
+            }
+        }
     }
 
     #[test]

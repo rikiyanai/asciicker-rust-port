@@ -2,6 +2,7 @@
   {
     "id": 420,
     "slug": "legacy_yy_block",
+    "proposed_sheet": "yy-flat-block-angles",
     "half_width": 4,
     "height": 16,
     "boxes": [[[-4, -4, 0], [4, 4, 16]]]
@@ -26,17 +27,52 @@
       [[-4, -2, 0], [4, 0, 30]],
       [[-4, -4, 0], [4, -2, 40]]
     ],
-    "drawing": { "half_width": 3.7, "rows": 4.4, "first_angle": 155, "dark_sides": ["north"] }
+    "drawing": { "dark_sides": ["north"] }
   },
   {
     "id": 423,
     "slug": "yy_pillar",
     "half_width": 2,
-    "height": 120,
+    "height": 128,
     "boxes": [
-      [[-1, -1, 0], [1, 1, 105]],
-      [[-2, -2, 105], [2, 2, 120]]
+      [[-1, -1, 0], [1, 1, 112]],
+      [[-2, -2, 112], [2, 2, 128]]
     ],
-    "drawing": { "half_width": 2.9, "rows": 6.2, "first_angle": 35, "drawn_heights": [[105, 96]] }
+    "drawing": {}
+  },
+  {
+    "id": 424,
+    "slug": "yy_wall",
+    "is_candidate": true,
+    "half_width": 4,
+    "height": 128,
+    "is_directed": true,
+    "boxes": [[[-4, -1, 0], [4, 1, 128]]],
+    "drawing": { "dark_sides": ["north", "south"], "dark_shade": 0.75 }
+  },
+  {
+    "id": 425,
+    "slug": "yy_doorway",
+    "is_candidate": true,
+    "half_width": 4,
+    "height": 128,
+    "is_directed": true,
+    "boxes": [
+      [[-4, -1, 0], [-2.4, 1, 112]],
+      [[2.4, -1, 0], [4, 1, 112]],
+      [[-4, -1, 112], [4, 1, 128]]
+    ],
+    "drawing": { "dark_sides": ["north", "south"], "dark_shade": 0.75 }
+  },
+  {
+    "id": 426,
+    "slug": "yy_slab",
+    "is_candidate": true,
+    "half_width": 4,
+    "height": 16,
+    "is_deck": true,
+    "reach": 160,
+    "boxes": [[[-4, -4, 0], [4, 4, 16]]],
+    "drawing": { "material": "wood", "dark_sides": ["east", "west", "north", "south"] }
   }
 ]

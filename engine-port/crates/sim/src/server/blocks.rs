@@ -63,7 +63,7 @@ pub fn target_position(
     let [x, y] = if kind.is_deck {
         snap_deck(ahead, kind, blocks)
     } else {
-        snap(ahead, kind.half_width, blocks)
+        snap(ahead, kind.half_width, blocks).unwrap_or(ahead)
     };
 
     let highest = player[2] + kind.reach;
@@ -90,8 +90,7 @@ pub fn target_position(
 fn snap_deck(at: [f32; 2], kind: &catalog::Block, blocks: &[Block]) -> [f32; 2] {
     let is_deck = |block: &&Block| block.parts == kind.parts && block.height == kind.height;
     let decks: Vec<Block> = blocks.iter().filter(is_deck).copied().collect();
-    let beside_others = snap(at, kind.half_width, &decks);
-    if beside_others != at {
+    if let Some(beside_others) = snap(at, kind.half_width, &decks) {
         return beside_others;
     }
     let offset = |block: &Block| [at[0] - block.pos[0], at[1] - block.pos[1]];
@@ -105,8 +104,8 @@ fn snap_deck(at: [f32; 2], kind: &catalog::Block, blocks: &[Block]) -> [f32; 2] 
     nearest.map_or(at, |block| [block.pos[0], block.pos[1]])
 }
 
-/// Aligns a place with the nearest block: on it, or right beside it.
-fn snap([x, y]: [f32; 2], half: f32, blocks: &[Block]) -> [f32; 2] {
+/// Aligns a place with the nearest block: on it, or right beside it. `None` if none is near.
+fn snap([x, y]: [f32; 2], half: f32, blocks: &[Block]) -> Option<[f32; 2]> {
     let offset = |block: &Block| [x - block.pos[0], y - block.pos[1]];
     let is_over = |block: &Block| offset(block).iter().all(|d| d.abs() <= block.half_extent);
     let mut nearest: Option<&Block> = None;
@@ -123,19 +122,17 @@ fn snap([x, y]: [f32; 2], half: f32, blocks: &[Block]) -> [f32; 2] {
             }
         }
     }
-    let Some(block) = nearest else {
-        return [x, y];
-    };
+    let block = nearest?;
     let [bx, by, _] = block.pos;
     let [dx, dy] = offset(block);
     let beside = block.half_extent + half;
-    if is_over(block) {
+    Some(if is_over(block) {
         [bx, by]
     } else if dx.abs() >= dy.abs() {
         [bx + if dx >= 0.0 { beside } else { -beside }, by]
     } else {
         [bx, by + if dy >= 0.0 { beside } else { -beside }]
-    }
+    })
 }
 
 /// Whether the square around `center` overlaps a box along an axis.

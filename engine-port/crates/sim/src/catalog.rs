@@ -3,7 +3,9 @@
 
 use std::sync::LazyLock;
 
-pub use crate::structures::{CUBE, Part, STRUCTURES, Side, Structure, structure};
+pub use crate::structures::{
+    CUBE, Drawing, Material, Part, STRUCTURES, Side, Structure, structure,
+};
 
 /// Slots of an appearance entry and of an equipped item.
 pub mod slot {

@@ -29,6 +29,8 @@ pub struct Structure {
     pub item: Item,
     /// How to draw the sheet and the mesh. `None` if those of C++ are used.
     pub drawing: Option<Drawing>,
+    /// A sheet that is drawn for approval. The game does not use it.
+    pub proposed_sheet: Option<String>,
     /// Nobody has approved it yet.
     pub is_candidate: bool,
 }
@@ -39,22 +41,23 @@ impl Structure {
     }
 }
 
-/// What the sheet shows of the boxes of a structure. The sheets are small and show no true sizes.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// What the pictures show besides the boxes.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Drawing {
-    /// Half of the width in cells.
-    pub half_width: f64,
-    /// The height in rows of cells.
-    pub rows: f64,
-    /// Degrees by which the structure is turned in the first of the 24 angles.
-    pub first_angle: f64,
-    /// Raw heights that are shown at another raw height, for parts too thin to be seen.
-    #[serde(default)]
-    pub drawn_heights: Vec<[f64; 2]>,
+    pub material: Material,
     /// Sides that the mesh shows darker, for shapes that are hard to see otherwise.
-    #[serde(default)]
     pub dark_sides: Vec<Side>,
+    /// How bright these sides are compared with the others. Half as bright if it is not said.
+    pub dark_shade: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Material {
+    #[default]
+    Stone,
+    Wood,
 }
 
 /// A side of a structure that is not turned.
@@ -75,6 +78,9 @@ struct Entry {
     slug: String,
     /// The slug of the structure whose sheet and mesh it shares.
     looks_like: Option<String>,
+    /// A sheet of its own instead of the one that belongs to the slug.
+    sheet: Option<String>,
+    proposed_sheet: Option<String>,
     half_width: f64,
     height: f64,
     boxes: Vec<[[f64; 3]; 2]>,
@@ -98,6 +104,7 @@ impl Entry {
             .map(|corners| corners.map(|corner| [0, 1, 2].map(|i| (corner[i] / scale[i]) as f32)))
             .collect();
         let look = self.looks_like.as_ref().unwrap_or(&self.slug);
+        let sheet = format!("{}-angles", look.replace('_', "-"));
         // These live as long as the program.
         let keep = |text: String| -> &'static str { text.leak() };
         let height = self.height as f32;
@@ -118,7 +125,7 @@ impl Entry {
                 slot: slot::HELD,
                 mount: 0,
                 usage: ItemUse::Block,
-                sprite: keep(format!("{}-angles", look.replace('_', "-"))),
+                sprite: keep(self.sheet.unwrap_or(sheet)),
                 slug: keep(self.slug),
                 swing_kind: 0,
                 swing_ticks: 0,
@@ -128,6 +135,7 @@ impl Entry {
                 block: Some(block),
             },
             drawing: self.drawing,
+            proposed_sheet: self.proposed_sheet,
             is_candidate: self.is_candidate,
         }
     }
@@ -136,6 +144,12 @@ impl Entry {
 /// The structure with this slug.
 pub fn structure(slug: &str) -> Option<&'static Structure> {
     STRUCTURES.iter().find(|s| s.item.slug == slug)
+}
+
+/// The id of a structure that has to be there.
+#[cfg(test)]
+pub(crate) fn id(slug: &str) -> u16 {
+    structure(slug).expect(slug).item.id
 }
 
 #[cfg(test)]

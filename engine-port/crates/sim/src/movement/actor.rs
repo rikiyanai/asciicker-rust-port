@@ -106,6 +106,7 @@ mod tests {
     use super::*;
     use crate::catalog::{self, CUBE, item_id};
     use crate::server::blocks::placed;
+    use crate::structures::id;
 
     const GROUND: f32 = 100.0;
 
@@ -439,6 +440,225 @@ mod tests {
     fn nobody_is_thrown_up_by_steps_and_pillars() {
         rises_no_higher_than(40.0, &[(item_id::STEPS, [0.0; 3])]);
         rises_no_higher_than(0.0, &[(item_id::PILLAR, [0.0; 3])]);
+    }
+
+    #[test]
+    fn nobody_is_thrown_up_by_walls_doorways_and_slabs() {
+        rises_no_higher_than(0.0, &[(id("yy_wall"), [0.0; 3])]);
+        rises_no_higher_than(0.0, &[(id("yy_doorway"), [0.0; 3])]);
+        rises_no_higher_than(16.0, &[(id("yy_slab"), [0.0; 3])]);
+        // A slab on two pillars, and a corner of two walls at a pillar.
+        let pillar = |x| (item_id::PILLAR, [x, 0.0, 0.0]);
+        let roof = [
+            pillar(-3.0),
+            pillar(3.0),
+            (id("yy_slab"), [0.0, 0.0, 128.0]),
+        ];
+        rises_no_higher_than(0.0, &roof);
+        rises_no_higher_than(0.0, &[pillar(-3.0), (id("yy_wall"), [3.0, 0.0, 0.0])]);
+    }
+
+    /// Lets somebody walk, and jump all the time if `jump`. Returns the way.
+    fn trip(
+        start: [f32; 3],
+        [x, y]: [f32; 2],
+        jump: bool,
+        mount: Mount,
+        blocks: &[Block],
+    ) -> Vec<[f32; 3]> {
+        let mut player = Actor::standing(start);
+        let input = MoveInput {
+            force: [x, y, 0.0],
+            jump,
+            ..Default::default()
+        };
+        let mut way = Vec::new();
+        for _ in 0..120 {
+            player.step_player(&input, mount, &world(blocks));
+            way.push(player.state.pos);
+        }
+        way
+    }
+
+    /// A direction and the one to its left.
+    const TURNS: [[[f32; 2]; 2]; 4] = [
+        [[0.0, -1.0], [1.0, 0.0]],
+        [[1.0, 0.0], [0.0, 1.0]],
+        [[0.0, 1.0], [-1.0, 0.0]],
+        [[-1.0, 0.0], [0.0, -1.0]],
+    ];
+
+    #[test]
+    fn nobody_gets_through_or_over_a_wall() {
+        for (turn, [ahead, left]) in TURNS.into_iter().enumerate() {
+            let at = |far: f32, beside: f32, z| {
+                let [x, y] = [0, 1].map(|i| ahead[i] * far + left[i] * beside);
+                [x, y, GROUND + z]
+            };
+            // Two walls, a pillar and one more.
+            let wall = |beside| standing_block(id("yy_wall"), at(10.0, beside, 0.0), turn as u8);
+            let pillar = standing_block(item_id::PILLAR, at(10.0, 6.0, 0.0), 0);
+            let row = [wall(-8.0), wall(0.0), pillar, wall(12.0)];
+            for beside in (-19..=31).map(|i| i as f32 * 0.5) {
+                for (jump, mount) in [
+                    (false, Mount::None),
+                    (true, Mount::None),
+                    (false, Mount::Wolf),
+                    (true, Mount::Wolf),
+                ] {
+                    for way in [
+                        trip(at(0.0, beside, 0.0), ahead, jump, mount, &row),
+                        trip(at(20.0, beside, 0.0), ahead.map(|v| -v), jump, mount, &row),
+                    ] {
+                        let far = |pos: [f32; 3]| pos[0] * ahead[0] + pos[1] * ahead[1] - 10.0;
+                        let (first, last) = (far(way[0]), far(way[119]));
+                        assert!(
+                            first * last > 0.0 && last.abs() > 1.5,
+                            "turn {turn}, {beside} beside, jump {jump}, {mount:?}: {last}"
+                        );
+                        let highest = way.iter().map(|pos| pos[2] - GROUND).fold(0.0, f32::max);
+                        assert!(highest < 127.0, "{highest}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_doorway_lets_people_and_riders_through() {
+        for (turn, [ahead, left]) in TURNS.into_iter().enumerate() {
+            let at = |far: f32, beside: f32| {
+                let [x, y] = [0, 1].map(|i| ahead[i] * far + left[i] * beside);
+                [x, y, GROUND]
+            };
+            let door = [standing_block(id("yy_doorway"), at(10.0, 0.0), turn as u8)];
+            let far = |pos: [f32; 3]| pos[0] * ahead[0] + pos[1] * ahead[1];
+            for (beside, jump, mount, passes) in [
+                (0.0, false, Mount::None, true),
+                (1.0, false, Mount::None, true),
+                (-1.0, false, Mount::None, true),
+                (0.0, true, Mount::None, true),
+                // Against a post.
+                (3.2, false, Mount::None, false),
+                (-3.2, false, Mount::None, false),
+                (0.0, false, Mount::Wolf, true),
+                (0.3, false, Mount::Wolf, true),
+                (0.0, true, Mount::Wolf, true),
+                (0.0, false, Mount::Bee, true),
+                (3.2, false, Mount::Wolf, false),
+            ] {
+                for (start, ahead) in [(0.0, ahead), (20.0, ahead.map(|v| -v))] {
+                    let way = trip(at(start, beside), ahead, jump, mount, &door);
+                    let is_through = (far(way[119]) - 10.0) * (start - 10.0) < 0.0;
+                    let what = format!("turn {turn}, {beside} beside, jump {jump}, {mount:?}");
+                    assert_eq!(is_through, passes, "{what}: {:?}", way[119]);
+                    let highest = way.iter().map(|pos| pos[2] - GROUND).fold(0.0, f32::max);
+                    assert!(
+                        highest < if jump { 127.0 } else { 1.0 },
+                        "{what}: {highest}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The highest of the heights, in steps of 4, of a cube onto which a player can jump.
+    fn jump_reach(mount: Mount) -> f32 {
+        let reaches = |height: f32| {
+            let cube = Block {
+                item_id: 7,
+                pos: [0.0, 14.0, GROUND],
+                half_extent: 8.0,
+                height,
+                parts: CUBE,
+                turn: 0,
+            };
+            (0..20).any(|start| {
+                let start = [0.0, start as f32 * 0.25 - 4.0, GROUND];
+                let way = trip(start, [0.0, 1.0], true, mount, &[cube]);
+                way.iter().any(|pos| {
+                    (pos[2] - GROUND - height).abs() < 1.0 && (8.0..20.0).contains(&pos[1])
+                })
+            })
+        };
+        let heights = (4..=40).map(|i| i as f32 * 4.0);
+        heights
+            .filter(|&height| reaches(height))
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn players_jump_onto_low_walls_but_not_onto_high_ones() {
+        assert_eq!([Mount::None, Mount::Wolf].map(jump_reach), [88.0; 2]);
+    }
+
+    #[test]
+    fn a_bridge_of_slabs_carries_and_can_be_passed_below() {
+        // Three pillars, 12 apart, carry four slabs.
+        let pillars =
+            [0.0, 12.0, 24.0].map(|x| standing_block(item_id::PILLAR, [x, 0.0, GROUND], 0));
+        let slabs = [0.0, 8.0, 16.0, 24.0]
+            .map(|x| standing_block(id("yy_slab"), [x, 0.0, GROUND + 128.0], 0));
+        let bridge = [&pillars[..], &slabs[..]].concat();
+        for mount in [Mount::None, Mount::Wolf] {
+            let start = [-2.0, 0.0, GROUND + 144.0];
+            let way = trip(start, [1.0, 0.0], false, mount, &bridge);
+            let on_top = way.iter().take_while(|pos| pos[0] < 27.9);
+            assert!(way[119][0] > 27.9, "{mount:?}: {:?}", way[119]);
+            for pos in on_top {
+                assert!((pos[2] - GROUND - 144.0).abs() < 1.0, "{mount:?}: {pos:?}");
+            }
+        }
+        // Between the pillars, and below the slabs.
+        let below = trip(
+            [6.0, -10.0, GROUND],
+            [0.0, 1.0],
+            false,
+            Mount::None,
+            &bridge,
+        );
+        assert!(below[119][1] > 10.0, "{:?}", below[119]);
+        assert!(below.iter().all(|pos| pos[2] - GROUND < 1.0));
+        for mount in [Mount::Wolf, Mount::Bee] {
+            let below = trip([6.0, -10.0, GROUND], [0.0, 1.0], false, mount, &bridge);
+            assert!(below[119][1] > 10.0, "{mount:?}: {:?}", below[119]);
+        }
+    }
+
+    #[test]
+    fn riders_pass_below_the_tops_of_pillars() {
+        // The shafts leave 6 units, the tops only 4, and a slab lies on them.
+        let pillar = |x| standing_block(item_id::PILLAR, [x, 0.0, GROUND], 0);
+        let slab = standing_block(id("yy_slab"), [0.0, 0.0, GROUND + 128.0], 0);
+        let gate = [pillar(-4.0), pillar(4.0), slab];
+        for mount in [Mount::None, Mount::Wolf, Mount::Bee] {
+            for x in [-0.8, 0.0, 0.8] {
+                let way = trip([x, -10.0, GROUND], [0.0, 1.0], false, mount, &gate);
+                assert!(way[119][1] > 10.0, "{mount:?} at {x}: {:?}", way[119]);
+                assert!(way.iter().all(|pos| pos[2] - GROUND < 1.0), "{mount:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn three_flights_of_steps_lead_to_a_floor_on_pillars() {
+        let steps = |x, z| standing_block(item_id::STEPS, [x, 0.0, GROUND + z], 1);
+        let tall = |x, z| standing_block(item_id::TALL_BLOCK, [x, 0.0, GROUND + z], 0);
+        let slab = |x| standing_block(id("yy_slab"), [x, 0.0, GROUND + 128.0], 0);
+        let stairs = [
+            steps(8.0, 0.0),
+            tall(16.0, 0.0),
+            steps(16.0, 40.0),
+            tall(24.0, 0.0),
+            tall(24.0, 40.0),
+            steps(24.0, 80.0),
+            standing_block(item_id::PILLAR, [30.0, 0.0, GROUND], 0),
+            slab(32.0),
+            slab(40.0),
+        ];
+        let up = trip([0.0, 0.0, GROUND], [1.0, 0.0], false, Mount::None, &stairs);
+        let top = up.iter().find(|pos| pos[0] > 38.0).expect("up there");
+        assert!((top[2] - GROUND - 144.0).abs() < 1.0, "{top:?}");
     }
 
     #[test]
