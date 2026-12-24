@@ -1,5 +1,6 @@
 //! The window of the editor.
 
+use asciicker_editor::canvas::Cell;
 use asciicker_editor::remote::write_out;
 use asciicker_editor::widgets::{Input, Key};
 use asciicker_editor::workbench;
@@ -133,15 +134,15 @@ fn update(
     mut desk: NonSendMut<Desk>,
     mut devices: Devices,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
-    mut grid: ResMut<AsciiCellGrid>,
-    mut output: ResMut<AsciiRenderConfig>,
-    mut images: ResMut<Assets<Image>>,
+    mut output: Output,
     mut exit: MessageWriter<AppExit>,
 ) {
     let (input, keys) = devices.read(&window);
     let pixels = [window.physical_width(), window.physical_height()];
     let is_minimized = pixels.contains(&0);
-    let has_new_sheet = !is_minimized && desk.resize(pixels);
+    if !is_minimized {
+        desk.pixels = pixels;
+    }
     let cells = desk.frame(input, keys);
     if desk.is_done {
         exit.write(AppExit::Success);
@@ -149,33 +150,52 @@ fn update(
     if let Some(mode) = desk.bench.window_mode.take() {
         set_mode(&mut window, mode);
     }
-    let Some(sheet) = desk.sheet().filter(|_| !is_minimized) else {
-        return;
-    };
-    if has_new_sheet {
-        let [width, height] = sheet.size();
-        let image = Image::new(
-            Extent3d {
+    if !is_minimized {
+        output.show(&desk, &cells);
+    }
+}
+
+/// What the renderer of the window reads.
+#[derive(SystemParam)]
+struct Output<'w, 's> {
+    grid: ResMut<'w, AsciiCellGrid>,
+    config: ResMut<'w, AsciiRenderConfig>,
+    images: ResMut<'w, Assets<Image>>,
+    sheet: Local<'s, Option<(usize, u64)>>,
+}
+
+impl Output<'_, '_> {
+    fn show(&mut self, desk: &Desk, cells: &[Cell]) {
+        let Some(sheet) = desk.sheet() else {
+            return;
+        };
+        if *self.sheet != desk.sheet_version() {
+            *self.sheet = desk.sheet_version();
+            let [width, height] = sheet.size();
+            let size = Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            sheet.pixels.clone(),
-            // The shader needs the stored values.
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        let [font_width, font_height] = sheet.glyph.map(|v| v as u32);
-        // The one before is dropped with its handle.
-        *output = AsciiRenderConfig {
-            font_width,
-            font_height,
-            origin: [0, 0],
-            font_atlas_handle: images.add(image),
-        };
+            };
+            let image = Image::new(
+                size,
+                TextureDimension::D2,
+                sheet.pixels.clone(),
+                // The shader needs the stored values.
+                TextureFormat::Rgba8Unorm,
+                RenderAssetUsages::RENDER_WORLD,
+            );
+            let [font_width, font_height] = sheet.glyph.map(|v| v as u32);
+            // The image before is dropped with its handle.
+            *self.config = AsciiRenderConfig {
+                font_width,
+                font_height,
+                origin: [0, 0],
+                font_atlas_handle: self.images.add(image),
+            };
+        }
+        *self.grid = sheet.grid(cells, desk.size());
     }
-    *grid = sheet.grid(&cells, desk.size());
 }
 
 fn set_mode(window: &mut Window, mode: workbench::WindowMode) {

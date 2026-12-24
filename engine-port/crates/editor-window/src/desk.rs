@@ -33,6 +33,8 @@ const GAME_SIZE: [i32; 2] = [100, 60];
 pub struct Desk {
     pub bench: Workbench,
     pub remote: Remote,
+    /// Size of the window.
+    pub pixels: [u32; 2],
     /// Whether the editor has to end.
     pub is_done: bool,
     scene: Scene,
@@ -40,7 +42,7 @@ pub struct Desk {
     /// The folder with the fonts and the rest.
     assets: PathBuf,
     /// The active font, with its place in the list and the revision that it shows.
-    sheet: Option<(Sheet, usize, u64)>,
+    sheet: Option<(Sheet, (usize, u64))>,
     /// As they were in the last frame.
     input: Input,
     /// What the game knows of the mouse and the keyboard.
@@ -88,7 +90,6 @@ impl Window for Port<'_> {
 }
 
 impl Desk {
-    /// `pixels` is the size of the window.
     pub fn new(editor: Editor, assets: &Path, pixels: [u32; 2]) -> Self {
         let mut bench = Workbench::new(editor);
         let has_sheet = |name: &String| assets.join("sprites").join(format!("{name}.xp")).is_file();
@@ -98,6 +99,7 @@ impl Desk {
         let mut desk = Self {
             bench,
             remote: Remote::default(),
+            pixels,
             is_done: false,
             scene: Scene::default(),
             game: None,
@@ -106,30 +108,31 @@ impl Desk {
             input: Input::default(),
             given: Given::default(),
         };
-        desk.resize(pixels);
+        desk.fit();
         desk
     }
 
-    /// Fit the cells to the window. Tells whether the sheet of glyphs is another one now.
-    pub fn resize(&mut self, pixels: [u32; 2]) -> bool {
+    /// Fit the cells to the window and the font.
+    fn fit(&mut self) {
         let fonts = &self.bench.fonts;
-        let wanted = (fonts.active, fonts.revision);
-        let known = self
-            .sheet
-            .as_ref()
-            .map(|(_, font, revision)| (*font, *revision));
-        let is_new = known != Some(wanted);
-        if is_new && let Some(font) = fonts.font() {
-            self.sheet = Some((Sheet::new(font, &self.assets), wanted.0, wanted.1));
+        let version = (fonts.active, fonts.revision);
+        if self.sheet_version() != Some(version)
+            && let Some(font) = fonts.font()
+        {
+            self.sheet = Some((Sheet::new(font, &self.assets), version));
         }
         let glyph = self.sheet().map_or([1; 2], |sheet| sheet.glyph);
         self.input.cell = glyph.map(|v| v as i32);
-        self.input.size = [0, 1].map(|i| (pixels[i] as i32 / self.input.cell[i]).max(1));
-        is_new
+        self.input.size = [0, 1].map(|i| (self.pixels[i] as i32 / self.input.cell[i]).max(1));
     }
 
     pub fn sheet(&self) -> Option<&Sheet> {
-        self.sheet.as_ref().map(|(sheet, ..)| sheet)
+        self.sheet.as_ref().map(|(sheet, _)| sheet)
+    }
+
+    /// Differs from that of all other sheets.
+    pub fn sheet_version(&self) -> Option<(usize, u64)> {
+        self.sheet.as_ref().map(|(_, version)| *version)
     }
 
     /// Size of the window in cells.
@@ -139,6 +142,7 @@ impl Desk {
 
     /// One frame. The size in `input` does not count. Returns the cells by rows, from the top.
     pub fn frame(&mut self, input: Input, events: Vec<WindowEvent>) -> Vec<Cell> {
+        self.fit();
         self.input = Input {
             size: self.input.size,
             cell: self.input.cell,
@@ -261,11 +265,7 @@ impl Desk {
         let inside = place.inner();
         let game = Game::new(&self.bench.editor, self.bench.enemies, [inside.w, inside.h]);
         self.game = Some(game.map_err(|error| error.to_string())?);
-        self.bench.game = Some(GamePanel {
-            place,
-            focused: true,
-            ..GamePanel::default()
-        });
+        self.bench.game = Some(GamePanel::new(place));
         Ok(())
     }
 
@@ -324,6 +324,7 @@ impl Desk {
     }
 
     fn capture(&mut self) -> io::Result<RgbImage> {
+        self.fit();
         // The panels may not have been drawn yet or show what was there before the command.
         let idle = Input {
             keys: Vec::new(),
@@ -342,6 +343,7 @@ impl Desk {
     }
 
     fn capture_map(&mut self, folder: &Path, path: &Path) -> io::Result<RgbImage> {
+        self.fit();
         let Input { size, cell, .. } = self.input;
         let cells = self.scene.show_clean(&mut self.bench, size, cell);
         let image = self.picture(&cells)?;

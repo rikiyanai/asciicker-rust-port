@@ -25,6 +25,13 @@ struct Uniforms {
 
 @group(1) @binding(0) var<uniform> uniforms: Uniforms;
 
+/// The target encodes what is written to it as sRGB, but the colors are encoded already.
+fn decode(color: vec3<f32>) -> vec3<f32> {
+    let dark = color / 12.92;
+    let bright = pow((color + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(bright, dark, color <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // Pixel center adjustment (Bevy positions are at pixel center, offset by 0.5)
@@ -63,5 +70,6 @@ fn fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let font_pixel = textureLoad(t_font, vec2<i32>(lx, ly), 0);
 
     // How much of the pixel the glyph covers. The font itself only has zero and one.
-    return mix(back, fore, font_pixel.r);
+    let color = mix(back, fore, font_pixel.r);
+    return vec4<f32>(decode(color.rgb), color.a);
 }

@@ -30,6 +30,10 @@ sed -n '/^\t*\/\/ pretranslate and scale$/,/MatProduct(tm1, tm2, inst_tm);/p' \
 sed -n '/float pos\[3\] = { (float)hit\[0\], (float)hit\[1\], (float)hit\[2\] + sp->height };/,/URDO_Create(world, active_sprite/p' \
   editor/asciiid.cpp > "$build/sprite_place.inc"
 
+# The light of RENDER is so bright that the shade of slopes does not fit into a byte.
+sed 's/diffuse = df <= 0 ? 0 : (int)(df \* 0xFF);/diffuse = df <= 0 ? 0 : df >= 1 ? 0xFF : (int)(df * 0xFF);/' \
+  engine/render/render_world_pass.cpp > "$build/render_world_pass.cpp"
+
 # Without the last flags GCC takes sin and cos from one function that rounds differently.
 flags=(-O2 -w -fpermissive -DEDITOR -D_USE_MATH_DEFINES -include "$here/editor_platform.h"
   -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver -Inumabe "-I$build" "-I$here"
@@ -41,11 +45,11 @@ sources=(
   engine/{material_glyph_plane,material_sidecar,render_glyph_sidecar_noop,weather}.cpp
   engine/render/{render_core,render_debug_observation,render_hud_overlay}.cpp
   engine/render/{render_observation_builder,render_projection,render_resolve,render_scene}.cpp
-  engine/render/{render_sprite_blit,render_stage_shadow,render_world_pass}.cpp
+  engine/render/{render_sprite_blit,render_stage_shadow}.cpp
   engine/world_{core,editor_ops,instance,mesh,minimap_markers,query,serialization_a3d,tick}.cpp
   engine/tinfl.c engine/third_party/cjson/cJSON.c
   numabe/vendor/imgui/imgui{,_draw,_widgets}.cpp
-  "$here/record_editor.cpp"
+  "$build/render_world_pass.cpp" "$here/record_editor.cpp"
 )
 for source in "${sources[@]}"; do
   object=$build/$(basename "$source").o
