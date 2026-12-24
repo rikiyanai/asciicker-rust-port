@@ -284,8 +284,8 @@ fn a_cpp_player_bears_items_that_it_does_not_know() {
         items: items.into(),
         ..MapData::default()
     };
-    let mut host = Host::start(4, Limits::default(), map);
-    let mut ann = CppClient::start(&host, "Ann", "witch");
+    let mut host = Host::start(4, Limits::default(), map, Arc::new(Flat));
+    let mut ann = CppClient::start(&host, "Ann", "witch", "blocks.a3d");
     play_until(
         &mut host,
         &mut [&mut ann],
