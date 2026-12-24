@@ -178,6 +178,18 @@ impl SpherePose {
         ]
     }
 
+    /// This pose after the shortest way to another point on the unit sphere.
+    pub fn carried_to(&self, ground: [f64; 3]) -> Self {
+        let along = dot(self.ground, ground);
+        let ahead: Vec3 = std::array::from_fn(|i| ground[i] - along * self.ground[i]);
+        let across = dot(ahead, ahead).sqrt();
+        if across < 1e-12 {
+            return *self;
+        }
+        let direction = ahead.map(|v| v / across);
+        self.moved(direction, across.atan2(along)).straightened()
+    }
+
     /// Go along the great circle with the unit `direction`, by an `angle`.
     fn moved(&self, direction: Vec3, angle: f64) -> Self {
         let (sin, cos) = angle.sin_cos();
@@ -309,6 +321,24 @@ mod tests {
         let across = sphere.distance([2.0, 2.0, WATER], [12.0, 2.0, WATER]);
         assert!((across - 10.0).abs() < 1e-3, "{across}");
         assert!(Sphere::around_land([([0, 0], 55)].into_iter(), WATER).is_none());
+    }
+
+    #[test]
+    fn poses_are_carried_along_great_circles() {
+        let sphere = island();
+        let start = sphere.pose_at(2.0, 2.0);
+        assert_eq!(start.carried_to(start.ground), start);
+        // Straight lines through the anchor of the map are great circles.
+        for [x, y] in [[12.0, 2.0], [-20.0, 30.0]] {
+            let (carried, goal) = (
+                start.carried_to(sphere.pose_at(x, y).ground),
+                sphere.pose_at(x, y),
+            );
+            for i in 0..3 {
+                assert!((carried.ground[i] - goal.ground[i]).abs() < 1e-9);
+                assert!((carried.east[i] - goal.east[i]).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]

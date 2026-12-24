@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use asciicker_sim::a3d::{A3dError, ItemId, Map, MaterialCells};
+use asciicker_sim::a3d::{A3dError, Geometry, ItemId, Map, MaterialCells};
 use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use asciicker_sim::movement::{Mount, height, standing_height};
@@ -96,7 +96,10 @@ pub struct LoadedMap {
 
 /// Needs no app, so that a server can use it too.
 pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, LoadError> {
-    let (mut loaded, mut shadows) = load_without_shadows(choice, progress)?;
+    let (mut loaded, shadows) = load_without_shadows(choice, progress)?;
+    let Some(mut shadows) = shadows else {
+        return Ok(loaded);
+    };
     while shadows.pending() > 0 {
         shadows.advance(&loaded.terrain, PATCHES_PER_STEP);
         progress.step();
@@ -109,7 +112,7 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
 pub fn load_without_shadows(
     choice: &MapChoice,
     progress: &Progress,
-) -> Result<(LoadedMap, ShadowPass), LoadError> {
+) -> Result<(LoadedMap, Option<ShadowPass>), LoadError> {
     let base = base_path();
     let path = map_file(&base, choice.map.as_deref());
     let name = || path.display().to_string();
@@ -151,7 +154,12 @@ pub fn load_without_shadows(
         };
     }
     let [mesh_names, sprite_names] = names;
-    let shadow_steps = terrain.patch_count.div_ceil(PATCHES_PER_STEP);
+    // Nothing casts shadows on a sphere.
+    let has_shadows = map.geometry == Geometry::Flat;
+    let shadow_steps = match has_shadows {
+        true => terrain.patch_count.div_ceil(PATCHES_PER_STEP),
+        false => 0,
+    };
     progress.expect(mesh_names.len() + sprite_names.len() + shadow_steps);
 
     let mesh_folders = mesh_folders(&base, &path, choice.mesh_root.as_deref());
@@ -168,7 +176,8 @@ pub fn load_without_shadows(
     let mut world = RuntimeWorld::build_from_parsed(&instances);
     world.fit_mesh_bounds(&meshes);
     world.fit_sprite_bounds(&sprites);
-    let shadows = ShadowPass::new(&terrain, &world, &meshes, &sprites, LIGHT_DIR);
+    let shadows =
+        has_shadows.then(|| ShadowPass::new(&terrain, &world, &meshes, &sprites, LIGHT_DIR));
     let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
 
     let known = known::find(&path);

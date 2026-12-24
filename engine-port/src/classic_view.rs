@@ -143,7 +143,7 @@ impl ClassicView {
         Ok(Self {
             world,
             schedule,
-            shadows: Some(shadows),
+            shadows,
             hidden: HashSet::new(),
             previews: Vec::new(),
             preview_names: 0,

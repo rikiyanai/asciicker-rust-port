@@ -6,8 +6,9 @@ use asciicker_sim::appearance::{self, Appearance, Life, Locomotion, Presentation
 use asciicker_sim::catalog::{self, slot};
 use asciicker_sim::client::{self, ClientSession, News, Phase};
 use asciicker_sim::movement::Mount;
+use asciicker_sim::movement::spherical::{Sphere, SpherePose};
 use asciicker_sim::protocol::{
-    self, ItemChange, NOBODY, combat, item_state, life, locomotion, mount, snapshot_state,
+    self, ItemChange, NOBODY, S3Pose, combat, item_state, life, locomotion, mount, snapshot_state,
 };
 use asciicker_sim::server::blocks;
 use bevy::prelude::*;
@@ -18,9 +19,10 @@ use crate::actors::items::{HeldPreview, WorldItem, WorldItems};
 use crate::actors::shots::{Decal, Decals, Shots};
 use crate::actors::{Actor, GameTick, LocalPlayer, Sample, sheets};
 use crate::audio::ActorSound;
-use crate::input::{Intent, UiAreas, UiTarget};
+use crate::input::{self, Intent, UiAreas, UiTarget};
 use crate::maps::CurrentMap;
 use crate::render::camera::GameCamera;
+use crate::render::spherical::Planet;
 use crate::settings::Settings;
 use crate::ui::data::{
     ActorKind, ConnectionState, DamageNumber, DamageNumbers, LocalVitals, MapMarker, MapMarkers,
@@ -227,9 +229,35 @@ pub(super) fn report_news(
 }
 
 /// The camera looks where the player looks. An open inventory pushes the scene to the right.
-pub(super) fn turn_camera(intent: Res<Intent>, ui: Res<UiState>, mut camera: ResMut<GameCamera>) {
+pub(super) fn turn_camera(
+    game: Res<Game>,
+    intent: Res<Intent>,
+    ui: Res<UiState>,
+    input: Res<input::state::UiState>,
+    mut camera: ResMut<GameCamera>,
+) {
     camera.yaw = intent.yaw;
     camera.scene_shift = [ui.scene_shift / 2, 0];
+    camera.planet = game
+        .client()
+        .and_then(|client| planet(client, input.first_person, input.pitch));
+}
+
+/// Where the own character is on a spherical map.
+fn planet(client: &ClientSession, first_person: bool, pitch: f32) -> Option<Planet> {
+    let curvature = client.joined()?.curvature.as_ref()?;
+    let sphere = Sphere::new(curvature.kappa, curvature.anchor)?;
+    let me = client.me()?;
+    let S3Pose { ground, east } = me.state.s3_pose?;
+    // It is shown between the places of two snapshots.
+    let [x, y, _] = me.shown.pos;
+    let pose = SpherePose { ground, east }.carried_to(sphere.pose_at(x, y).ground);
+    Some(Planet {
+        sphere,
+        pose,
+        first_person,
+        pitch,
+    })
 }
 
 pub(super) fn show_items(

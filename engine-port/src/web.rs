@@ -148,7 +148,10 @@ async fn load_in_steps(
     let paths = add_files(pack).map_err(LoadError::Download)?;
     let loaded = load_without_shadows(choice, progress);
     paths.iter().for_each(|path| files::remove(path));
-    let (mut loaded, mut shadows) = loaded?;
+    let (mut loaded, shadows) = loaded?;
+    let Some(mut shadows) = shadows else {
+        return Ok(loaded);
+    };
     let mut started = Instant::now();
     while shadows.pending() > 0 {
         shadows.advance(&loaded.terrain, PATCHES_PER_STEP);

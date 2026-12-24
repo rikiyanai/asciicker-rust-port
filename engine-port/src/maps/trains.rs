@@ -165,6 +165,8 @@ impl Trains {
             .iter()
             .cloned()
             .chain(mesh_folders.last().map(|folder| folder.join("tokyu")))
+            // A town in a checkout of the runtime: `numabe/.run/.../<map>.trains.json`.
+            .chain(path.ancestors().map(|dir| dir.join("assets/meshes/tokyu")))
             .collect();
         let routes = file.routes.into_iter();
         let routes = routes.filter(|route| (2..=MAX_POINTS).contains(&route.polyline.len()));

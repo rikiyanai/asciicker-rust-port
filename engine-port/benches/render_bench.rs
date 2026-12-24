@@ -1,7 +1,7 @@
 //! End-to-end CPU render pipeline benchmark (REND-10).
 //!
 //! Runs the real `render_pipeline_system` headlessly (no window, no GPU) on the
-//! real `ORIGINALGAMEgame_map_y8.a3d` map and reports per-stage timings from
+//! real `ORIGINALGAMEgame_map_y8.a3d` map and on one that covers a sphere, and reports per-stage timings from
 //! `PipelineTiming`, for each of the three render modes.
 //!
 //! ```bash
@@ -23,11 +23,14 @@ mod scene;
 use std::time::Instant;
 
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
+use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::{PipelineTiming, render_pipeline_system};
 use asciicker_engine::render::shape_vector::{
     ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMode,
 };
+use asciicker_engine::render::spherical::Planet;
+use asciicker_sim::movement::spherical::Sphere;
 use bevy::app::TaskPoolOptions;
 use bevy::prelude::*;
 
@@ -36,8 +39,15 @@ const MEASURED_ORBITS: usize = 1;
 /// 60 fps frame budget in milliseconds.
 const BUDGET_MS: f64 = 1000.0 / 60.0;
 
-/// Camera positions (x, y); z is taken from the terrain height at that point.
-const SCENES: [(&str, [f32; 2]); 1] = [("spawn", [0.0, 15.0])];
+/// Map (the original one if none) and camera position (x, y); z is taken from the terrain
+/// height at that point.
+const SCENES: [(&str, Option<&str>, [f32; 2]); 2] = [
+    ("spawn", None, [0.0, 15.0]),
+    ("sphere", Some(SPHERE_MAP), [-2.8, -73.6]),
+];
+/// A map that covers a sphere, with its curvature and anchor. See `scripts/fetch_assets.sh`.
+const SPHERE_MAP: &str = "a3d/numabe/game_map_y8_s3_local.a3d";
+const SPHERE: (f32, [f32; 3]) = (1.598_057_7e-4, [26.0, 26.0, 55.0]);
 
 const MODES: [ShapeVectorMode; 3] = [
     ShapeVectorMode::OriginalOnly,
@@ -92,10 +102,7 @@ fn main() {
 
     // Same thread split as the game (DefaultPlugins), not every core.
     TaskPoolOptions::default().create_default_pools();
-    let mut world = scene::load();
     let perspective = std::env::var_os("RENDER_BENCH_PERSPECTIVE").is_some();
-    let mut schedule = Schedule::default();
-    schedule.add_systems(render_pipeline_system);
 
     println!(
         "{:<32} {:>7} {:>7} {:>7} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} | output hash",
@@ -112,7 +119,19 @@ fn main() {
     );
 
     let grids = grids();
-    for (scene, pos) in SCENES {
+    for (scene, map, pos) in SCENES {
+        let mut world = scene::load_map(map);
+        if map == Some(SPHERE_MAP) {
+            let sphere = Sphere::new(SPHERE.0, SPHERE.1).expect("curvature");
+            world.resource_mut::<GameCamera>().planet = Some(Planet {
+                sphere,
+                pose: sphere.pose_at(pos[0], pos[1]),
+                first_person: false,
+                pitch: 0.0,
+            });
+        }
+        let mut schedule = Schedule::default();
+        schedule.add_systems(render_pipeline_system);
         for (grid, mode) in grids.iter().flat_map(|grid| MODES.map(|mode| (grid, mode))) {
             let (width, height) = (grid.ascii_width, grid.ascii_height);
             let row = format!("{scene}/{width}x{height}/{}", mode.as_str());
