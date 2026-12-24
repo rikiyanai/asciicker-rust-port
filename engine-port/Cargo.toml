@@ -54,6 +54,10 @@ crossterm = "0.29"
 winit = { version = "0.30", default-features = false }
 ctrlc = { version = "3.5", features = ["termination"] }
 
+# The version that `winit` uses.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
 

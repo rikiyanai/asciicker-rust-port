@@ -1168,11 +1168,13 @@ mod tests {
     fn test_project_world_to_screen() {
         use crate::render::camera::GameCamera;
 
-        let mut camera = GameCamera::default();
-        camera.pos = [10.0, 10.0, 0.0];
-        camera.yaw = 0.0;
-        camera.zoom = 1.0;
-        camera.perspective = true;
+        let mut camera = GameCamera {
+            pos: [10.0, 10.0, 0.0],
+            yaw: 0.0,
+            zoom: 1.0,
+            perspective: true,
+            ..GameCamera::default()
+        };
         camera.update(484.0, 274.0);
         camera.extract_frustum_planes(484.0, 274.0);
 
@@ -1286,9 +1288,11 @@ mod tests {
         ];
 
         // Camera behind the mesh looking toward +Y (yaw=0)
-        let mut camera = GameCamera::default();
-        camera.pos = [0.0, -20.0, 0.0];
-        camera.yaw = 0.0;
+        let mut camera = GameCamera {
+            pos: [0.0, -20.0, 0.0],
+            yaw: 0.0,
+            ..GameCamera::default()
+        };
         camera.update(buf_w as f64, buf_h as f64);
 
         // Call render_mesh directly (same as pipeline Stage 3 would)
@@ -1501,8 +1505,10 @@ mod tests {
 
     #[test]
     fn test_choose_final_glyph_harri_priority_bypasses_semantic_gate() {
-        let mut config = ShapeVectorConfig::default();
-        config.mode = ShapeVectorMode::HarriPriority;
+        let config = ShapeVectorConfig {
+            mode: ShapeVectorMode::HarriPriority,
+            ..ShapeVectorConfig::default()
+        };
         let decision = ShapeVectorDecision {
             glyph: Some(b'/'),
             candidate_glyph: Some(b'/'),

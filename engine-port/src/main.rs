@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
@@ -70,6 +71,13 @@ fn main() -> ExitCode {
 }
 
 fn play(options: LaunchOptions) -> Result<AppExit, String> {
+    if let Err(error) = commands::check_assets() {
+        if options.observe.is_none() && !options.terminal && std::io::stderr().is_terminal() {
+            show_error(&error);
+        }
+        return Err(error);
+    }
+
     let mut app = App::new();
     let assets = AssetPlugin {
         // Maps may lie anywhere.
@@ -155,3 +163,17 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
 
     Ok(app.run())
 }
+
+/// The console of a game that was started from the desktop closes with it.
+#[cfg(windows)]
+fn show_error(error: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows_sys::w;
+
+    let text: Vec<u16> = error.encode_utf16().chain([0]).collect();
+    // SAFETY: both texts end with zero and live until the function returns.
+    unsafe { MessageBoxW(0, text.as_ptr(), w!("Asciicker"), MB_OK | MB_ICONERROR) };
+}
+
+#[cfg(not(windows))]
+fn show_error(_: &str) {}

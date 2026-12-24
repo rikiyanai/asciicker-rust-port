@@ -352,22 +352,11 @@ mod tests {
         let default_cell = MatCell::default();
 
         for (i, mat) in mats.iter().enumerate() {
-            let mut has_non_default = false;
-            for elv in 0..4 {
-                for dif in 0..16 {
-                    let cell = &mat.shade[elv][dif];
-                    if cell.fg != default_cell.fg
-                        || cell.bg != default_cell.bg
-                        || cell.gl != default_cell.gl
-                    {
-                        has_non_default = true;
-                        break;
-                    }
-                }
-                if has_non_default {
-                    break;
-                }
-            }
+            let has_non_default = mat.shade.iter().flatten().any(|cell| {
+                cell.fg != default_cell.fg
+                    || cell.bg != default_cell.bg
+                    || cell.gl != default_cell.gl
+            });
             assert!(has_non_default, "material {i} has all-default values");
         }
     }
@@ -413,7 +402,7 @@ mod tests {
         let (bg, fg, gl) = auto_mat_lookup(rgb555);
         assert_eq!(bg, 16, "pure black bg should be palette 16");
         assert!(
-            fg >= 16 && fg <= 231,
+            (16..=231).contains(&fg),
             "pure black fg={fg} out of xterm range"
         );
         // At a cube vertex the projection is 0, so shd=0 => glyph = ' ' (space = no visible dither)
@@ -436,8 +425,8 @@ mod tests {
         let rgb555 = 16 | (16 << 5) | (16 << 10);
         let (bg, fg, _gl) = auto_mat_lookup(rgb555);
         // Both should be valid xterm-256 indices
-        assert!(bg >= 16 && bg <= 231, "mid-grey bg={bg} out of range");
-        assert!(fg >= 16 && fg <= 231, "mid-grey fg={fg} out of range");
+        assert!((16..=231).contains(&bg), "mid-grey bg={bg} out of range");
+        assert!((16..=231).contains(&fg), "mid-grey fg={fg} out of range");
         // bg and fg should differ by at most one step in each axis
         // (adjacent cube vertices), or be equal if on a vertex
         let bg_diff = (bg as i16 - fg as i16).unsigned_abs();
@@ -453,8 +442,8 @@ mod tests {
         let rgb555 = 31u16; // r=31, g=0, b=0
         let (bg, fg, _gl) = auto_mat_lookup(rgb555);
         // Pure red = 16 + 36*5 + 6*0 + 0 = 196
-        assert!(bg >= 16 && bg <= 231, "red bg={bg} out of range");
-        assert!(fg >= 16 && fg <= 231, "red fg={fg} out of range");
+        assert!((16..=231).contains(&bg), "red bg={bg} out of range");
+        assert!((16..=231).contains(&fg), "red fg={fg} out of range");
         // At least one of bg/fg should be 196 (pure red in xterm-256)
         assert!(
             bg == 196 || fg == 196,
@@ -469,12 +458,12 @@ mod tests {
             let bg = lut[i];
             let fg = lut[i + 1];
             assert!(
-                bg >= 16 && bg <= 231,
+                (16..=231).contains(&bg),
                 "entry {}: bg={bg} out of xterm-256 cube range",
                 i / 3
             );
             assert!(
-                fg >= 16 && fg <= 231,
+                (16..=231).contains(&fg),
                 "entry {}: fg={fg} out of xterm-256 cube range",
                 i / 3
             );
@@ -483,7 +472,7 @@ mod tests {
 
     #[test]
     fn auto_mat_all_glyphs_valid() {
-        let valid_glyphs = [b' ', b'.', b':', b'%'];
+        let valid_glyphs = *b" .:%";
         let lut = create_auto_mat();
         for i in (0..AUTO_MAT_SIZE).step_by(3) {
             let gl = lut[i + 2];
@@ -529,7 +518,7 @@ mod tests {
         // - fg palette index is in 16..=231
         // - bg palette index is in 16..=231
         // - glyph is one of the valid dither glyphs (non-zero for our purposes)
-        let valid_glyphs = [b' ', b'.', b':', b'%'];
+        let valid_glyphs = *b" .:%";
         let lut = create_auto_mat();
 
         for entry in 0..32768usize {
@@ -539,11 +528,11 @@ mod tests {
             let gl = lut[idx + 2];
 
             assert!(
-                bg >= 16 && bg <= 231,
+                (16..=231).contains(&bg),
                 "entry {entry}: bg={bg} out of xterm-256 cube range 16..=231"
             );
             assert!(
-                fg >= 16 && fg <= 231,
+                (16..=231).contains(&fg),
                 "entry {entry}: fg={fg} out of xterm-256 cube range 16..=231"
             );
             assert!(
@@ -577,8 +566,8 @@ mod tests {
             let (bg, fg, _gl) = auto_mat_lookup(rgb555);
 
             // Both must be valid palette indices
-            assert!(bg >= 16 && bg <= 231, "{name}: bg={bg} out of range");
-            assert!(fg >= 16 && fg <= 231, "{name}: fg={fg} out of range");
+            assert!((16..=231).contains(&bg), "{name}: bg={bg} out of range");
+            assert!((16..=231).contains(&fg), "{name}: fg={fg} out of range");
 
             // For non-vertex colors, fg and bg should differ
             // (dither needs contrast). For exact vertex colors they may be equal.

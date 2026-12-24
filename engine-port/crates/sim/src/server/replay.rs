@@ -48,3 +48,12 @@ fn anything() {
     replay("anything_1");
     replay("anything_2");
 }
+
+#[test]
+fn duels() {
+    for tactics in ["automatic", "contact", "recipe", "recipe_automatic"] {
+        for direction in [0, 3, 6] {
+            replay(&format!("duel_{tactics}_{direction}_{}", direction + 1));
+        }
+    }
+}
