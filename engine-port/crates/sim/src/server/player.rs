@@ -159,6 +159,8 @@ pub struct Player {
     pub applied_seq: u16,
 
     pub last_swing_at: Option<Duration>,
+    /// The first tick in which the player can be hurt.
+    pub safe_until: u32,
     /// 0 if the skin was never changed.
     pub last_skin_change: u32,
     pub offences: Offences,
@@ -181,6 +183,7 @@ impl Default for Player {
             intent: MoveInput::default(),
             applied_seq: 0,
             last_swing_at: None,
+            safe_until: 0,
             last_skin_change: 0,
             offences: Offences::default(),
             view: View::default(),
@@ -191,6 +194,11 @@ impl Default for Player {
 pub const MAX_HP: i16 = 100;
 
 impl Player {
+    /// Whether the player came so recently that nobody can hurt them.
+    pub fn is_safe(&self, tick: u32) -> bool {
+        tick < self.safe_until
+    }
+
     pub fn is_in_world(&self) -> bool {
         !self.name.is_empty()
     }

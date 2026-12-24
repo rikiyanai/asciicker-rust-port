@@ -51,7 +51,7 @@ const MAX_WAITING_PER_CLIENT: usize = 64;
 const MAX_EVENTS_PER_TICK: usize = MAX_PLAYERS * 8;
 /// A client that is silent for longer stands still.
 const INPUT_LIFETIME: u32 = 6;
-const TICKS_PER_SECOND: u32 = 30;
+pub const TICKS_PER_SECOND: u32 = 30;
 
 pub struct ServerConfig {
     /// 1 to 50, the same as for the transport.
@@ -93,6 +93,9 @@ pub struct Server {
     snapshot_seq: u16,
     /// Weapons break placed blocks (C++ `ASCIICKER_DEBUG_BLOCK_BREAK`).
     pub break_blocks: bool,
+    /// For so many ticks after joining and after each return nobody can hurt a player, and enemies
+    /// do not come. It ends when the player attacks. 0 as in C++.
+    pub protection: u32,
 }
 
 impl Server {
@@ -124,6 +127,7 @@ impl Server {
             last_item_event: 0,
             snapshot_seq: 0,
             break_blocks: false,
+            protection: 0,
         };
         server.create_npcs();
         server.create_items();

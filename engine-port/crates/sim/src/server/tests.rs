@@ -4,8 +4,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::player::{self, Phase};
 use super::{Rng, Server, ServerConfig, blocks};
-use crate::catalog::{self, SKINS, item_id, profile_id};
+use crate::appearance::{ENTRY_EQUIPPED, Entry};
+use crate::catalog::{self, SKINS, item_id, profile_id, slot};
 use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use crate::movement::spherical::Sphere;
 use crate::movement::testing::Flat;
@@ -677,6 +679,65 @@ fn enemies_appear_whatever_the_map_says_of_their_return() {
         server.tick();
         assert_eq!(server.npcs.iter().filter(|npc| npc.is_enemy()).count(), 2);
     }
+}
+
+/// An enemy beside the start hits a player who has just come only after the time of protection,
+/// or as soon as the player attacks; the same after each return.
+#[test]
+fn nobody_is_hurt_right_after_coming() {
+    let hurt_after = |server: &mut Server| {
+        (1..).find(|_| {
+            server.tick();
+            server.player(0).unwrap().body.hp < player::MAX_HP
+        })
+    };
+    let begin = |protection: u32| {
+        let mut map = map();
+        map.enemy_generators.push(EnemyGenerator {
+            pos: START,
+            alive_max: 1,
+            revive_min: 0,
+            revive_max: 0,
+            armor: 0,
+            helmet: 0,
+            shield: 0,
+            sword: 1,
+            crossbow: 0,
+        });
+        let (mut server, connector) = start(config(), map);
+        server.protection = protection;
+        let client = Client::join(&connector, "Ann", "adventurer");
+        (server, client)
+    };
+    let (mut server, _client) = begin(0);
+    let unprotected = hurt_after(&mut server).unwrap();
+    assert!(unprotected < 60, "{unprotected}");
+
+    let (mut server, _client) = begin(150);
+    let first = hurt_after(&mut server).unwrap();
+    assert!((150..210).contains(&first), "{first}");
+    while server.player(0).unwrap().phase == Phase::Alive {
+        server.tick();
+    }
+    while server.player(0).unwrap().phase != Phase::Alive {
+        server.tick();
+    }
+    let again = hurt_after(&mut server).unwrap();
+    assert!((149..210).contains(&again), "{again}");
+
+    let (mut server, _client) = begin(150);
+    server.tick();
+    let look = &mut server.player_mut(0).unwrap().body.look;
+    look.wear(Entry {
+        slot: slot::WEAPON,
+        item: item_id::SWORD,
+        style: catalog::STYLE_DEFAULT,
+        flags: ENTRY_EQUIPPED,
+        instance: 0,
+    });
+    server.swing(0, None, Duration::from_secs(1));
+    let attacker = hurt_after(&mut server).unwrap();
+    assert!(attacker < 60, "{attacker}");
 }
 
 #[test]
