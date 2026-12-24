@@ -1,0 +1,25 @@
+{
+    "skin": 101,
+    "profile": 200,
+    "slug": "default_profile",
+    "alias": "adventurer",
+    "kinds": ["idle_walk", "attack", "death"],
+    "bodies": {"stand": "player-0000", "death": "plydie-0000"},
+    "gear": {"is_model": true},
+    "drawn": {
+        "places": [
+            {"normal_armour": 1},
+            {"normal_helmet": 1},
+            {"shield_item": 1},
+            {"normal_sword": 1, "weapon_crossbow": 2}
+        ],
+        "families": {
+            "stand": "player-",
+            "attack": "attack-",
+            "death": "plydie-",
+            "wolf-rider": "wolfie-",
+            "wolf-attack-rider": "wolack-",
+            "bee-rider": "bigbee-"
+        }
+    }
+}
