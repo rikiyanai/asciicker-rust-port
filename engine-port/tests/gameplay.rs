@@ -371,6 +371,40 @@ fn a_script_sees_the_game_and_decides_what_is_said() {
     assert!(!player.sees_text("thirty frames"), "old lines go");
 }
 
+#[test]
+fn the_camera_follows_a_player_around_a_sphere() {
+    let (terrain, map) = meadow(Vec::new(), Vec::new());
+    let map = CurrentMap {
+        geometry: Geometry::Spherical,
+        ..map
+    };
+    let mut player = Player::new(Session::Single, (terrain, map));
+    player.begin();
+    player.hold(KeyCode::KeyD);
+    player.play(90);
+    player.release(KeyCode::KeyD);
+    player.hold(KeyCode::KeyW);
+    player.play(90);
+    let corner = player.pos();
+    player.play(20);
+    let pos = player.pos();
+
+    let camera = player.get::<GameCamera>();
+    let planet = camera.planet.expect("a planet");
+    let [east, north] = planet.way_to([corner[0], corner[1]]);
+    assert!(
+        north < -10.0 && east.abs() < 0.01 * -north,
+        "who walks straight on has left {corner:?} behind, not at {east} {north}"
+    );
+    let [column, _] = camera.project_to_cell(pos).expect("in view");
+    assert!((column - 50).abs() <= 1, "in the middle, not at {column}");
+
+    assert!(!planet.first_person);
+    player.tap(KeyCode::KeyV, "v");
+    let planet = player.get::<GameCamera>().planet.expect("a planet");
+    assert!(planet.first_person);
+}
+
 /// Picks up a sword, stands still, and tells whether the player beats the enemy that comes.
 /// `defends` is called before each frame with the place of the enemy. As in the recorded duels of
 /// the C++ server the enemy is 40 away. It would not notice somebody at more than 50.

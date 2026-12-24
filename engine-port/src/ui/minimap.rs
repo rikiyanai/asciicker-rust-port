@@ -14,6 +14,7 @@ use crate::render::WaterConfig;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::camera::GameCamera;
 use crate::render::material::Material;
+use crate::render::spherical::Planet;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
 use crate::world::instance::RuntimeInstance;
@@ -73,6 +74,7 @@ fn draw_minimap(
     let map = Minimap {
         local: &local,
         zoom: camera.zoom,
+        planet: camera.planet.as_ref(),
         actors: &remotes.0,
         markers: &markers.0,
         water: water.water_z,
@@ -88,6 +90,8 @@ fn draw_minimap(
 pub struct Minimap<'a> {
     pub local: &'a LocalVitals,
     pub zoom: f32,
+    /// Set where the map covers a sphere. Then the directions are those of the player.
+    pub planet: Option<&'a Planet>,
     pub actors: &'a [RemoteActor],
     pub markers: &'a [MapMarker],
     /// Raw height of the water.
@@ -136,12 +140,16 @@ impl Minimap<'_> {
     /// Glyph and colors of the ground.
     fn ground(&self, [x, y]: [i32; 2]) -> (u8, u8, u8) {
         let patch_size = VISUAL_CELLS as f32;
-        let at = |axis: usize, cell: i32| {
-            let world = self.local.pos[axis] + (cell - CENTER[axis]) as f32 * SCALE;
+        let way = [x - CENTER[0], y - CENTER[1]].map(|cells| cells as f32 * SCALE);
+        let pos = match self.planet {
+            Some(planet) => planet.ahead(way),
+            None => [0, 1].map(|axis| self.local.pos[axis] + way[axis]),
+        };
+        let at = |world: f32| {
             let patch = (world / patch_size).floor() as i32;
             (patch, world.rem_euclid(patch_size) as usize % VISUAL_CELLS)
         };
-        let ((patch_x, x), (patch_y, y)) = (at(0, x), at(1, y));
+        let [(patch_x, x), (patch_y, y)] = pos.map(at);
         let Some(patch) = self.terrain.get_patch_at(patch_x, patch_y) else {
             return (b' ', DARK, 0);
         };
@@ -164,7 +172,9 @@ impl Minimap<'_> {
     /// The cells under buildings.
     fn footprints(&self) -> Cells {
         let mut occupied = [false; (WIDTH * HEIGHT) as usize];
-        let [min, max] = [-1.0, 1.0].map(|side| {
+        // On a sphere buildings from farther away on the map can be near.
+        let reach = if self.planet.is_some() { 2.0 } else { 1.0 };
+        let [min, max] = [-reach, reach].map(|side| {
             [0, 1].map(|axis| {
                 self.local.pos[axis] as f64 + side * (CENTER[axis] as f32 * SCALE) as f64
             })
@@ -200,11 +210,13 @@ impl Minimap<'_> {
         // In cells, with the middle of the lower left cell at zero.
         let place = |v: &AkmVertex| {
             let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
-            [0, 1].map(|axis| {
-                let world = tm[axis] * x + tm[4 + axis] * y + tm[8 + axis] * z + tm[12 + axis];
-                let east_or_north = world - self.local.pos[axis] as f64;
-                east_or_north / SCALE as f64 + CENTER[axis] as f64 - 0.5
-            })
+            let world = [0, 1]
+                .map(|axis| tm[axis] * x + tm[4 + axis] * y + tm[8 + axis] * z + tm[12 + axis]);
+            let way = match self.planet {
+                Some(planet) => planet.way_to(world.map(|v| v as f32)).map(f64::from),
+                None => [0, 1].map(|axis| world[axis] - self.local.pos[axis] as f64),
+            };
+            [0, 1].map(|axis| way[axis] / SCALE as f64 + CENTER[axis] as f64 - 0.5)
         };
         let vertices: Vec<_> = mesh.vertices.iter().map(place).collect();
         for face in &mesh.faces {
@@ -233,7 +245,10 @@ impl Minimap<'_> {
 
     /// Cell of a position, if it is on the map.
     fn cell(&self, x: f32, y: f32) -> Option<[i32; 2]> {
-        let [east, north] = [x - self.local.pos[0], y - self.local.pos[1]];
+        let [east, north] = match self.planet {
+            Some(planet) => planet.way_to([x, y]),
+            None => [x - self.local.pos[0], y - self.local.pos[1]],
+        };
         let cell = [
             CENTER[0] + (east / SCALE) as i32,
             CENTER[1] + (north / SCALE) as i32,

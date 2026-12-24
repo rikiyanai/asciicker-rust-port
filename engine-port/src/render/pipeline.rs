@@ -33,6 +33,7 @@ use crate::render::shape_vector::{
     ShapeVectorDecision, ShapeVectorFrameStats, ShapeVectorMatcher, ShapeVectorMode,
     ShapeVectorSkipReason, optimize_glyph_colors,
 };
+use crate::render::spherical;
 use crate::render::sprite_atlas::SpriteRegistry;
 use crate::render::sprite_blit::{
     Canvas, ProjectedSprite, SpriteQueue, SpriteRenderEntry, animate,
@@ -581,7 +582,11 @@ pub fn render_pipeline_system(
     }
 
     // Every stage below works with the water level that is actually drawn.
-    let water_level = camera.water_surface(water_config.water_z);
+    // On a sphere the heights in the samples have another meaning, there is no reflection and
+    // the water does not move.
+    let water_surface = camera.water_surface(water_config.water_z);
+    let sphere_view = camera.sphere_view.as_ref();
+    let water_level = sphere_view.map_or(water_surface, |_| f32::NEG_INFINITY);
 
     let placed = sprites.placed_meshes(&mesh_registry);
 
@@ -589,7 +594,20 @@ pub fn render_pipeline_system(
     // Read width/height BEFORE taking &mut samples to avoid borrow conflict.
     let buf_w = sample_buffer.width as i32;
     let buf_h = sample_buffer.height as i32;
-    {
+    if let Some(view) = sphere_view {
+        let t1 = Instant::now();
+        spherical::draw(
+            view,
+            &camera,
+            &mut sample_buffer,
+            &terrain,
+            &world_data,
+            &mesh_registry,
+            &placed,
+            water_surface,
+        );
+        timing.world_us = t1.elapsed().as_micros() as u64;
+    } else {
         let buf = &mut sample_buffer.samples;
 
         // Stage 2: TERRAIN (real rasterization with frustum culling)
@@ -697,6 +715,10 @@ pub fn render_pipeline_system(
             &mut debug_grid.cells,
             water_level,
         );
+
+        if sphere_view.is_some() {
+            spherical::flip_glyphs(&mut resolve_buf, ascii_w, &sample_buffer);
+        }
 
         // Step 2: Water ripple modifies palette indices BEFORE RGBA conversion
         if water_level > f32::NEG_INFINITY {

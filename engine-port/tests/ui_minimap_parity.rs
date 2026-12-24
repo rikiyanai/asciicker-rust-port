@@ -84,6 +84,7 @@ fn minimap() {
         let map = Minimap {
             local: &local,
             zoom: 1.5,
+            planet: None,
             actors: &actors(x, y),
             markers: &if has_places {
                 markers(x, y)

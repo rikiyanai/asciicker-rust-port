@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use asciicker_sim::a3d::{A3dError, ItemId, Map, MaterialCells};
+use asciicker_sim::a3d::{A3dError, Geometry, ItemId, Map, MaterialCells};
 use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use asciicker_sim::movement::{Mount, height, standing_height};
@@ -127,9 +127,12 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         };
     }
     let [mesh_names, sprite_names] = names;
+    // Nothing casts shadows on a sphere.
+    let has_shadows = map.geometry == Geometry::Flat;
     let shadow_steps = terrain
         .patch_count
         .div_ceil(crate::terrain::shadow::PATCHES_PER_STEP);
+    let shadow_steps = if has_shadows { shadow_steps } else { 0 };
     progress.expect(mesh_names.len() + sprite_names.len() + shadow_steps);
 
     let mesh_folders = mesh_folders(&base, &path, choice.mesh_root.as_deref());
@@ -146,9 +149,11 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
     let mut world = RuntimeWorld::build_from_parsed(&instances);
     world.fit_mesh_bounds(&meshes);
     world.fit_sprite_bounds(&sprites);
-    update_terrain_dark(&mut terrain, &world, &meshes, &sprites, LIGHT_DIR, || {
-        progress.step()
-    });
+    if has_shadows {
+        update_terrain_dark(&mut terrain, &world, &meshes, &sprites, LIGHT_DIR, || {
+            progress.step()
+        });
+    }
 
     let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
 
