@@ -38,6 +38,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 - `R` attacks, not `Enter`, which only menus and the talk box use.
 - The automatic attack swings only at somebody whom the swing would hit. In C++ it swings at nobody, too, which delays the next swing.
 - The default map is the original map, which the C++ runtime no longer loads. Its old items are mapped to the current catalog. Players start on the ground, not 40960 above it.
+- A native C++ client that joins our server on the original map or on `fresh_map` needs `ASCIICKER_SPAWN_Z=0`: it forgets the start of the map while it loads, and from its own at height 40960 it refuses to be placed near the origin. For `fresh_map` this is concluded from the source, not tried.
 - Code that cannot be reached in C++ is not ported.
 
 ## The same in both, though it may surprise
