@@ -434,6 +434,7 @@ fn paint_minimap(world: &World, cells: &mut UiCells) {
     };
     Minimap {
         local: &local,
+        planet: None,
         zoom: camera.zoom,
         actors: &[],
         markers: &world.resource::<MapMarkers>().0,
