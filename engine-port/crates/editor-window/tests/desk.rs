@@ -115,7 +115,7 @@ fn the_mouse_points_at_what_is_drawn() {
     }
     for (yaw, pitch) in [(0.0, 90.0), (30.0, 60.0), (-75.0, 30.0)] {
         let view = &mut desk.bench.editor.view;
-        (view.yaw, view.pitch, view.zoom) = (yaw, pitch, 32.0);
+        (view.yaw, view.pitch, view.zoom) = (yaw, pitch, 64.0);
         view.pos[0] = 64.0;
         view.pos[1] = 64.0;
         desk.frame(Input::default(), Vec::new());
@@ -124,28 +124,51 @@ fn the_mouse_points_at_what_is_drawn() {
         let side = desk.sheet().unwrap().glyph[0] as f32;
         let window = [w, h].map(|v| v as f32 * side);
         let editor = &desk.bench.editor;
-        let matches = |shift: [f32; 2]| {
-            let mut count = 0;
-            // Right of the panels.
-            for y in 2..h - 2 {
-                for x in w / 2..w - 2 {
-                    let at = [x as f32 + 0.5 + shift[0], y as f32 + 0.5 + shift[1]];
-                    let mut ray = editor.view.ray(window, at.map(|v| v * side)).unwrap();
-                    let terrain = &editor.document.terrain;
-                    let Some(id) = terrain.hit(&mut ray) else {
-                        continue;
-                    };
-                    let [x_, y_] = [0, 1].map(|i| ray.hit[i].floor() as i32 & 7);
-                    let visual = terrain.patch(id).visual[y_ as usize][x_ as usize];
-                    let cell = cells[(y * w + x) as usize];
-                    count += usize::from(cell.bg == Some(color(visual & 0xff)));
-                }
-            }
-            count
+        // The color of the material under a point, in cells.
+        let expected = |at: [f32; 2]| {
+            let mut ray = editor.view.ray(window, at.map(|v| v * side)).unwrap();
+            let terrain = &editor.document.terrain;
+            let id = terrain.hit(&mut ray)?;
+            let [x, y] = [0, 1].map(|i| ray.hit[i].floor() as i32 & 7);
+            Some(color(
+                terrain.patch(id).visual[y as usize][x as usize] & 0xff,
+            ))
         };
+        // Right of the panels.
+        let places = (2..h - 2).flat_map(|y| (w / 2..w - 2).map(move |x| [x, y]));
+        let places: Vec<_> = places.collect();
+        let shown = |[x, y]: [i32; 2]| cells[(y * w + x) as usize].bg;
+        let matches = |shift: [f32; 2]| {
+            let right = places.iter().filter(|&&place| {
+                let at = [0, 1].map(|i| place[i] as f32 + 0.5 + shift[i]);
+                expected(at).is_some_and(|color| shown(place) == Some(color))
+            });
+            right.count()
+        };
+        // Corners are rounded to half a cell, so a cell and a quarter around it have to be of
+        // one material to be sure of the color.
+        let inside = places.iter().filter_map(|&place| {
+            let [x, y] = place.map(|v| v as f32 + 0.5);
+            let middle = expected([x, y])?;
+            let corners = [[-0.75, -0.75], [0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]];
+            let same = |[u, v]: [f32; 2]| expected([x + u, y + v]) == Some(middle);
+            corners.into_iter().all(same).then_some((place, middle))
+        });
+        let inside: Vec<_> = inside.collect();
+        let wrong = inside
+            .iter()
+            .filter(|(place, color)| shown(*place) != Some(*color));
+        let wrong: Vec<_> = wrong
+            .map(|&(place, color)| (place, color, shown(place)))
+            .collect();
+        let (all, bad) = (inside.len(), wrong.len());
+        assert!(all > 200, "{yaw} {pitch}: only {all} cells");
+        assert!(
+            bad == 0,
+            "{yaw} {pitch}: {bad} of {all}: {:?}",
+            &wrong[..bad.min(12)]
+        );
         let count = matches([0.0; 2]);
-        let all = ((h - 4) * (w - 2 - w / 2)) as usize;
-        assert!(count * 10 > all * 7, "{yaw} {pitch}: {count} of {all}");
         for shift in [[0.5, 0.0], [-0.5, 0.0], [0.0, 0.5], [0.0, -0.5]] {
             let other = matches(shift);
             assert!(
