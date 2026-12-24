@@ -11,6 +11,7 @@ use super::camera::GameCamera;
 /// Returns `[x, y, z, cull_flags]`, or `None` if the point is behind a
 /// perspective camera. `cull_flags`: bit 0 = left of the buffer, 1 = right,
 /// 2 = below, 3 = above.
+#[inline(always)]
 pub fn project_vertex(
     world: [f64; 3],
     camera: &GameCamera,

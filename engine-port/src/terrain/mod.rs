@@ -70,13 +70,12 @@ impl RuntimeTerrain {
         F: FnMut(&'a RuntimePatch),
     {
         if let Some(ref root) = self.root {
-            let planes_vec: Vec<[f64; 4]> = planes.to_vec();
             query_terrain_frustum(
                 root,
                 self.level,
                 self.base_x,
                 self.base_y,
-                &planes_vec,
+                planes,
                 &mut callback,
             );
         }

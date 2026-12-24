@@ -1,10 +1,14 @@
-//! How long the server and a frame of the whole game take on the original map, without a
-//! window and sound.
+//! How long the server and a frame of the whole game take on the maps that are played most,
+//! without a window and sound.
 //!
 //! ```bash
-//! cargo bench --bench game_bench
+//! cargo bench --bench game_bench          # all maps
+//! cargo bench --bench game_bench -- town  # only this one
+//! # Another size than 240x135:
+//! GAME_BENCH_GRID=480x270 cargo bench --bench game_bench
 //! ```
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,12 +17,15 @@ use asciicker_engine::asset_loader::AssetLoaderPlugin;
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::InputPlugin;
+use asciicker_engine::input::{InputPlugin, Intent};
 use asciicker_engine::maps::load::{Progress, load_map};
 use asciicker_engine::maps::{MapChoice, MapPlugin};
 use asciicker_engine::output::AsciiOutputPlugin;
+use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::physics::environment::MapSurroundings;
 use asciicker_engine::render::CpuRasterizerPlugin;
+use asciicker_engine::render::config::RenderConfig;
+use asciicker_engine::render::pipeline::PipelineTiming;
 use asciicker_engine::session::SessionPlugin;
 use asciicker_engine::session::hosting::Rules;
 use asciicker_engine::settings::SettingsPlugin;
@@ -36,14 +43,47 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowEvent;
 
 const TICKS: usize = 900;
-const FRAMES: usize = 900;
+const FRAMES: usize = 600;
 const FRAME: Duration = Duration::from_micros(16_667);
 
+/// Name, file for `MapChoice` and the directions to look in from the start.
+const MAPS: [(&str, Option<&str>, &[f32]); 4] = [
+    ("original", None, &[45.0]),
+    ("campus", Some("a3d/numabe/sbu_work.a3d"), &[45.0]),
+    (
+        "sphere",
+        Some("a3d/numabe/game_map_y8_s3_local.a3d"),
+        &[45.0],
+    ),
+    // `scripts/fetch_numabe.sh` gets it.
+    ("town", Some("a3d/numabe_town/output.a3d"), &[0.0, 180.0]),
+];
+
 fn main() {
-    for players in [1, 5, 50] {
-        measure_server(players);
+    // `cargo bench` passes `--bench`.
+    let wanted = std::env::args().skip(1).find(|a| !a.starts_with('-'));
+    let grid = std::env::var("GAME_BENCH_GRID").unwrap_or("240x135".into());
+    let (width, height) = grid.split_once('x').expect("WIDTHxHEIGHT");
+    let size = [width, height].map(|v| v.parse().expect("WIDTHxHEIGHT"));
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    for (name, map, yaws) in MAPS {
+        if wanted.as_ref().is_some_and(|wanted| wanted != name) {
+            continue;
+        }
+        if map.is_some_and(|map| !assets.join(map).exists()) {
+            println!("{name}: the map is missing");
+            continue;
+        }
+        println!("{name}:");
+        let choice = MapChoice {
+            map: map.map(str::to_string),
+            ..default()
+        };
+        for players in [1, 5, 50] {
+            measure_server(&choice, players);
+        }
+        measure_frames(choice, size, yaws);
     }
-    measure_frames();
 }
 
 fn report(what: &str, mut times: Vec<f64>) {
@@ -64,8 +104,8 @@ fn measure(run: impl FnOnce()) -> f64 {
 }
 
 /// Everyone walks and turns now and then.
-fn measure_server(players: u8) {
-    let loaded = load_map(&MapChoice::default(), &Progress::default()).expect("map");
+fn measure_server(choice: &MapChoice, players: u8) {
+    let loaded = load_map(choice, &Progress::default()).expect("map");
     let start = Instant::now();
     let surroundings = MapSurroundings::new(&loaded.terrain, &loaded.world, &loaded.meshes);
     println!("copying the map takes {:.1?}", start.elapsed());
@@ -103,7 +143,7 @@ fn measure_server(players: u8) {
     );
 }
 
-fn measure_frames() {
+fn measure_frames(choice: MapChoice, size: [u32; 2], yaws: &[f32]) {
     let mut app = App::new();
     app.add_plugins(HeadlessPlugins {
         window: [240, 135],
@@ -127,6 +167,12 @@ fn measure_frames() {
     ));
     app.finish();
     app.cleanup();
+    app.insert_resource(choice)
+        .insert_resource(RenderConfig {
+            ascii_width: size[0],
+            ascii_height: size[1],
+        })
+        .insert_resource(AsciiCellGrid::new(size[0], size[1]));
     app.update();
     let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
     next.set(GameState::Loading);
@@ -141,9 +187,10 @@ fn measure_frames() {
         app.update();
     }
 
-    let frames = |app: &mut App| (0..FRAMES).map(|_| measure(|| app.update())).collect();
-    let times = frames(&mut app);
-    report("a frame at rest", times);
+    for &yaw in yaws {
+        app.world_mut().resource_mut::<Intent>().yaw = yaw;
+        report_frames(&mut app, &format!("at rest, looking to {yaw}"));
+    }
     app.world_mut()
         .write_message(WindowEvent::KeyboardInput(KeyboardInput {
             key_code: KeyCode::KeyW,
@@ -153,6 +200,16 @@ fn measure_frames() {
             repeat: false,
             window: Entity::PLACEHOLDER,
         }));
-    let times = frames(&mut app);
-    report("a frame while walking", times);
+    report_frames(&mut app, "while walking");
+}
+
+fn report_frames(app: &mut App, what: &str) {
+    let (mut whole, mut renderer) = (Vec::new(), Vec::new());
+    for _ in 0..FRAMES {
+        whole.push(measure(|| app.update()));
+        let timing = app.world().resource::<PipelineTiming>();
+        renderer.push(timing.total_us as f64 / 1e3);
+    }
+    report(&format!("a frame {what}"), whole);
+    report("  of which the renderer", renderer);
 }

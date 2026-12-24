@@ -9,7 +9,7 @@ use std::ops::Range;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 use crate::render::camera::GameCamera;
 use crate::render::math::project_vertex;
-use crate::render::parallel::{par_fill_cells, par_rows};
+use crate::render::parallel::{overlap, par_fill_cells, par_rows};
 use crate::render::rasterizer::{RasterShader, bresenham_rows, rasterize_rows};
 use crate::render::sample_buffer::{Sample, spare_bits};
 use crate::terrain::patch_runtime::RuntimePatch;
@@ -24,7 +24,7 @@ type ScreenVertex = [i32; 4];
 const PATCH_STRIDE: i32 = (VISUAL_CELLS * HEIGHT_CELLS) as i32;
 
 /// Visual cells per height cell along one edge.
-const VISUAL_PER_HEIGHT: usize = VISUAL_CELLS / HEIGHT_CELLS;
+pub(super) const VISUAL_PER_HEIGHT: usize = VISUAL_CELLS / HEIGHT_CELLS;
 
 /// How much darker a cell in shadow is.
 const SHADOW_DIFFUSE: u8 = 64;
@@ -43,26 +43,25 @@ fn compute_diffuse(dzdx: i32, dzdy: i32, camera: &GameCamera) -> u8 {
 }
 
 /// Shades one terrain triangle. Interpolates depth and the material map position.
-struct TerrainShader<'a> {
-    patch: &'a RuntimePatch,
-    diffuse: u8,
-    /// 1 or 2, alternating between neighbouring patches.
-    parity: u8,
+pub(super) struct TerrainShader<'a> {
+    pub patch: &'a RuntimePatch,
+    pub diffuse: u8,
     /// Water surface height (raw u16 units), or -inf without water.
-    water: f32,
+    pub water: f32,
     /// Whether this pass draws the world mirrored below the water.
-    reflection: bool,
+    pub reflection: bool,
 }
 
 impl RasterShader<3> for TerrainShader<'_> {
     /// The lake bed is not drawn, so that the mirrored world can show there.
+    #[inline(always)]
     fn blend(&self, sample: &mut Sample, &[z, u, v]: &[f32; 3]) {
         // Higher terrain is on top of lower terrain; at equal height the first wins.
         if sample.height >= z {
             return;
         }
         let shore = HEIGHT_SCALE as f32 / 8.0;
-        let cell = |v: f32| (v.floor() as i32).clamp(0, VISUAL_CELLS as i32 - 1) as usize;
+        let cell = |v: f32| (v as i32).clamp(0, VISUAL_CELLS as i32 - 1) as usize;
         if self.reflection {
             if z >= self.water + shore {
                 return;
@@ -92,12 +91,14 @@ impl RasterShader<3> for TerrainShader<'_> {
         } else {
             self.diffuse
         };
+        // Neighbouring patches alternate.
+        let parity = ((self.patch.x ^ self.patch.y) & 1) as u8 + 1;
         sample.spare = (sample.spare
             & !(spare_bits::MESH_FLAG
                 | spare_bits::PARITY_MASK
                 | spare_bits::GRID
                 | spare_bits::WIREFRAME))
-            | self.parity;
+            | parity;
     }
 }
 
@@ -156,7 +157,7 @@ type Corner = [usize; 2];
 
 /// Corners of triangle `i`, counter-clockwise on screen, in C++ drawing order:
 /// height cells row by row, lower triangle first.
-fn triangle_corners(diag: u16, i: usize) -> [Corner; 3] {
+pub(super) fn triangle_corners(diag: u16, i: usize) -> [Corner; 3] {
     let (cell, upper) = (i / 2, i % 2 == 1);
     let (y, x) = (cell / HEIGHT_CELLS, cell % HEIGHT_CELLS);
     let [c00, c10, c01, c11] = [[y, x], [y, x + 1], [y + 1, x], [y + 1, x + 1]];
@@ -169,18 +170,41 @@ fn triangle_corners(diag: u16, i: usize) -> [Corner; 3] {
     }
 }
 
+/// Brightness of triangle `i`.
+#[inline(always)]
+pub(super) fn triangle_diffuse(patch: &RuntimePatch, i: usize, camera: &GameCamera) -> u8 {
+    let height = |[y, x]: Corner| patch.height[y][x] as i32;
+    // Slopes along the two axis-parallel edges of the triangle.
+    let (y, x) = (i / 2 / HEIGHT_CELLS, i / 2 % HEIGHT_CELLS);
+    let split = patch.diag >> (i / 2) & 1 != 0;
+    let (upper, right) = (i % 2, usize::from((i % 2 == 1) == split));
+    compute_diffuse(
+        height([y + upper, x]) - height([y + upper, x + 1]),
+        height([y, x + right]) - height([y + 1, x + right]),
+        camera,
+    )
+}
+
 /// A patch with its vertices in sample-buffer coordinates, ready to rasterize.
-struct ProjectedPatch<'a> {
+pub(super) struct ProjectedPatch<'a> {
     patch: &'a RuntimePatch,
     vertices: [[ScreenVertex; HEIGHT_CELLS + 1]; HEIGHT_CELLS + 1],
     diffuse: [u8; TRIANGLES],
+    /// Screen columns the patch can cover.
+    pub columns: Range<i32>,
     /// Screen rows the patch can cover; empty if it misses the buffer.
-    rows: Range<i32>,
+    pub rows: Range<i32>,
 }
 
 impl<'a> ProjectedPatch<'a> {
     /// `None` if any part of the patch is behind the camera.
-    fn new(patch: &'a RuntimePatch, camera: &GameCamera, buf_w: i32, buf_h: i32) -> Option<Self> {
+    #[inline(always)]
+    pub fn new(
+        patch: &'a RuntimePatch,
+        camera: &GameCamera,
+        buf_w: i32,
+        buf_h: i32,
+    ) -> Option<Self> {
         let mut vertices = [[[0; 4]; HEIGHT_CELLS + 1]; HEIGHT_CELLS + 1];
         for (y, row) in vertices.iter_mut().enumerate() {
             for (x, vertex) in row.iter_mut().enumerate() {
@@ -197,28 +221,20 @@ impl<'a> ProjectedPatch<'a> {
                 )?;
             }
         }
-        let height = |[y, x]: Corner| patch.height[y][x] as i32;
-        let diffuse = std::array::from_fn(|i| {
-            // Slopes along the two axis-parallel edges of the triangle.
-            let (y, x) = (i / 2 / HEIGHT_CELLS, i / 2 % HEIGHT_CELLS);
-            let split = patch.diag >> (i / 2) & 1 != 0;
-            let (upper, right) = (i % 2, usize::from((i % 2 == 1) == split));
-            compute_diffuse(
-                height([y + upper, x]) - height([y + upper, x + 1]),
-                height([y, x + right]) - height([y + 1, x + right]),
-                camera,
-            )
-        });
+        let diffuse = std::array::from_fn(|i| triangle_diffuse(patch, i, camera));
+        let [columns, rows] = covered_area(&vertices, buf_w, buf_h);
         Some(Self {
             patch,
-            rows: covered_rows(&vertices, buf_w, buf_h),
+            columns,
+            rows,
             vertices,
             diffuse,
         })
     }
 
     /// Draw the part of the patch inside screen rows `rows`; `buf` holds only those.
-    fn draw_rows(
+    #[inline(always)]
+    pub fn draw_rows(
         &self,
         buf: &mut [Sample],
         buf_w: i32,
@@ -226,7 +242,7 @@ impl<'a> ProjectedPatch<'a> {
         water: f32,
         reflection: bool,
     ) {
-        if self.rows.start >= rows.end || rows.start >= self.rows.end {
+        if !overlap(&self.rows, &rows) {
             return;
         }
         for (i, &diffuse) in self.diffuse.iter().enumerate() {
@@ -245,42 +261,48 @@ impl<'a> ProjectedPatch<'a> {
             let shader = TerrainShader {
                 patch: self.patch,
                 diffuse,
-                parity: ((self.patch.x ^ self.patch.y) & 1) as u8 + 1,
                 water,
                 reflection,
             };
             rasterize_rows(buf, buf_w, rows.clone(), &shader, vertices, &varying, false);
         }
         if !reflection {
-            self.draw_grid_cross(buf, buf_w, rows);
-        }
-    }
-
-    /// Mark the grid lines through the middle of the patch.
-    fn draw_grid_cross(&self, buf: &mut [Sample], buf_w: i32, rows: Range<i32>) {
-        const MID: usize = HEIGHT_CELLS.div_ceil(2);
-        let point = |y: usize, x: usize| {
-            let [x, y, z, _] = self.vertices[y][x];
-            [x, y, z + HEIGHT_SCALE as i32 / 2]
-        };
-        for i in 0..HEIGHT_CELLS {
-            for (from, to) in [
-                (point(i, MID), point(i + 1, MID)),
-                (point(MID, i), point(MID, i + 1)),
-            ] {
-                bresenham_rows(buf, buf_w, rows.clone(), from, to, spare_bits::GRID);
-            }
+            draw_grid_cross(buf, buf_w, rows, &self.vertices);
         }
     }
 }
 
-/// Buffer rows inside the screen bounding box of the projected corners.
+/// Mark the grid lines through the middle of a patch.
+#[inline(always)]
+pub(super) fn draw_grid_cross(
+    buf: &mut [Sample],
+    buf_w: i32,
+    rows: Range<i32>,
+    vertices: &[[ScreenVertex; HEIGHT_CELLS + 1]; HEIGHT_CELLS + 1],
+) {
+    const MID: usize = HEIGHT_CELLS.div_ceil(2);
+    let point = |y: usize, x: usize| {
+        let [x, y, z, _] = vertices[y][x];
+        [x, y, z + HEIGHT_SCALE as i32 / 2]
+    };
+    for i in 0..HEIGHT_CELLS {
+        for (from, to) in [
+            (point(i, MID), point(i + 1, MID)),
+            (point(MID, i), point(MID, i + 1)),
+        ] {
+            bresenham_rows(buf, buf_w, rows.clone(), from, to, spare_bits::GRID);
+        }
+    }
+}
+
+/// Buffer columns and rows inside the screen bounding box of the projected corners.
 /// Empty when the box misses the buffer.
-fn covered_rows<const N: usize>(
+#[inline(always)]
+fn covered_area<const N: usize>(
     vertices: &[[ScreenVertex; N]; N],
     buf_w: i32,
     buf_h: i32,
-) -> Range<i32> {
+) -> [Range<i32>; 2] {
     let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
     for vertex in vertices.iter().flatten() {
         for axis in 0..2 {
@@ -290,9 +312,9 @@ fn covered_rows<const N: usize>(
     }
     // A grid line can be drawn on the row or column just past the last vertex.
     if hi[0] >= 0 && hi[1] >= 0 && lo[0] < buf_w && lo[1] < buf_h {
-        lo[1].max(0)..(hi[1] + 1).min(buf_h)
+        [(0, buf_w), (1, buf_h)].map(|(axis, end)| lo[axis].max(0)..(hi[axis] + 1).min(end))
     } else {
-        0..0
+        [0..0, 0..0]
     }
 }
 
@@ -332,7 +354,6 @@ mod tests {
         TerrainShader {
             patch,
             diffuse: 200,
-            parity: 2,
             water: WATER,
             reflection,
         }
@@ -427,10 +448,13 @@ mod tests {
 
     #[test]
     fn spare_bits_mark_parity_or_reflection() {
-        let patch = patch(|_, _| 100);
-        let mut sample = Sample::clear_state();
-        shader(&patch, false).blend(&mut sample, &[60.0, 0.5, 0.5]);
-        assert_eq!(sample.spare, 2);
+        let mut patch = patch(|_, _| 100);
+        for (x, parity) in [(0, 1), (1, 2)] {
+            patch.x = x;
+            let mut sample = Sample::clear_state();
+            shader(&patch, false).blend(&mut sample, &[60.0, 0.5, 0.5]);
+            assert_eq!(sample.spare, parity);
+        }
         let mut sample = Sample::clear_state();
         shader(&patch, true).blend(&mut sample, &[40.0, 0.5, 0.5]);
         assert_eq!(sample.spare, spare_bits::REFLECTION);

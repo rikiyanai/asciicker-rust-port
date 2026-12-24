@@ -55,11 +55,11 @@ pub struct Bolt {
 pub fn project_to_cell(camera: &GameCamera, [x, y, z]: [f32; 3]) -> Option<[i32; 3]> {
     let hc = HEIGHT_CELLS as f32;
     let [column, row] = camera.project_to_sample([x * hc, y * hc, z].map(f64::from))?;
-    Some([
-        (column - 1) >> 1,
-        (row - 1) >> 1,
-        (z + 0.5).floor() as i32 + LIFT,
-    ])
+    let height = match &camera.sphere_view {
+        Some(view) => (view.project([x, y, z])?.1 + 0.5).floor() as i32,
+        None => (z + 0.5).floor() as i32 + LIFT,
+    };
+    Some([(column - 1) >> 1, (row - 1) >> 1, height])
 }
 
 pub fn draw_bolt(canvas: &mut Canvas, camera: &GameCamera, bolt: &Bolt) {
