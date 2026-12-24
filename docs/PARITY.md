@@ -6,7 +6,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Area | What it covers | Status |
 |---|---|---|
 | World rendering | terrain, meshes, water, reflections, shadows, map sprites | done: compared cell by cell with `engine/` of C++ (`tests/runtime_parity.rs`); only cells with ties in depth differ. `numabe/engine` paints cells with meshes and shores differently, by mistake: see below |
-| Server movement | `MpStepOnce`, placed blocks as collision boxes, spherical variant | done: every recorded step is equal but two of 3078, in which C++ throws a player up at blocks (`tests/server_movement.rs`) |
+| Server movement | `MpStepOnce`, placed blocks as collision boxes, spherical variant | done: with the faults of C++ switched on 3077 of 3078 recorded steps are equal. Without them 15 differ on purpose, and 223 in which C++ holds somebody are compared by place only (`tests/server_movement.rs`) |
 | Game rules | 30 Hz server tick, spawning, enemy AI, Gromit, melee, crossbow, death, respawn, items, equipment, mounts, chat | done: recorded scenes and duels of the C++ server are replayed byte for byte (`crates/sim`) |
 | Playable blocks | pick up, hold, preview, place, snap, stack, stand on, remove, break | done: with the game rules, whose recorded scenes have blocks. Breaking is off as in C++ and has no recorded scene |
 | Multiplayer | C++ wire protocol, WebSocket server and client, single player as a local server | done: tried live between C++ and Rust in both directions, on level ground, and with a C++ player who walks and fights on the original map (`engine-port/tests/cpp_client_on_map.rs`). Open: reconnecting with the C++ client |
@@ -35,7 +35,9 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 - Blocks are only picked up when the player asks for them (`1` to `9`, or a click). C++ takes blocks that lie on the map by itself as well.
 - With "BREAK BLOCKS" in the menu, `--break-blocks` or `ASCIICKER_DEBUG_BLOCK_BREAK=1` a sword breaks the block ahead with the third hit. C++ takes 0 degrees for east there and would break the block to the right of the player.
 - On a sphere blocks are solid. In C++ everybody walks through them there.
-- Nobody is thrown into the air by blocks. C++ makes speed of the step up onto a block (up to 18 raw heights per frame, a jump has 10), and lets characters climb up the side of a stack through the tops that are covered by the next block. The recordings have that in two steps (`tests/server_movement.rs`, `DEVIATIONS`) and at three ticks of the scene `blocks` (`crates/sim/src/server/testing.rs`, `LAUNCHES`). There the tests go on from the recorded state, so that everything else is still compared.
+- Nobody is thrown into the air by a step onto a block, a mesh or a bump of the ground. C++ makes speed of the step up (up to 20 raw heights per frame, a jump has 10), and lets characters climb up the side of a stack through the tops that are covered by the next block. The recordings have that in 15 steps (`tests/server_movement.rs`, `DEVIATIONS`). Whoever runs up something steep still slides on into the air as in C++, on some rocks more than 200 raw heights.
+- Who pushes for three steps without moving gets away. In C++ the box around a triangle of a mesh, a rounding error on a slope, or a tiny speed upwards can hold somebody for ever, for example at [126.6, 103.3, 160.7] on the original map and beside the street lamps of the campus; there 16 of 60 recorded walks on the original map ended so. Of 1597 walks around meshes of three maps 3 end stuck instead of 370 (`tests/walks_on_maps.rs`), all in gaps that are narrower than a body.
+- `Surroundings::has_faults_of_cpp` switches these faults on, only for comparisons with recordings.
 - NPCs go around blocks that are in their way to a goal behind them. In C++ they push against them for ever. Enemies see up to 52 raw heights up or down instead of 12 if they or the player stand on a block, so that they follow over steps.
 - C++ gives every player one of four fixed skins, which cannot use gear, mounts or weapons. The port keeps that rule for these skins and adds the `adventurer` skin, which can, as the default.
 - C++ bugs are fixed, not copied. NPCs, for example, walk straight to their target. This makes enemies more dangerous than in C++, where they miss a standing player from some directions.
@@ -50,7 +52,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 
 ## The same in both, though it may surprise
 
-- Players can get stuck in the rocks of the original map, for example at [126.6, 103.3, 160.7], where only some directions and some jumps lead out. The C++ server got stuck in 16 of 60 recorded walks of four legs; the port got stuck in the same places.
+- Whoever stands on a cliff of the terrain can sink into it and fall below the ground, for example at [-141.9, 528.2, 415.6] on the original map.
 - Trains are only drawn: players neither collide with them nor ride on them.
 - Numabe starts with a house between the camera and the player. `Q` and `E` turn the camera.
 - The HTML map editor deletes and restores, but does not move or add objects.
