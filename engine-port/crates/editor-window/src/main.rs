@@ -9,7 +9,8 @@ use asciicker_editor::session::Editor;
 use asciicker_editor::window::NoWindow;
 use asciicker_editor_window::app;
 use asciicker_editor_window::desk::Desk;
-use asciicker_engine::commands::{check_assets, install_dir};
+use asciicker_engine::commands::check_assets;
+use asciicker_engine::files::base_path;
 use bevy::app::AppExit;
 
 const USAGE: &str = include_str!("usage.txt");
@@ -65,7 +66,7 @@ fn main() -> ExitCode {
         write_out(USAGE);
         return ExitCode::SUCCESS;
     };
-    let base = install_dir();
+    let base = base_path();
     if options.reads_commands {
         write_out("[MCP] Mode enabled\n");
     }
