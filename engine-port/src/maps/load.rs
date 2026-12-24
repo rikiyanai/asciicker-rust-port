@@ -101,10 +101,9 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         return Ok(loaded);
     };
     while shadows.pending() > 0 {
-        shadows.advance(&loaded.terrain, PATCHES_PER_STEP);
+        shadows.advance(&mut loaded.terrain, PATCHES_PER_STEP);
         progress.step();
     }
-    shadows.apply(&mut loaded.terrain);
     Ok(loaded)
 }
 

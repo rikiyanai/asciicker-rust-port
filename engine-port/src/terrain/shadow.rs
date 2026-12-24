@@ -51,7 +51,6 @@ pub fn update_terrain_dark(
         pass.advance(terrain, PATCHES_PER_STEP);
         on_step();
     }
-    pass.apply(terrain);
 }
 
 /// The shadows of a map, computed in steps.
@@ -61,8 +60,8 @@ pub struct ShadowPass {
     items: Vec<Bbox>,
     dir: [f64; 3],
     patches: Vec<(i32, i32)>,
-    /// Of the first patches.
-    dark: Vec<u64>,
+    /// How many of the patches have their shadows.
+    done: usize,
 }
 
 impl ShadowPass {
@@ -90,20 +89,19 @@ impl ShadowPass {
             sprites: collect_sprites(world, sprites, dir),
             items: items.map(|inst| *inst.bbox()).collect(),
             dir,
-            dark: Vec::with_capacity(patches.len()),
             patches,
+            done: 0,
         }
     }
 
     /// How many patches are not done.
     pub fn pending(&self) -> usize {
-        self.patches.len() - self.dark.len()
+        self.patches.len() - self.done
     }
 
-    /// Do the next patches, on all processors.
-    pub fn advance(&mut self, terrain: &RuntimeTerrain, patches: usize) {
-        let done = self.dark.len();
-        let patches = &self.patches[done..][..patches.min(self.pending())];
+    /// Put the shadows on the next patches, computed on all processors.
+    pub fn advance(&mut self, terrain: &mut RuntimeTerrain, patches: usize) {
+        let patches = &self.patches[self.done..][..patches.min(self.pending())];
         let mut dark = vec![0; patches.len()];
         par_fill_cells(&mut dark, 1, |_, i| {
             let (x, y) = patches[i];
@@ -111,13 +109,12 @@ impl ShadowPass {
                 .get_patch_at(x, y)
                 .map_or(0, |patch| patch_dark(terrain, patch, self))
         });
-        self.dark.extend(dark);
-    }
-
-    /// Put the shadows that are done on the terrain.
-    pub fn apply(&self, terrain: &mut RuntimeTerrain) {
-        let mut dark = self.dark.iter();
-        terrain.for_each_patch_mut(|patch| patch.dark = *dark.next().unwrap_or(&0));
+        for (&(x, y), dark) in patches.iter().zip(dark) {
+            if let Some(patch) = terrain.patch_at_mut(x, y) {
+                patch.dark = dark;
+            }
+        }
+        self.done += patches.len();
     }
 }
 

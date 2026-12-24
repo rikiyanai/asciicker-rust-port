@@ -154,14 +154,13 @@ async fn load_in_steps(
     };
     let mut started = Instant::now();
     while shadows.pending() > 0 {
-        shadows.advance(&loaded.terrain, PATCHES_PER_STEP);
+        shadows.advance(&mut loaded.terrain, PATCHES_PER_STEP);
         progress.step();
         if started.elapsed() > STEP {
             pause().await;
             started = Instant::now();
         }
     }
-    shadows.apply(&mut loaded.terrain);
     Ok(loaded)
 }
 
