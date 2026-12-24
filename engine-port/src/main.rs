@@ -18,6 +18,7 @@ use asciicker_engine::maps::{MapChoice, MapPlugin};
 use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::output::AsciiOutputPlugin;
 use asciicker_engine::render::CpuRasterizerPlugin;
+use asciicker_engine::render::parallel::task_pools;
 use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::screenshot::ScreenshotPlugin;
 use asciicker_engine::script::ScriptPlugin;
@@ -98,7 +99,7 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
             primary_window: Some(primary_window(&options)),
             ..default()
         };
-        app.add_plugins(DefaultPlugins.set(window).set(assets));
+        app.add_plugins(DefaultPlugins.set(window).set(assets).set(task_pools()));
     }
 
     let starts_at_once = options.auto_start;

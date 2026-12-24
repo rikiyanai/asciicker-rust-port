@@ -720,8 +720,8 @@ mod tests {
         // Build a small AkmMesh with 1 triangle.
         // Vertices are placed directly in sample-buffer coordinates via
         // a custom view_tm, so we control exact pixel positions.
-        let mesh = AkmMesh {
-            vertices: vec![
+        let mesh = AkmMesh::new(
+            vec![
                 AkmVertex {
                     x: 0.0,
                     y: 0.0,
@@ -750,12 +750,12 @@ mod tests {
                     alpha: 255,
                 },
             ],
-            faces: vec![AkmFace {
+            vec![AkmFace {
                 indices: [0, 1, 2],
                 freestyle: false,
             }],
-            edges: vec![],
-        };
+            vec![],
+        );
 
         // Create a MeshRegistry with the mesh loaded under key "test_mesh"
         let mut loaded = HashMap::new();

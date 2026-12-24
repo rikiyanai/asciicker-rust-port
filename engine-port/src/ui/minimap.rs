@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::cells::{UiCells, color::BLACK};
 use super::data::{ActorKind, LocalVitals, MapMarker, MapMarkers, RemoteActor, RemoteActors};
 use super::{UiSet, UiState};
-use crate::asset_loader::akm_mesh::{AkmFace, AkmMesh, AkmVertex};
+use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex, FACES_PER_GROUP};
 use crate::asset_loader::constants::VISUAL_CELLS;
 use crate::render::WaterConfig;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
@@ -20,7 +20,7 @@ use crate::render::simd::vectorized;
 use crate::render::spherical::Planet;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
-use crate::world::instance::{Bbox, RuntimeInstance};
+use crate::world::instance::RuntimeInstance;
 
 const WIDTH: i32 = 32;
 const HEIGHT: i32 = 16;
@@ -199,7 +199,10 @@ impl Minimap<'_> {
             if is_outside || !instance.is_visible() {
                 continue;
             }
-            let bounds = self.planet.is_none().then(|| self.cells_inside(bbox));
+            let bounds = self.planet.is_none().then(|| {
+                let [x0, x1, y0, y1, ..] = *bbox;
+                cells_inside([[x0, x1], [y0, y1]], self.local.pos)
+            });
             if bounds.as_ref().is_some_and(|b| count(b) < MIN_FOOTPRINT) {
                 continue;
             }
@@ -236,31 +239,19 @@ impl Minimap<'_> {
         occupied
     }
 
-    /// The cells with their middle inside of bounds on a flat map, or slightly beside them.
-    fn cells_inside(&self, bbox: &Bbox) -> Area {
-        let range = |axis: usize, size: i32| {
-            let [first, last] = [bbox[2 * axis], bbox[2 * axis + 1]].map(|side| {
-                let way = side - self.local.pos[axis] as f64;
-                way / SCALE as f64 + CENTER[axis] as f64 - 0.5
-            });
-            let first = (first - 1e-3).ceil().max(0.0) as i32;
-            let last = (last + 1e-3).floor().min((size - 1) as f64) as i32;
-            first..last + 1
-        };
-        [range(0, WIDTH), range(1, HEIGHT)]
-    }
-
     /// Mark the cells whose middle is below a mesh.
     fn footprint(&self, mesh: &AkmMesh, tm: &[f64; 16], covered: &mut Cells) {
-        let mut corners = Vec::with_capacity(mesh.vertices.len());
-        match self.planet {
-            None => place_flat(&mesh.vertices, tm, self.local.pos, &mut corners),
-            Some(planet) => corners.extend(mesh.vertices.iter().map(|v| {
-                let way = planet.way_to(transform(tm, v).map(|v| v as f32));
-                to_cells(way.map(f64::from))
-            })),
+        let Some(planet) = self.planet else {
+            return cover_flat(mesh, tm, self.local.pos, covered);
+        };
+        let place = |v: &AkmVertex| {
+            let way = planet.way_to(transform(tm, v).map(|v| v as f32));
+            to_cells(way.map(f64::from))
+        };
+        let corners: Vec<_> = mesh.vertices.iter().map(place).collect();
+        for face in &mesh.faces {
+            cover(face.indices.map(|i| corners[i as usize]), covered);
         }
-        cover(&mesh.faces, &corners, covered);
     }
 
     /// Cell of a position, if it is on the map.
@@ -364,47 +355,69 @@ fn to_cells(way: [f64; 2]) -> [f64; 2] {
     [0, 1].map(|axis| way[axis] / SCALE as f64 + CENTER[axis] as f64 - 0.5)
 }
 
-vectorized! {
-    fn place_flat(
-        vertices: &[AkmVertex],
-        tm: &[f64; 16],
-        player: [f32; 3],
-        corners: &mut Vec<[f64; 2]>,
-    ) {
-        corners.extend(vertices.iter().map(|v| {
-            let world = transform(tm, v);
-            to_cells([0, 1].map(|axis| world[axis] - player[axis] as f64))
-        }));
-    }
+/// The cells of a flat map with their middle inside of world bounds, or slightly beside them.
+#[inline(always)]
+fn cells_inside(bounds: [[f64; 2]; 2], player: [f32; 3]) -> Area {
+    let range = |axis: usize, size: i32| {
+        let [first, last] = bounds[axis]
+            .map(|side| (side - player[axis] as f64) / SCALE as f64 + CENTER[axis] as f64 - 0.5);
+        let first = (first - 1e-3).ceil().max(0.0) as i32;
+        let last = (last + 1e-3).floor().min((size - 1) as f64) as i32;
+        first..last + 1
+    };
+    [range(0, WIDTH), range(1, HEIGHT)]
 }
 
 vectorized! {
-    /// Mark the cells whose middle is in one of the triangles.
-    fn cover(faces: &[AkmFace], corners: &[[f64; 2]], covered: &mut Cells) {
-        for face in faces {
-            let corners = face.indices.map(|i| corners[i as usize]);
-            // Few of the triangles contain the middle of a cell.
-            let range = |axis: usize, size: i32| {
-                let [a, b, c] = corners.map(|corner| corner[axis]);
-                let first = a.min(b).min(c).ceil().max(0.0) as i32;
-                let last = a.max(b).max(c).floor().min((size - 1) as f64) as i32;
-                first..last + 1
-            };
-            let columns = range(0, WIDTH);
-            if columns.is_empty() {
+    /// [`Minimap::footprint`] on a flat map.
+    fn cover_flat(mesh: &AkmMesh, tm: &[f64; 16], player: [f32; 3], covered: &mut Cells) {
+        for (faces, group) in mesh.faces.chunks(FACES_PER_GROUP).zip(&mesh.groups) {
+            let bounds = [0, 1].map(|axis| {
+                let mut sum = [tm[12 + axis]; 2];
+                for (i, sides) in group.bounds.iter().enumerate() {
+                    let [a, b] = sides.map(|side| tm[4 * i + axis] * side as f64);
+                    sum = [sum[0] + a.min(b), sum[1] + a.max(b)];
+                }
+                sum
+            });
+            if count(&cells_inside(bounds, player)) == 0 {
                 continue;
             }
-            for y in range(1, HEIGHT) {
-                for x in columns.clone() {
-                    if is_in_triangle([x as f64, y as f64], corners) {
-                        covered[index([x, y])] = true;
-                    }
-                }
+            for face in faces {
+                let corners = face.indices.map(|i| {
+                    let world = transform(tm, &mesh.vertices[i as usize]);
+                    to_cells([0, 1].map(|axis| world[axis] - player[axis] as f64))
+                });
+                cover(corners, covered);
             }
         }
     }
 }
 
+/// Mark the cells whose middle is in a triangle.
+#[inline(always)]
+fn cover(corners: [[f64; 2]; 3], covered: &mut Cells) {
+    // Few of the triangles contain the middle of a cell.
+    let range = |axis: usize, size: i32| {
+        let [a, b, c] = corners.map(|corner| corner[axis]);
+        let first = a.min(b).min(c).ceil().max(0.0) as i32;
+        let last = a.max(b).max(c).floor().min((size - 1) as f64) as i32;
+        first..last + 1
+    };
+    let columns = range(0, WIDTH);
+    if columns.is_empty() {
+        return;
+    }
+    for y in range(1, HEIGHT) {
+        for x in columns.clone() {
+            if is_in_triangle([x as f64, y as f64], corners) {
+                covered[index([x, y])] = true;
+            }
+        }
+    }
+}
+
+#[inline(always)]
 fn count([columns, rows]: &Area) -> usize {
     columns.len() * rows.len()
 }

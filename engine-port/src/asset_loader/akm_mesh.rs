@@ -7,6 +7,8 @@
 //! - Negative vertex count marks a face as freestyle (visible from both sides)
 //! - Two-vertex faces are parsed as edges
 
+use std::ops::Range;
+
 use super::error::AssetError;
 
 /// A single vertex in an AKM mesh.
@@ -42,6 +44,48 @@ pub struct AkmMesh {
     pub vertices: Vec<AkmVertex>,
     pub faces: Vec<AkmFace>,
     pub edges: Vec<AkmEdge>,
+    /// Every `FACES_PER_GROUP` faces, in order.
+    pub groups: Vec<FaceGroup>,
+}
+
+/// How many faces a [`FaceGroup`] has, except for the last one.
+pub const FACES_PER_GROUP: usize = 32;
+
+/// Faces that follow each other, and what is around them.
+#[derive(Debug, Clone)]
+pub struct FaceGroup {
+    /// Bounds of the vertices, `[min, max]` of every axis.
+    pub bounds: [[f32; 2]; 3],
+    /// The vertices that the faces use are in this range.
+    pub vertices: Range<usize>,
+}
+
+impl AkmMesh {
+    pub fn new(vertices: Vec<AkmVertex>, faces: Vec<AkmFace>, edges: Vec<AkmEdge>) -> Self {
+        let group = |faces: &[AkmFace]| {
+            let used = faces.iter().flat_map(|face| face.indices);
+            let used = used.map(|i| i as usize).filter(|&i| i < vertices.len());
+            let first = used.clone().min().unwrap_or(0);
+            let end = used.clone().max().map_or(0, |last| last + 1);
+            let mut bounds = [[f32::INFINITY, f32::NEG_INFINITY]; 3];
+            for vertex in used.map(|i| &vertices[i]) {
+                for (bounds, at) in bounds.iter_mut().zip([vertex.x, vertex.y, vertex.z]) {
+                    *bounds = [bounds[0].min(at), bounds[1].max(at)];
+                }
+            }
+            FaceGroup {
+                bounds,
+                vertices: first..end,
+            }
+        };
+        let groups = faces.chunks(FACES_PER_GROUP).map(group).collect();
+        Self {
+            vertices,
+            faces,
+            edges,
+            groups,
+        }
+    }
 }
 
 /// Property type codes for the flexible vertex property mapper.
@@ -258,11 +302,7 @@ pub fn parse_akm(text: &str) -> Result<AkmMesh, AssetError> {
         }
     }
 
-    Ok(AkmMesh {
-        vertices,
-        faces,
-        edges,
-    })
+    Ok(AkmMesh::new(vertices, faces, edges))
 }
 
 #[cfg(test)]
@@ -303,6 +343,36 @@ mod tests {
         );
         let v = &mesh.vertices[0];
         assert_eq!([v.r, v.g, v.b, v.alpha], [255; 4], "no color means white");
+    }
+
+    #[test]
+    fn groups_enclose_their_faces() {
+        let vertex = |i: u32| AkmVertex {
+            x: i as f32,
+            y: -(i as f32),
+            z: 1.0,
+            r: 0,
+            g: 0,
+            b: 0,
+            alpha: 255,
+        };
+        let count = FACES_PER_GROUP as u32;
+        let faces = (0..count + 1).map(|i| AkmFace {
+            indices: [i, i + 1, i + 2],
+            freestyle: false,
+        });
+        let mesh = AkmMesh::new(
+            (0..count + 3).map(vertex).collect(),
+            faces.collect(),
+            vec![],
+        );
+        let last = count as f32 + 1.0;
+        let [first, second] = &mesh.groups[..] else {
+            panic!("{} groups", mesh.groups.len());
+        };
+        assert_eq!(first.bounds, [[0.0, last], [-last, 0.0], [1.0, 1.0]]);
+        assert_eq!(first.vertices, 0..count as usize + 2);
+        assert_eq!(second.vertices, count as usize..count as usize + 3);
     }
 
     #[test]
