@@ -154,7 +154,7 @@ impl Scene {
         self.draw_map(bench, size, cell);
         let mut cells = self.cells();
         self.adjust(bench, &mut cells);
-        self.shade(&Shading::new(bench, cell), &mut cells, size[0] as usize);
+        self.shade(&Shading::new(bench), &mut cells, size[0] as usize);
         cells
     }
 
@@ -172,7 +172,7 @@ impl Scene {
         self.draw_map(bench, size, cell);
         let mut cells = self.cells();
         self.adjust(bench, &mut cells);
-        self.shade(&Shading::new(bench, cell), &mut cells, size[0] as usize);
+        self.shade(&Shading::new(bench), &mut cells, size[0] as usize);
         bench.hover = hover;
         bench.editor.grid = grid;
         cells
@@ -188,8 +188,8 @@ impl Scene {
             pos: editor.view.pos,
             yaw: editor.view.yaw,
             perspective: true,
-            // C++ has (1, 1, 1) here, divided by its squared length.
-            light_dir: [1.0 / 3.0; 3],
+            // Brighter than in the game, whose light has a length of 1.
+            light_dir: [1.0; 3],
             light_ambient: 1.0,
             ..default()
         };
@@ -654,12 +654,11 @@ impl Scene {
         let mut known = HashMap::new();
         for cell in cells {
             if let Some(palette) = palette.filter(|_| bench.display.palettized) {
-                let mut nearest = |color| {
-                    let nearest = known.entry(color);
-                    *nearest.or_insert_with(|| materials::nearest(&palette.colors, color))
-                };
-                cell.fg = nearest(cell.fg);
-                cell.bg = cell.bg.map(nearest);
+                for color in std::iter::once(&mut cell.fg).chain(&mut cell.bg) {
+                    let nearest = known.entry(*color);
+                    *color = *nearest
+                        .or_insert_with_key(|&color| materials::nearest(&palette.colors, color));
+                }
             }
             if bench.display.inverted
                 && let Some(bg) = cell.bg
@@ -711,9 +710,21 @@ fn place(
         .iter()
         .fold(0.0, |rise: f64, h| rise.max((h - height).abs()));
     let m = &camera.inv_tm;
-    let [sx, sy] = [x, y].map(|v| f64::from(v) + 0.5);
-    let at = [0, 1]
-        .map(|i| (m[i] * sx + m[4 + i] * sy + m[8 + i] * height + m[12 + i]) / HEIGHT_CELLS as f64);
+    let ground = |[x, y]: [f64; 2], z: f64| {
+        [0, 1].map(|i| (m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i]) / HEIGHT_CELLS as f64)
+    };
+    let [x, y] = [x, y].map(f64::from);
+    let at = ground([x + 1.0, y + 1.0], height);
+    let [p, q, r, s] = [
+        ([0.5, 0.5], 0),
+        ([1.5, 0.5], 1),
+        ([0.5, 1.5], 2),
+        ([1.5, 1.5], 3),
+    ]
+    .map(|([u, v], corner)| ground([x + u, y + v], heights[corner]));
+    // From sample to sample it is half a cell, twice.
+    let right = [0, 1].map(|i| q[i] - p[i] + s[i] - r[i]);
+    let up = [0, 1].map(|i| r[i] - p[i] + s[i] - q[i]);
     // Sprites are not marked in the samples, but they are above the ground.
     let ground = terrain.interpolate_height(at[0], at[1])? * f64::from(HEIGHT_SCALE);
     if height - ground > 4.0 * rise + 24.0 {
@@ -721,6 +732,7 @@ fn place(
     }
     Some(Place {
         at: [at[0], at[1], height],
+        next: [right, up],
         rise: 2.0 * rise,
         elevated: corners.iter().any(|sample| sample.visual & ELEVATED != 0),
     })
@@ -747,12 +759,12 @@ fn camera(view: &View, size: [i32; 2], cell: [i32; 2]) -> GameCamera {
     let cells = HEIGHT_CELLS as f64;
     let mut tm = [0.0; 16];
     for (axis, count) in size.into_iter().enumerate() {
-        // Two samples for a cell, and two more at the border.
+        // Two samples for a cell, after two at the border.
         let half = f64::from(count);
         tm[axis] = from[axis] * half / cells;
         tm[4 + axis] = from[4 + axis] * half / cells;
         tm[8 + axis] = from[8 + axis] * half;
-        tm[12 + axis] = (from[12 + axis] + 1.0) * half + 1.5;
+        tm[12 + axis] = (from[12 + axis] + 1.0) * half + 2.0;
     }
     tm[10] = 1.0;
     tm[15] = 1.0;

@@ -25,8 +25,6 @@ const MOST_FACES: usize = 4000;
 pub struct Shading<'a> {
     hover: &'a Hover,
     grid: f32,
-    /// Units of the ground in a cell of the screen.
-    step: [f64; 2],
     /// Terrain below this height is tinted, half as much if it is only a proposal.
     height: f64,
     strength: f32,
@@ -36,9 +34,28 @@ pub struct Shading<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Place {
     pub at: [f64; 3],
+    /// How far the ground goes on in the next cell to the right and in the next one above.
+    pub next: [[f64; 2]; 2],
     /// How much higher or lower the neighbors are.
     pub rise: f64,
     pub elevated: bool,
+}
+
+impl Place {
+    /// How much something changes from cell to cell, across the screen or upwards, whichever
+    /// is more.
+    fn step(&self, change: impl Fn([f64; 2]) -> f64) -> f64 {
+        let [right, up] = self.next.map(|by| change(by).abs());
+        right.max(up)
+    }
+}
+
+/// Whether a line belongs to the cell whose middle is so far from it, of all cells in the
+/// direction in which they are `step` apart. The middle between two cells goes to one of them,
+/// also if it is not hit exactly.
+fn is_on_line(from_line: f64, step: f64) -> bool {
+    const BIAS: f64 = 1e-6;
+    (-0.5..0.5).contains(&(from_line / step + BIAS))
 }
 
 type Color = [f32; 3];
@@ -48,15 +65,12 @@ fn mix(from: Color, to: Color, part: f32) -> Color {
 }
 
 impl<'a> Shading<'a> {
-    /// `cell` is the size of a cell in pixels.
-    pub fn new(bench: &'a Workbench, cell: [i32; 2]) -> Self {
+    pub fn new(bench: &'a Workbench) -> Self {
         let editor = &bench.editor;
-        let zoom = f64::from(editor.view.zoom);
         let hover = &bench.hover;
         Self {
             hover,
             grid: editor.grid,
-            step: cell.map(|size| f64::from(size) / zoom),
             height: hover.height.unwrap_or(editor.probe_height).into(),
             strength: if hover.height.is_some() { 0.5 } else { 1.0 },
         }
@@ -74,7 +88,7 @@ impl<'a> Shading<'a> {
         if self.height > 0.0 && above.abs() < place.rise.max(1.0) * 0.5 {
             color = color.map(|v| v * (1.0 - 0.5 * self.strength));
         }
-        let line = self.line(place.at) * self.grid;
+        let line = self.line(place) * self.grid;
         let grid = if place.elevated {
             [0.0, 1.0, 1.0]
         } else {
@@ -82,42 +96,39 @@ impl<'a> Shading<'a> {
         };
         color = mix(color, grid, line);
         if let Some(circle) = &self.hover.circle {
-            color = self.brush(circle, place.at, color);
+            color = self.brush(circle, place, color);
         }
         color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
 
     /// How much of the grid is in the cell. Its lines vanish when they come too close.
-    fn line(&self, at: [f64; 3]) -> f32 {
-        let step = self.step[0].max(self.step[1]);
+    fn line(&self, place: &Place) -> f32 {
         let spacings = [
             1.0,
             (VISUAL_CELLS / HEIGHT_CELLS) as f64,
             VISUAL_CELLS as f64,
         ];
         let mut strongest: f32 = 0.0;
-        for spacing in spacings {
-            let density = step / spacing;
-            if density >= 0.25 {
-                continue;
-            }
-            let near = at[..2].iter().any(|v| {
-                let from_line = (v / spacing + 0.5).rem_euclid(1.0) - 0.5;
-                from_line.abs() < density * 0.5
-            });
-            if near {
-                let strength = (-(density * 4.0).log2()).clamp(0.0, 1.0);
-                strongest = strongest.max(0.6 * strength as f32);
+        for axis in 0..2 {
+            let step = place.step(|by| by[axis]);
+            for spacing in spacings {
+                let density = step / spacing;
+                let from_line =
+                    (place.at[axis] + 0.5 * spacing).rem_euclid(spacing) - 0.5 * spacing;
+                if density < 0.25 && is_on_line(from_line, step) {
+                    let strength = (-(density * 4.0).log2()).clamp(0.0, 1.0);
+                    strongest = strongest.max(0.6 * strength as f32);
+                }
             }
         }
         strongest
     }
 
-    fn brush(&self, circle: &Circle, at: [f64; 3], color: Color) -> Color {
-        let away = [at[0] - circle.at[0], at[1] - circle.at[1]];
-        let away = (away[0] * away[0] + away[1] * away[1]).sqrt();
+    fn brush(&self, circle: &Circle, place: &Place, color: Color) -> Color {
+        let [x, y] = [0, 1].map(|i| place.at[i] - circle.at[i]);
+        let away = x.hypot(y);
         let radius = f64::from(circle.radius);
-        let on_edge = (away - radius).abs() < self.step[0].max(self.step[1]) * 0.5;
+        let on_edge = is_on_line(away - radius, place.step(|[u, v]| (u * x + v * y) / away));
         let inside = (1.0 - away / radius).max(0.0) as f32;
         let ([r, g, b], edge) = match circle.kind {
             CircleKind::Paint => (color, 0.5),

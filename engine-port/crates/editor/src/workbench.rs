@@ -73,6 +73,17 @@ pub struct GamePanel {
     drag: Option<[i32; 2]>,
 }
 
+impl GamePanel {
+    /// Its first frame has nothing to show.
+    pub fn new(place: Rect) -> Self {
+        Self {
+            place,
+            focused: true,
+            ..Self::default()
+        }
+    }
+}
+
 /// What a question is about.
 #[derive(Debug, Clone, Copy)]
 pub enum Confirmed {
