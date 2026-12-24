@@ -1,7 +1,7 @@
 // Draws maps with the CP437 renderer, for tests/map_parity.rs. Built by
 // record_map_frames.sh, once with each of the two engines.
 //
-// Usage: record VIEWS OUT_DIR (from the root of the runtime's repository)
+// Usage: record VIEWS TRAINS OUT_DIR (from the root of the runtime's repository)
 //
 // Writes OUT_DIR/<view>.cells with glyph, foreground and background of every cell of a
 // view, <view>.glyphs with cell and id of every glyph outside of code page 437 (only the
@@ -9,9 +9,16 @@
 //
 // The glyph profiles of the maps name an older version of the glyph manifest, so the engines
 // refuse to load these maps. The recorder corrects the hash in a copy of the profile; the
-// output marks these maps with "outdated". Nothing else is changed.
+// output marks these maps with "outdated".
+//
+// The shadows of the town of Numabe take the engines hours. A view with a number of patches
+// has only the shadows of the patches up to there around it; <view>.shadows has these: x and
+// y (int32) and the bits (uint64) of each. A view with a time of the timetable shows the cars
+// that TRAINS (made by record_trains.sh) has for it. Nothing else is changed.
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -42,6 +49,7 @@ static const uint64_t START_US = 1000000;
 static const float WATER_LEVEL = 55;
 static const int WIDTH = 240, HEIGHT = 135;
 static std::string scratch;
+static PatchIndex* patches;
 
 [[noreturn]] static void fail(const std::string& message)
 {
@@ -84,8 +92,10 @@ static bool load_glyphs(const std::string& map, int* count)
 }
 
 // What LoadGame (mainmenu.cpp) does.
-static void load_map(const std::string& path)
+static void load_map(const std::string& path, bool shade)
 {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point start = Clock::now();
     // A map can have a folder with its own meshes.
     const std::string meshes = std::filesystem::absolute(path).parent_path().string() + "/meshes";
     const std::string variable = "ASCIICKER_ACTIVE_MESH_ROOT=";
@@ -95,7 +105,8 @@ static void load_map(const std::string& path)
     if (terrain) DeleteTerrain(terrain);
     FILE* file = fopen(path.c_str(), "rb");
     if (!file) fail("cannot read " + path);
-    terrain = LoadTerrain(file);
+    if (patches) FreePatchIndex(patches);
+    terrain = LoadTerrain(file, &patches);
     if (!terrain) fail("no terrain in " + path);
     for (Material& m : mat)
     {
@@ -132,8 +143,10 @@ static void load_map(const std::string& path)
         if (!UpdateMesh(mesh, mesh_path)) fail(std::string("cannot load mesh ") + mesh_path);
     }
     RebuildWorld(world, true);
+    const std::chrono::duration<double> seconds = Clock::now() - start;
+    fprintf(stderr, "%s: loaded in %.2f s without shadows\n", path.c_str(), seconds.count());
     float light[4] = { 1, 0, 1, .5f };
-    UpdateTerrainDark(terrain, world, light, false);
+    if (shade) UpdateTerrainDark(terrain, world, light, false);
 
     printf("map %s glyphs %d%s\n", path.c_str(), glyphs, outdated ? " outdated" : "");
     QueryWorldItems(world, [](Inst*, Item* item, const float pos[3], float, int story_id, void*) {
@@ -149,9 +162,53 @@ static float ground_at(float x, float y)
     return (float)hit[2];
 }
 
+static void shade_around(float x, float y, int distance, const std::string& path)
+{
+    std::ofstream out(path, std::ios::binary);
+    const int middle[2] = { (int)floorf(x / VISUAL_CELLS), (int)floorf(y / VISUAL_CELLS) };
+    float light[4] = { 1, 0, 1, .5f };
+    for (int i = 0; i < GetTerrainPatches(terrain); i++)
+    {
+        PatchIndex& p = patches[i];
+        if (std::max(abs(p.x - middle[0]), abs(p.y - middle[1])) > distance) continue;
+        UpdateTerrainDark(terrain, &p, world, light, false);
+        const uint64_t dark = GetTerrainDark(p.patch);
+        out.write((const char*)&p.x, 4).write((const char*)&p.y, 4).write((const char*)&dark, 8);
+    }
+    if (!out) fail("cannot write " + path);
+}
+
+// Like the trains of numabe/engine/classic_train.cpp.
+static std::vector<Inst*> add_trains(const std::string& path, float clock)
+{
+    static const char* cars[] = { "7100_mc", "7200_m", "7300_tc" };
+    std::vector<Inst*> added;
+    std::ifstream trains(path);
+    for (std::string line; std::getline(trains, line);)
+    {
+        if (line[0] == '#') continue;
+        std::istringstream row(line);
+        float seconds;
+        int route, car;
+        double tm[16] = {};
+        row >> seconds >> route >> car;
+        for (int i = 0; i < 16; i++)
+            if (i % 4 != 3) row >> tm[i];
+        tm[15] = 1;
+        if (!row) fail("bad place of a train: " + line);
+        if (seconds != clock) continue;
+        const std::string name = std::string("tokyu_7000_") + cars[car] + ".akm";
+        Mesh* mesh = LoadMesh(world, ("numabe/assets/meshes/tokyu/" + name).c_str(), name.c_str());
+        if (!mesh) fail("cannot load mesh " + name);
+        added.push_back(CreateInst(mesh, INST_VISIBLE, tm, "", -1));
+    }
+    if (added.empty()) fail("no trains at that time");
+    return added;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc != 3) fail("usage: record VIEWS OUT_DIR");
+    if (argc != 4) fail("usage: record VIEWS TRAINS OUT_DIR");
     for (const auto& file : std::filesystem::directory_iterator("assets/sprites"))
         if (file.path().extension() == ".xp")
         {
@@ -159,7 +216,7 @@ int main(int argc, char** argv)
             LoadSprite(("assets/sprites/" + name).c_str(), name.c_str());
         }
 
-    scratch = argv[2];
+    scratch = argv[3];
     std::ifstream views(argv[1]);
     if (!views) fail(std::string("cannot read ") + argv[1]);
     std::string loaded;
@@ -169,11 +226,15 @@ int main(int argc, char** argv)
         std::istringstream row(line);
         std::string name, map;
         float x, y, yaw;
-        int perspective, last_frame;
+        int perspective, last_frame, distance;
         row >> name >> map >> x >> y >> yaw >> perspective >> last_frame;
         if (!row) fail("bad view: " + line);
-        if (map != loaded) load_map(map);
+        const bool shade = !(row >> distance);
+        if (map != loaded) load_map(map, shade);
         loaded = map;
+        if (!shade) shade_around(x, y, distance, scratch + "/" + name + ".shadows");
+        std::vector<Inst*> trains;
+        if (float clock; row >> clock) trains = add_trains(argv[2], clock);
 
         float pos[3] = { x, y, ground_at(x, y) }, light[4] = { .5f, 0, .5f, .5f };
         int shift[2] = { 0, 0 };
@@ -190,6 +251,7 @@ int main(int argc, char** argv)
                    cells.data(), nullptr, shift, perspective != 0, nullptr, nullptr);
         }
         DeleteRenderer(renderer);
+        for (Inst* car : trains) DeleteInst(car);
         std::ofstream out(scratch + "/" + name + ".cells", std::ios::binary);
         if (!out) fail("cannot write " + name);
         for (const AnsiCell& cell : cells) out.put(cell.gl).put(cell.fg).put(cell.bk);

@@ -77,6 +77,7 @@ pub fn load_map(map: Option<&str>) -> World {
     world.insert_resource(loaded.world);
     world.insert_resource(RuntimeMaterials(loaded.materials));
     world.insert_resource(loaded.meshes);
+    world.insert_resource(loaded.trains);
     world.insert_resource(sprites);
     world.insert_resource(WaterConfig {
         water_z: WATER_Z,

@@ -199,6 +199,23 @@ impl Trains {
         }
         cars
     }
+
+    /// Put the cars in the world where they are `clock` seconds after the start of the timetable.
+    pub fn place(&self, clock: f64, meshes: &MeshRegistry, world: &mut RuntimeWorld) {
+        let cars = self.cars_at(clock).into_iter();
+        let cars = cars.filter_map(|(mesh_id, tm)| {
+            let mut car = RuntimeInstance::Mesh {
+                mesh_id: mesh_id.to_string(),
+                inst_name: String::new(),
+                tm,
+                bbox: [0.0; 6],
+                flags: INST_VISIBLE,
+            };
+            car.fit_bbox(meshes.loaded.get(mesh_id)?);
+            Some(car)
+        });
+        world.trains = cars.collect();
+    }
 }
 
 fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> std::io::Result<T> {
@@ -487,18 +504,6 @@ pub(super) fn move_trains(
 ) {
     let started = *trains.started.get_or_insert(time.elapsed());
     let clock = (time.elapsed() - started).as_secs_f64() + trains.time_offset;
-    let cars = trains.cars_at(clock).into_iter();
-    let cars = cars.filter_map(|(mesh_id, tm)| {
-        let mut car = RuntimeInstance::Mesh {
-            mesh_id: mesh_id.to_string(),
-            inst_name: String::new(),
-            tm,
-            bbox: [0.0; 6],
-            flags: INST_VISIBLE,
-        };
-        car.fit_bbox(meshes.loaded.get(mesh_id)?);
-        Some(car)
-    });
     // Whoever waits for a change of the world waits for a new map.
-    world.bypass_change_detection().trains = cars.collect();
+    trains.place(clock, &meshes, world.bypass_change_detection());
 }
