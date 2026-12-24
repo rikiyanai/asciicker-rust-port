@@ -30,7 +30,7 @@ The bindings are those of the Classic CP437 runtime, except that `R` attacks ins
 | `B` `I` | inventory |
 | `U` | use the selected item |
 | `0` `Y` | drop the selected item |
-| `P` | place the held or selected item. Steps rise away from the player |
+| `P` | place the held block; with the inventory open, take the selected one into the hand first. Steps rise away from the player |
 | `[` `]` | place it lower or higher, on servers that allow to fly |
 | `K` | next skin |
 | `M` | minimap |

@@ -61,9 +61,10 @@ pub(super) fn send(
                     client.drop_item(item);
                 }
             }
+            // Only what is held can be placed.
             Action::PlaceFocused => {
-                if let Some(item) = focused(client) {
-                    client.place_item(item, running.lift);
+                if let Some(item) = focused(client).filter(|item| is_block(client, *item)) {
+                    client.use_item(item);
                 }
             }
             Action::PlaceHeld => {
@@ -92,6 +93,14 @@ pub(super) fn send(
         jump,
         fly: intent.fly,
     });
+}
+
+fn is_block(client: &ClientSession, item_id: u16) -> bool {
+    client
+        .owned_items()
+        .find(|item| item.item_id == item_id)
+        .and_then(|item| catalog::item(item.definition))
+        .is_some_and(|kind| kind.block.is_some())
 }
 
 /// The block in the hand of the player.

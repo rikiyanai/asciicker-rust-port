@@ -1,0 +1,3 @@
+# Bash and the tests read these as they are.
+*.sh text eol=lf
+*.txt text eol=lf

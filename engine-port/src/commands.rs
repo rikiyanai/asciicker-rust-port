@@ -27,6 +27,10 @@ fn runtime_dir() -> Result<PathBuf, String> {
     ))
 }
 
+pub fn has_town() -> bool {
+    runtime_dir().is_ok()
+}
+
 /// Start on the Numabe town with its meshes and trains.
 pub fn choose_numabe(options: &mut LaunchOptions) -> Result<(), String> {
     let town = runtime_dir()?.join(TOWN);

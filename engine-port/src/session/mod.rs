@@ -6,7 +6,7 @@
 mod control;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hosting;
-mod rules;
+pub mod rules;
 mod view;
 
 use std::sync::Arc;

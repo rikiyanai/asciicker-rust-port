@@ -27,7 +27,7 @@ use asciicker_engine::render::CpuRasterizerPlugin;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::PipelineTiming;
 use asciicker_engine::session::SessionPlugin;
-use asciicker_engine::session::hosting::Rules;
+use asciicker_engine::session::rules::Rules;
 use asciicker_engine::settings::SettingsPlugin;
 use asciicker_engine::terminal::HeadlessPlugins;
 use asciicker_engine::terrain::TerrainPlugin;

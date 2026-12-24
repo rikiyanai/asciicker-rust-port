@@ -556,7 +556,7 @@ fn a_block_is_placed_and_carries_the_player() {
     );
     player.begin();
     player.walk_to([0.0, 10.0], 5.0);
-    hold_the_block(&mut player);
+    hold_the_block(&mut player, (KeyCode::KeyU, "u"));
     let place = player.get::<HeldPreview>().0.expect("a preview").pos;
     player.tap(KeyCode::KeyP, "p");
     player.wait("see the block", 2, |player| {
@@ -589,8 +589,8 @@ fn a_block_is_placed_and_carries_the_player() {
     assert!(player.get::<WorldItems>().0[0].is_placed);
 }
 
-/// Takes the block nearby in hand.
-fn hold_the_block(player: &mut Player) {
+/// Takes the block nearby in hand. Both `U` and `P` do that.
+fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
     // Only what has a picture is in the strip with the numbers.
     let sprites = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sprites");
     for sprite in ["legacy-yy-block-angles", "yy-steps-angles"] {
@@ -609,7 +609,7 @@ fn hold_the_block(player: &mut Player) {
     let row = owned.position(|item| item.label.contains("yy")).unwrap();
     player.tap(KeyCode::KeyI, "i");
     (0..row).for_each(|_| player.tap(KeyCode::ArrowDown, ""));
-    player.tap(KeyCode::KeyU, "u");
+    player.tap(key, text);
     player.tap(KeyCode::KeyI, "i");
     player.play(5);
     assert!(player.owns("yy", true));
@@ -640,7 +640,7 @@ fn steps_rise_ahead_of_the_player_and_break_if_that_is_chosen() {
     let mut player = Player::new(Session::Single, map);
     player.begin();
     player.walk_to([0.0, 10.0], 5.0);
-    hold_the_block(&mut player);
+    hold_the_block(&mut player, (KeyCode::KeyP, "p"));
     player.face([100.0, player.pos()[1]]);
     player.hold(KeyCode::KeyW);
     player.play(3);
@@ -703,7 +703,7 @@ fn blocks_can_be_placed_on_the_dead() {
     let mut player = Player::new(Session::Single, map);
     let body = fight(&mut player, true, |_, _| ()).expect("the player wins");
     player.walk_to([0.0, 6.0], 1.0);
-    hold_the_block(&mut player);
+    hold_the_block(&mut player, (KeyCode::KeyU, "u"));
     // The companion may stand on one side.
     let is_over_the_body = [[0.0, -12.0], [12.0, 0.0], [0.0, 12.0], [-12.0, 0.0]].map(|[x, y]| {
         player.walk_to([body[0] + x, body[1] + y], 2.0);

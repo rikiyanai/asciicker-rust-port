@@ -48,6 +48,7 @@ pub enum Command {
     BreakBlocks,
     GamepadScreen,
     MapEditor,
+    TownEditor,
     ContractViewer,
     SpriteEditor,
     AssetGenerator,
@@ -119,6 +120,7 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
     if !IN_BROWSER {
         let tools = vec![
             action("MAP EDITOR", Command::MapEditor),
+            action("TOWN EDITOR", Command::TownEditor),
             action("CONTRACT VIEWER", Command::ContractViewer),
             action("XP SPRITE EDITOR", Command::SpriteEditor),
             action("ASSET GENERATOR", Command::AssetGenerator),
