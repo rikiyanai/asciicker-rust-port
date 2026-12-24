@@ -299,7 +299,7 @@ impl SphereView {
         for (i, &point) in points.iter().enumerate() {
             let [right, up, forward, near] =
                 [self.right, self.up, self.forward, self.eye].map(|axis| dot4(point, axis));
-            let arc = angles::acos(near.max(-1.0).min(1.0));
+            let arc = angles::acos(near.clamp(-1.0, 1.0));
             let length = (right * right + up * up + forward * forward).sqrt();
             let is_ahead = forward > 0.0;
             let way = if is_ahead { arc } else { 2.0 * PI - arc };
@@ -410,7 +410,7 @@ impl SphereView {
         let here = self.eye[3];
         let highest = (here * here + up * up).sqrt();
         let peak = angles::atan2(up, here);
-        let to_level = angles::acos((level / highest).max(-1.0).min(1.0));
+        let to_level = angles::acos((level / highest).clamp(-1.0, 1.0));
         let turned = |arc: f64| if arc < 0.0 { arc + 2.0 * PI } else { arc };
         let (a, b) = (turned(peak + to_level), turned(peak - to_level));
         let (first, last) = (a.min(b), a.max(b));
