@@ -423,7 +423,17 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
             entries.ui.menu = false;
             entries.ui.gamepad_screen = true;
         }
-        Command::MapEditor => effects.start_tool("asciicker", "editor"),
+        Command::MapEditor => effects.start_tool("asciiid", ""),
+        #[cfg(not(target_arch = "wasm32"))]
+        Command::TownEditor => {
+            if crate::commands::has_town() {
+                effects.start_tool("asciicker", "editor");
+            } else {
+                effects.notice.0 = "THE TOWN IS NOT INSTALLED".into();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        Command::TownEditor => {}
         Command::ContractViewer => effects.start_tool("source_layer_contract_viewer", ""),
         Command::SpriteEditor => effects.start_tool("xp_sprite_editor", ""),
         // Its console closes with it, and with that the last message would be gone.
