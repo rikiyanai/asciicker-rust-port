@@ -192,6 +192,40 @@ mod tests {
     }
 
     #[test]
+    fn whoever_is_below_the_ground_comes_back_unless_something_carries_them() {
+        let floor = [Block {
+            item_id: 7,
+            pos: [0.0, 0.0, 60.0],
+            half_extent: 4.0,
+            height: 10.0,
+            parts: CUBE,
+            turn: 0,
+        }];
+        // Deep down, and in the water close to the surface.
+        for z in [-500.0, 55.0] {
+            for is_npc in [false, true] {
+                let end = |blocks: &[Block], z| {
+                    let world = StepWorld {
+                        map: &Flat(300),
+                        ..world(blocks)
+                    };
+                    let mut actor = Actor::standing([0.0, 0.0, z]);
+                    for _ in 0..100 {
+                        if is_npc {
+                            actor.step_npc([0.01, 0.0], 0.0, false, Mount::None, &world);
+                        } else {
+                            actor.step_player(&walking(0.1), Mount::None, &world);
+                        }
+                    }
+                    actor.state.pos[2]
+                };
+                assert!((end(&[], z) - 300.0).abs() < 1.0, "from {z}");
+                assert!((end(&floor, 80.0) - 70.0).abs() < 1.0, "in a cave");
+            }
+        }
+    }
+
+    #[test]
     fn low_blocks_are_stepped_on_and_high_ones_are_walls() {
         let block = |height| Block {
             item_id: 7,

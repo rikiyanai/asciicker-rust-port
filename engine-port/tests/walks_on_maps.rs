@@ -1,7 +1,7 @@
 //! Lets characters walk against, over and off the objects of the maps from all sides, without a
 //! jump, with the rules of the port and with those of C++. There a step onto something low throws
-//! characters up, and some who push never get away. In the port nobody is thrown up, and only three
-//! of these walks end stuck.
+//! characters up, some who push never get away, and some fall through the ground. In the port nobody
+//! is thrown up or below the ground, and only three of these walks end stuck.
 
 use std::f32::consts::{FRAC_PI_4, FRAC_PI_6, TAU};
 use std::path::Path;
@@ -13,7 +13,8 @@ use asciicker_engine::maps::load::{Progress, load_map};
 use asciicker_engine::physics::environment::MapSurroundings;
 use asciicker_engine::world::instance::RuntimeInstance;
 use asciicker_sim::movement::{
-    Mount, MoveInput, MoveState, StepWorld, Surroundings, height, radius, standing_height, step,
+    Mount, MoveInput, MoveState, StepWorld, Support, SupportSource, Surroundings, height, radius,
+    standing_height, step,
 };
 use asciicker_sim::server::testing::Recorded;
 
@@ -23,10 +24,18 @@ struct Land {
     water: f32,
 }
 
+struct Walk {
+    end: MoveState,
+    /// Whether something threw the character up.
+    is_thrown: bool,
+    support: Option<Support>,
+}
+
 /// What became of the walks with one of the two rules.
 #[derive(Default, Debug)]
 struct Outcome {
     thrown: Vec<String>,
+    /// And not on a mesh there.
     below_ground: Vec<String>,
     /// None of 8 ways leads away.
     stuck: Vec<String>,
@@ -56,8 +65,7 @@ fn load(map: Option<&str>) -> (Land, Vec<[f32; 4]>) {
 }
 
 impl Land {
-    /// Pushes towards `angle` for some steps, with a jump at the start if wanted. Also returns
-    /// whether something threw the character up.
+    /// Pushes towards `angle` for some steps, with a jump at the start if wanted.
     fn walk(
         &self,
         rules: usize,
@@ -66,9 +74,12 @@ impl Land {
         force: f32,
         steps: u64,
         jump: bool,
-    ) -> (MoveState, bool) {
-        let mut state = from.clone();
-        let mut thrown = false;
+    ) -> Walk {
+        let mut walk = Walk {
+            end: from.clone(),
+            is_thrown: false,
+            support: None,
+        };
         for i in 1..=steps {
             let input = MoveInput {
                 force: [angle.cos() * force, angle.sin() * force, 0.0],
@@ -82,18 +93,19 @@ impl Land {
                 water: self.water,
                 time_us: i * 15_000,
             };
-            let next = step(&state, &input, Mount::None, &around).0;
-            thrown |= !input.jump && is_thrown(&state, &next);
-            state = next;
+            let (next, result) = step(&walk.end, &input, Mount::None, &around);
+            walk.is_thrown |= !input.jump && is_thrown(&walk.end, &next);
+            walk.end = next;
+            walk.support = result.support;
         }
-        (state, thrown)
+        walk
     }
 
     /// Whether so many of 8 ways lead away.
     fn has_ways(&self, rules: usize, from: &MoveState, count: usize) -> bool {
         let leads_away = |i: &u8| {
             let angle = f32::from(*i) * FRAC_PI_4;
-            let end = self.walk(rules, from, angle, 1.0, 60, false).0;
+            let end = self.walk(rules, from, angle, 1.0, 60, false).end;
             distance(&end, from.pos) > 1.0
         };
         (0..8).filter(leads_away).take(count).count() == count
@@ -122,8 +134,7 @@ fn distance(state: &MoveState, [x, y, _]: [f32; 3]) -> f32 {
 fn check([port, cpp]: &[Outcome; 2], gaps: usize) {
     assert!(port.thrown.is_empty());
     assert!(port.stuck.len() <= gaps);
-    // Some start on a cliff and fall through it with both rules.
-    assert!(port.below_ground.len() <= cpp.below_ground.len());
+    assert!(port.below_ground.is_empty());
     assert!(cpp.stuck.len() > 50, "the walks do not show the faults");
 }
 
@@ -160,19 +171,24 @@ fn walk_over_meshes(land: &Land, meshes: &[[f32; 4]], count: usize) -> [Outcome;
                 walks.fetch_add(1, Ordering::Relaxed);
                 let force = if side % 2 == 0 { 1.0 } else { 0.6 };
                 for rules in 0..2 {
-                    let (end, thrown) = land.walk(rules, &start, angle, force, 150, false);
+                    let Walk {
+                        end,
+                        is_thrown,
+                        support,
+                    } = land.walk(rules, &start, angle, force, 150, false);
                     let is_stuck = !land.has_ways(rules, &end, 1);
                     let [x, y, z] = end.pos;
                     let ground = land.maps[0].ground_below(x.into(), y.into());
+                    let is_on_mesh = support.is_some_and(|s| s.source == SupportSource::Mesh);
                     let what = format!(
-                        "{:?} towards {angle} to {:?}, ground {ground:?}",
+                        "{:?} towards {angle} to {:?}, ground {ground:?}, on {support:?}",
                         start.pos, end.pos
                     );
                     let outcome = &mut outcomes.lock().unwrap()[rules];
-                    if thrown {
+                    if is_thrown {
                         outcome.thrown.push(what.clone());
                     }
-                    if ground.is_some_and(|ground| z < ground - 1.0) {
+                    if !is_on_mesh && ground.is_some_and(|ground| z < ground - 1.0) {
                         outcome.below_ground.push(what.clone());
                     }
                     if is_stuck {
@@ -201,6 +217,8 @@ fn walks_on_the_original_map() {
     let outcomes = walk_over_meshes(&land, &meshes, 40);
     check(&outcomes, 2);
     assert!(!outcomes[1].thrown.is_empty());
+    // It begins on a cliff.
+    assert_eq!(outcomes[1].below_ground.len(), 1);
 
     // Where walks of the C++ game from one place to the next ended for ever.
     for (stuck, before) in [
@@ -214,12 +232,12 @@ fn walks_on_the_original_map() {
         ([-85.746, -104.932, 81.766], [-84.887, -106.431]),
     ] {
         let state = MoveState::standing(stuck);
-        let after_jump = land.walk(0, &state, 0.0, 0.0, 100, true).0;
+        let after_jump = land.walk(0, &state, 0.0, 0.0, 100, true).end;
         let back = (before[1] - stuck[1]).atan2(before[0] - stuck[0]);
         for turn in [-FRAC_PI_6, 0.0, FRAC_PI_6] {
             for from in [&state, &after_jump] {
                 for force in [1.0, 0.6] {
-                    let end = land.walk(0, from, back + turn, force, 200, false).0;
+                    let end = land.walk(0, from, back + turn, force, 200, false).end;
                     let way = distance(&end, stuck);
                     assert!(way > 5.0, "{:?} towards {}: {way}", from.pos, back + turn);
                 }

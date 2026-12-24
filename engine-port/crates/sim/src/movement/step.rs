@@ -125,6 +125,15 @@ pub fn step(
         });
     }
 
+    if !has_faults && !input.fly {
+        let soup = retried.as_ref().unwrap_or(&soup);
+        if let Some(z) = way_up(world.map, soup, next.pos, height) {
+            // In C++ whoever sinks into a cliff ends up in the water below the ground.
+            stand_at(&mut next, &mut ground, z + HOVER);
+            support = None;
+        }
+    }
+
     if !has_moved(next.pos) {
         let is_held = is_moving && !has_faults && (next.pos[2] - prev.pos[2]).abs() < 0.5;
         next.held = if is_held { prev.held + 1 } else { 0 };
@@ -293,6 +302,17 @@ pub(super) fn fade_contact(prev: &MoveState, next: &mut MoveState, ground: f32) 
     if has_landed {
         next.contact = next.contact.max(GROUNDED);
     }
+}
+
+/// Raw height at which those can stand whose middle is under the terrain, unless something down
+/// there can carry them, such as the floor of a cave.
+fn way_up(map: &dyn Surroundings, soup: &Soup, pos: [f32; 3], height: f32) -> Option<f32> {
+    let [x, y, z] = pos;
+    let is_below = map.ground_below(x.into(), y.into())? > z + height / 2.0;
+    if !is_below || soup.floor_below(pos, f32::INFINITY, z + HOVER).is_some() {
+        return None;
+    }
+    standing_height(map, [x, y], height)
 }
 
 fn stand_at(state: &mut MoveState, ground: &mut f32, z: f32) {

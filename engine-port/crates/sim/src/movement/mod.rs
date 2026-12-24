@@ -180,8 +180,8 @@ pub trait Surroundings: Send + Sync {
     /// Raw height of the terrain without raised cells. C++ `HitTerrain` straight down.
     fn ground_below(&self, x: f64, y: f64) -> Option<f32>;
 
-    /// Whether steps onto something low throw characters up and some who push get stuck, as in
-    /// C++. Only for comparisons with recordings.
+    /// Whether steps onto something low throw characters up, some who push get stuck and some fall
+    /// below the ground, as in C++. Only for comparisons with recordings.
     fn has_faults_of_cpp(&self) -> bool {
         false
     }
