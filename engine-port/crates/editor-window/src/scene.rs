@@ -154,7 +154,7 @@ impl Scene {
         self.draw_map(bench, size, cell);
         let mut cells = self.cells();
         self.adjust(bench, &mut cells);
-        self.shade(&Shading::new(bench, cell), &mut cells, size[0] as usize);
+        self.shade(&Shading::new(bench), &mut cells, size[0] as usize);
         cells
     }
 
@@ -172,7 +172,7 @@ impl Scene {
         self.draw_map(bench, size, cell);
         let mut cells = self.cells();
         self.adjust(bench, &mut cells);
-        self.shade(&Shading::new(bench, cell), &mut cells, size[0] as usize);
+        self.shade(&Shading::new(bench), &mut cells, size[0] as usize);
         bench.hover = hover;
         bench.editor.grid = grid;
         cells
@@ -710,9 +710,21 @@ fn place(
         .iter()
         .fold(0.0, |rise: f64, h| rise.max((h - height).abs()));
     let m = &camera.inv_tm;
-    let [sx, sy] = [x, y].map(|v| f64::from(v) + 1.0);
-    let at = [0, 1]
-        .map(|i| (m[i] * sx + m[4 + i] * sy + m[8 + i] * height + m[12 + i]) / HEIGHT_CELLS as f64);
+    let ground = |[x, y]: [f64; 2], z: f64| {
+        [0, 1].map(|i| (m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i]) / HEIGHT_CELLS as f64)
+    };
+    let [x, y] = [x, y].map(f64::from);
+    let at = ground([x + 1.0, y + 1.0], height);
+    let [p, q, r, s] = [
+        ([0.5, 0.5], 0),
+        ([1.5, 0.5], 1),
+        ([0.5, 1.5], 2),
+        ([1.5, 1.5], 3),
+    ]
+    .map(|([u, v], corner)| ground([x + u, y + v], heights[corner]));
+    // From sample to sample it is half a cell, twice.
+    let right = [0, 1].map(|i| q[i] - p[i] + s[i] - r[i]);
+    let up = [0, 1].map(|i| r[i] - p[i] + s[i] - q[i]);
     // Sprites are not marked in the samples, but they are above the ground.
     let ground = terrain.interpolate_height(at[0], at[1])? * f64::from(HEIGHT_SCALE);
     if height - ground > 4.0 * rise + 24.0 {
@@ -720,6 +732,7 @@ fn place(
     }
     Some(Place {
         at: [at[0], at[1], height],
+        next: [right, up],
         rise: 2.0 * rise,
         elevated: corners.iter().any(|sample| sample.visual & ELEVATED != 0),
     })

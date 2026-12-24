@@ -179,6 +179,69 @@ fn the_mouse_points_at_what_is_drawn() {
     }
 }
 
+/// The lines of the grid are whole and one cell wide, however the view is turned.
+#[test]
+fn the_grid_is_drawn_along_the_patches() {
+    let Some(mut desk) = desk() else {
+        return;
+    };
+    let views = [
+        ([64.3, 64.2], 0.0, 90.0, 16.0),
+        ([64.3, 64.2], 0.0, 30.0, 20.0),
+        ([64.3, 64.2], 45.0, 40.0, 10.0),
+        ([64.3, 64.2], -20.0, 60.0, 10.0),
+        // The lines are exactly between two cells.
+        ([64.0, 64.0], 0.0, 90.0, 10.0),
+    ];
+    for (i, (pos, yaw, pitch, zoom)) in views.into_iter().enumerate() {
+        let view = &mut desk.bench.editor.view;
+        (view.yaw, view.pitch, view.zoom) = (yaw, pitch, zoom);
+        view.pos[..2].copy_from_slice(&pos);
+        let mut picture = |grid| {
+            desk.bench.editor.grid = grid;
+            desk.frame(Input::default(), Vec::new());
+            desk.frame(Input::default(), Vec::new())
+        };
+        let [without, with] = [picture(0.0), picture(1.0)];
+        let [w, h] = desk.size();
+        let side = desk.sheet().unwrap().glyph[0] as f32;
+        let window = [w, h].map(|v| v as f32 * side);
+        let editor = &desk.bench.editor;
+        // The patch under a point, in cells.
+        let patch = |at: [f32; 2]| {
+            let mut ray = editor.view.ray(window, at.map(|v| v * side)).unwrap();
+            editor.document.terrain.hit(&mut ray)?;
+            Some([0, 1].map(|i| (ray.hit[i] / 8.0).floor() as i32))
+        };
+        let mut lines = 0;
+        for y in 2..h - 2 {
+            let mut in_row = 0;
+            for x in w / 2..w - 2 {
+                let [u, v] = [x, y].map(|v| v as f32);
+                // Cells at the end of the map are not marked.
+                let corners = [[-0.3, -0.3], [1.3, -0.3], [-0.3, 1.3], [1.3, 1.3]];
+                let corners = corners.map(|[a, b]| patch([u + a, v + b]));
+                if corners.contains(&None) {
+                    continue;
+                }
+                let sides = [[0.0, 0.5], [1.0, 0.5], [0.5, 0.0], [0.5, 1.0]];
+                let [left, right, above, below] = sides.map(|[a, b]| patch([u + a, v + b]));
+                let cell = (y * w + x) as usize;
+                let is_line = without[cell].bg != with[cell].bg;
+                in_row += i32::from(is_line);
+                if i < 4 {
+                    let expected = left != right || above != below;
+                    assert_eq!(is_line, expected, "view {i}, cell {x} {y}");
+                }
+            }
+            lines += i32::from(in_row >= (w / 2 - 2) / 8);
+        }
+        if i == 4 {
+            assert_eq!(lines, h - 4, "rows that show the lines between the columns");
+        }
+    }
+}
+
 #[test]
 fn commands_use_the_mouse_and_take_pictures() {
     let Some(mut desk) = desk() else {
