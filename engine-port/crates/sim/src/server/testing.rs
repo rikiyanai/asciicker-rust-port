@@ -4,7 +4,7 @@
 //! Only right where the scenes were recorded, on Windows with the GNU toolchain: others round sines
 //! and angles differently, and in a fight the smallest difference soon leads to another outcome.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -185,6 +185,49 @@ fn is_same_entity(a: &SnapshotEntity, b: &SnapshotEntity) -> bool {
     is_same(&encode(a), &encode(b))
 }
 
+/// Scene, tick and player where C++ throws somebody up who steps onto a block, with more speed than
+/// a jump has. The port does not.
+const LAUNCHES: &[(&str, u32, u16)] = &[("blocks", 55, 0), ("blocks", 59, 1), ("blocks", 99, 0)];
+
+/// Takes over what C++ made of the launch, so that all that follows can be compared. Whatever else
+/// there is in the message has to be the same.
+fn accept_launch(server: &mut Server, id: u16, expected: &[u8], actual: &[u8]) -> bool {
+    let decode = |message| match ServerMessage::decode(message) {
+        Ok(ServerMessage::Snapshot(snapshot)) => Some(snapshot),
+        _ => None,
+    };
+    let (Some(expected), Some(mut actual)) = (decode(expected), decode(actual)) else {
+        return false;
+    };
+    let theirs = expected.entities.iter().find(|entity| entity.id == id);
+    let ours = actual.entities.iter_mut().find(|entity| entity.id == id);
+    let (Some(theirs), Some(ours)) = (theirs, ours) else {
+        return false;
+    };
+    if theirs.vel[2] <= ours.vel[2] {
+        return false;
+    }
+    *ours = SnapshotEntity {
+        pos: theirs.pos,
+        vel: theirs.vel,
+        slope: theirs.slope,
+        accum_contact: theirs.accum_contact,
+        support_z: theirs.support_z,
+        support_item: theirs.support_item,
+        support_source: theirs.support_source,
+        support_valid: theirs.support_valid,
+        ..*ours
+    };
+    let state = &mut server.player_mut(id).unwrap().body.actor.state;
+    state.pos = theirs.pos;
+    state.vel = theirs.vel;
+    state.slope = theirs.slope;
+    state.contact = theirs.accum_contact;
+    // Companions have already looked where the player is.
+    server.think();
+    expected == actual
+}
+
 /// Panics at the first difference. The scene takes place on `land`, or on level ground.
 pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
     let wire = TestTransport::default();
@@ -193,7 +236,11 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
     let mut server = None;
     let mut expected: Vec<(u16, &[u8])> = Vec::new();
     let mut compared = 0;
-    let check = |tick: u32, expected: &mut Vec<(u16, &[u8])>, compared: &mut usize| {
+    let mut launches = BTreeSet::new();
+    let mut check = |server: &mut Option<Server>,
+                     tick: u32,
+                     expected: &mut Vec<(u16, &[u8])>,
+                     compared: &mut usize| {
         let sent = std::mem::take(&mut wire.0.lock().unwrap().sent);
         for slot in 0..50 {
             let theirs = expected.iter().filter(|(to, _)| *to == slot);
@@ -205,7 +252,15 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
             let ours: Vec<&[u8]> = ours.map(|(_, message)| message.as_slice()).collect();
             for index in 0..theirs.len().max(ours.len()) {
                 let (a, b) = (theirs.get(index), ours.get(index));
-                if !a.zip(b).is_some_and(|(a, b)| is_same(a, b)) {
+                let mut accept = |a, b| {
+                    let mut here = LAUNCHES.iter().filter(|l| (l.0, l.1) == (name, tick));
+                    here.any(|l| {
+                        let is_launch = accept_launch(server.as_mut().unwrap(), l.2, a, b);
+                        launches.extend(is_launch.then_some((tick, l.2)));
+                        is_launch
+                    })
+                };
+                if !a.zip(b).is_some_and(|(a, b)| is_same(a, b) || accept(a, b)) {
                     let differences = differences(a, b);
                     panic!("{name}, tick {tick}, player {slot}, message {index}:\n{differences}");
                 }
@@ -278,7 +333,7 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
             }
             b'O' => expected.push((slot, data)),
             b'T' => {
-                check(tick, &mut expected, &mut compared);
+                check(&mut server, tick, &mut expected, &mut compared);
                 tick = i32_at(data, 0) as u32;
                 let server = server.as_mut().unwrap();
                 server.tick();
@@ -287,6 +342,9 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
             _ => panic!("unknown entry {kind}"),
         }
     }
-    check(tick, &mut expected, &mut compared);
+    check(&mut server, tick, &mut expected, &mut compared);
     assert!(compared > 0);
+    let expected = LAUNCHES.iter().filter(|launch| launch.0 == name);
+    let expected = expected.map(|&(_, tick, player)| (tick, player)).collect();
+    assert_eq!(launches, expected);
 }

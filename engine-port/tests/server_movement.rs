@@ -88,12 +88,12 @@ impl Movement {
         }
     }
 
-    /// Do all steps and tell `seen` the state after each.
+    /// Do all steps and tell `seen` the state after each, which it may change.
     fn run(
         &self,
         map: &MapSurroundings,
         sphere: Option<&Sphere>,
-        mut seen: impl FnMut(usize, &MoveState, &StepResult),
+        mut seen: impl FnMut(usize, &mut MoveState, &StepResult),
     ) {
         let mut state = MoveState::standing(self.start);
         let mut steps = 0;
@@ -115,7 +115,7 @@ impl Movement {
                 };
                 let (next, result) = step(&state, &input, self.mount, &world);
                 state = next;
-                seen(steps, &state, &result);
+                seen(steps, &mut state, &result);
             }
         }
     }
@@ -151,6 +151,36 @@ impl Recording {
     }
 }
 
+/// Steps of the CP437 runtime that the port does differently on purpose, with the values that
+/// differ. The movement goes on from what was recorded, so that everything else is compared.
+const DEVIATIONS: &[(&str, usize, &[&str])] = &[
+    // C++ steps up the side of two blocks on each other, onto the covered top of the lower one,
+    (
+        "tower",
+        8,
+        &["z", "speed z", "contact", "support", "support z"],
+    ),
+    // and from there onto the upper one, which throws the character up.
+    ("tower", 9, &["speed z", "slope"]),
+];
+
+/// The state in a line of `cp437_step`.
+fn recorded_state(values: &[f64]) -> MoveState {
+    let value = |i: usize| values[i] as f32;
+    MoveState {
+        pos: [0, 1, 2].map(value),
+        vel: [3, 4, 5].map(value),
+        yaw: value(6),
+        facing: value(7),
+        walk: values[8] as i32,
+        slope: value(9),
+        contact: value(10),
+        material: values[11] as i32,
+        impulse: [12, 13].map(value),
+        sphere: None,
+    }
+}
+
 /// Repeat the movements and compare what `describe` makes of the states with the `trace`.
 fn compare<'a>(
     movements: &[Movement],
@@ -173,6 +203,17 @@ fn compare<'a>(
             assert_eq!(actual.len(), expected.len());
 
             total += 1;
+            let is_off = |((_, a), e): &((&str, f64), &f64)| (a - **e).abs() > 0.001;
+            let off = actual.iter().copied().zip(&expected).filter(is_off);
+            let off: Vec<&str> = off.map(|((name, _), _)| name).collect();
+            let is_here = |(name, step, _): &&(&str, usize, &[&str])| {
+                sphere.is_none() && *name == movement.name && *step == steps
+            };
+            if let Some((name, _, values)) = DEVIATIONS.iter().find(is_here) {
+                assert_eq!(off, *values, "{name} {steps}");
+                *state = recorded_state(&expected);
+                return;
+            }
             let mut values = actual.iter().zip(&expected);
             exact += values.clone().all(|((_, a), e)| *a as f32 == *e as f32) as usize;
             let off = values.find(|((_, a), e)| (a - *e).abs() > 0.001);
