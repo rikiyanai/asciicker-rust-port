@@ -78,35 +78,50 @@ fn main() -> ExitCode {
             base.display()
         ));
     }
+    let has_window = !options.is_batch && !options.is_material_proof && options.script.is_none();
+    // The console of an editor that was started from the desktop closes with it. A program that
+    // sends commands would not answer the message.
+    let shows_error = has_window && !options.reads_commands && std::io::stderr().is_terminal();
+    let result = match has_window {
+        true => crash::run(crash::report_file(), || edit(options, &base)),
+        false => edit(options, &base),
+    };
+    match result {
+        Ok(AppExit::Success) => ExitCode::SUCCESS,
+        Ok(AppExit::Error(code)) => ExitCode::from(code.get()),
+        Err(error) => {
+            write_out(&format!("[EDITOR] {error}\n"));
+            if shows_error {
+                crash::show(&error);
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn edit(options: Options, base: &Path) -> Result<AppExit, String> {
     let assets = base.join("assets");
     let mut editor = Editor::new(Library::new(&assets));
     if options.is_material_proof {
         let output = editor.command(MATERIAL_PROOF, &mut NoWindow);
         let output = output.unwrap_or_default();
         write_out(&output);
-        return match output.contains("PASS") {
-            true => ExitCode::SUCCESS,
-            false => ExitCode::FAILURE,
-        };
+        return Ok(match output.contains("PASS") {
+            true => AppExit::Success,
+            false => AppExit::error(),
+        });
     }
     if let Some(map) = &options.map
         && let Err(error) = editor.load(map)
     {
-        write_out(&format!(
-            "[EDITOR] Failed to load map: {} ({error})\n",
-            map.display()
-        ));
-        return ExitCode::FAILURE;
+        return Err(format!("Failed to load map: {} ({error})", map.display()));
     }
     if let Some(script) = &options.script {
-        return run_script(&mut editor, script);
+        return Ok(run_script(&mut editor, script));
     }
 
-    if !options.is_batch
-        && let Err(error) = check_assets()
-    {
-        write_out(&format!("[EDITOR] {error}\n"));
-        return ExitCode::FAILURE;
+    if !options.is_batch {
+        check_assets()?;
     }
 
     let size = window_size();
@@ -123,7 +138,7 @@ fn main() -> ExitCode {
     }
     if options.is_batch {
         app::run_batch(&mut desk);
-        return ExitCode::SUCCESS;
+        return Ok(AppExit::Success);
     }
     if options.reads_commands {
         desk.remote.read_input();
@@ -136,29 +151,19 @@ fn main() -> ExitCode {
             None => write_out(&format!("[CDP] Error: invalid port {port}\n")),
         }
     }
-    match crash::run(crash::report_file(), || Ok(app::run(desk, size))) {
-        Ok(AppExit::Success) => ExitCode::SUCCESS,
-        Ok(AppExit::Error(code)) => ExitCode::from(code.get()),
-        Err(error) => {
-            write_out(&format!("[EDITOR] {error}\n"));
-            if std::io::stderr().is_terminal() {
-                crash::show(&error);
-            }
-            ExitCode::FAILURE
-        }
-    }
+    Ok(app::run(desk, size))
 }
 
-fn run_script(editor: &mut Editor, script: &Path) -> ExitCode {
+fn run_script(editor: &mut Editor, script: &Path) -> AppExit {
     let name = script.display();
     let Ok(text) = std::fs::read_to_string(script) else {
         write_out(&format!("[Test] Error opening script: {name}\n"));
-        return ExitCode::FAILURE;
+        return AppExit::error();
     };
     write_out(&format!("[Test] Running script: {name}\n"));
     editor.run_test_script(&text, |line| write_out(&format!("[Test] {line}\n")));
     write_out("[Test] Script execution complete.\n");
-    ExitCode::SUCCESS
+    AppExit::Success
 }
 
 fn window_size() -> [u32; 2] {

@@ -82,8 +82,10 @@ impl Faults {
 
 fn write(file: &Path, is_first: bool, fault: &str) -> io::Result<()> {
     let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let program = std::env::current_exe().unwrap_or_default();
     let report = format!(
-        "asciicker {} ({}), {} seconds after 1970\n{fault}\n\n{}\n\n",
+        "{} {} ({}), {} seconds after 1970\n{fault}\n\n{}\n\n",
+        program.file_stem().unwrap_or_default().display(),
         env!("CARGO_PKG_VERSION"),
         env!("ASCIICKER_GIT_HASH"),
         time.unwrap_or_default().as_secs(),
