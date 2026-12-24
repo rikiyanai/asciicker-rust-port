@@ -1,5 +1,6 @@
 pub mod ascii_cell_grid;
 pub mod capture;
+pub mod cp437;
 pub mod glyph_atlas;
 pub mod gpu_plugin;
 pub mod gpu_types;
