@@ -11,6 +11,9 @@ pub const BASE_PACK: &str = "game.pack";
 /// Names the maps there are as [`PackedMap`]s, the first one is played without another choice.
 pub const MAP_LIST: &str = "maps.json";
 
+/// The choice of skins for the page, which `scripts/build-web.sh` puts into it.
+pub const SKIN_OPTIONS: &str = "skins.html";
+
 /// What the renderer of the map editor needs besides the map, see [`crate::classic_view`].
 pub const EDITOR_PACK: &str = "index.data";
 
@@ -60,6 +63,7 @@ mod writer {
     use std::io::Write;
     use std::path::{Path, PathBuf};
 
+    use asciicker_sim::skins::Skins;
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
@@ -131,7 +135,18 @@ mod writer {
         let list = serde_json::to_vec(&list).map_err(|error| error.to_string())?;
         fs::write(folder.join(MAP_LIST), list).map_err(failed)?;
         write(BASE_PACK, &base).map_err(failed)?;
+        fs::write(folder.join(SKIN_OPTIONS), skin_options()).map_err(failed)?;
         Ok(report)
+    }
+
+    pub(super) fn skin_options() -> String {
+        let option = |alias: &str| {
+            let (first, rest) = alias.split_at(1);
+            let name = format!("{}{}", first.to_uppercase(), rest.replace('_', " "));
+            format!("      <option value=\"{alias}\">{name}</option>\n")
+        };
+        let skins = Skins::built_in().choices();
+        skins.map(|(alias, _)| option(alias)).collect()
     }
 
     pub fn write_editor_pack(folder: &Path) -> Result<(), String> {
@@ -210,5 +225,20 @@ mod tests {
         let pack = writer::pack(&BTreeMap::from(files.clone()));
         assert_eq!(unpack(&pack).unwrap(), files);
         assert!(unpack(&pack[..pack.len() / 2]).is_err());
+    }
+
+    #[test]
+    fn the_page_offers_all_skins() {
+        let options = writer::skin_options();
+        assert_eq!(options.lines().count(), 5);
+        let first = options.lines().next().unwrap().trim();
+        assert_eq!(first, r#"<option value="adventurer">Adventurer</option>"#);
+        let page = include_str!("../web/index.html");
+        assert_eq!(
+            page.lines()
+                .filter(|line| line.trim() == "__SKINS__")
+                .count(),
+            1
+        );
     }
 }

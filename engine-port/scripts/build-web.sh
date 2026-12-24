@@ -17,6 +17,8 @@ cp assets/icons/app.png .web/icon.png
 version=$(cat .web/* | sha256sum | cut -c1-12)
 size=$(wc -c < .web/asciicker_bg.wasm | tr -d ' ')
 sed -i "s/__VERSION__/$version/g; s/__WASM_SIZE__/$size/" .web/index.html
+sed -i -e '/__SKINS__/{r .web/skins.html' -e 'd}' .web/index.html
+rm .web/skins.html
 sed -i "s/\(from \"[^\"]*\.js\)\"/\1?v=$version\"/" .web/page.js
 gzip -9 -k .web/asciicker_bg.wasm .web/asciicker.js
 du -sh .web
