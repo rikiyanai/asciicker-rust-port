@@ -32,8 +32,10 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 
 ## Deliberate differences
 
-- Steps (item 422) and pillars (423) are additions. C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see steps and pillars, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).
+- Steps (item 422) and pillars (423) are additions, and so are walls, doorways and slabs (424 to 426), which nobody has approved yet and which only lie on maps with `--new-structures` (`docs/STRUCTURES.md`). C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see these, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).
 - Six blocks of each kind lie in piles around the start of every known map. C++ has a few on some maps only.
+- Before a block is placed, its mesh shows how it will stand. C++ shows the small picture, turned by the number of the item.
+- Who asks for a jump in every step beside a block jumps as high as others. By the rules of C++ every touch of the block adds the speed of a jump to the one before, up to 226 raw heights instead of 76. The keys ask once per press; only a changed client can do that.
 - A server tells its map to those who join (`/health`), and they load it, in the browser as in the window. In C++ everybody has to choose the same map; a C++ page always has that of Numabe. C++ servers do not tell.
 - Who is refused because of too many connections from one address (two, or four behind a proxy, as in C++) is told so. C++ hangs up without a word. Behind a proxy addresses of IPv6 are told apart, too.
 - Blocks are only picked up when the player asks for them (`1` to `9`, or a click). C++ takes blocks that lie on the map by itself as well.

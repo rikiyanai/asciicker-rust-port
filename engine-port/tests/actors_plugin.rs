@@ -106,16 +106,17 @@ fn everything_an_actor_can_look_like_is_loaded() {
         .iter()
         .map(|e| (e.sprite_name.as_str(), e.yaw, e.is_character))
         .collect();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 2);
     for expected in [
         ("bigbee-0001+swoosh", 0.0, true),
         ("item-shield", 111.0, false),
-        ("legacy-yy-block-angles", 111.0, false),
     ] {
         assert!(shown.contains(&expected), "{shown:?}");
     }
     let bee = entries.iter().find(|e| e.is_character).unwrap();
     assert_eq!(bee.frame, 1, "tick 9 of 8 frames in a loop");
-    assert_eq!(world.resource::<PlacedMeshes>().0.len(), 1);
+    let placed = &world.resource::<PlacedMeshes>().0;
+    assert_eq!(placed.len(), 2, "the preview looks like the block");
+    assert_eq!(placed[0], placed[1]);
     assert_eq!(world.resource::<GameCamera>().pos, [3.0, 4.0, 50.0]);
 }
