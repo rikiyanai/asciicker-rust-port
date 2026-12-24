@@ -641,6 +641,35 @@ mod tests {
     }
 
     #[test]
+    fn nobody_flies_up_beside_a_block_by_jumping_all_the_time() {
+        let highest = |mount, start: [f32; 2], force, blocks: &[Block]| {
+            let way = trip([start[0], start[1], GROUND], force, true, mount, blocks);
+            way.iter().map(|pos| pos[2] - GROUND).fold(0.0, f32::max)
+        };
+        for mount in [Mount::None, Mount::Wolf] {
+            let jump = highest(mount, [0.0; 2], [0.0, 1.0], &[]);
+            for structure in catalog::STRUCTURES.iter() {
+                let block = structure.block();
+                let top = if block.height < 88.0 {
+                    block.height
+                } else {
+                    0.0
+                };
+                let blocks = [standing_block(structure.item.id, [0.0, 0.0, GROUND], 0)];
+                for start in 0..24 {
+                    let start = start as f32 * 0.25 - 12.0;
+                    let height = highest(mount, [0.7, start], [0.0, 1.0], &blocks);
+                    assert!(
+                        height < top + jump + 2.0,
+                        "{} from {start}, {mount:?}: {height}, a jump is {jump}",
+                        structure.item.slug
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn three_flights_of_steps_lead_to_a_floor_on_pillars() {
         let steps = |x, z| standing_block(item_id::STEPS, [x, 0.0, GROUND + z], 1);
         let tall = |x, z| standing_block(item_id::TALL_BLOCK, [x, 0.0, GROUND + z], 0);
