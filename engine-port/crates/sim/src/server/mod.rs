@@ -89,6 +89,8 @@ pub struct Server {
     next_decal_id: u32,
     last_item_event: u32,
     snapshot_seq: u16,
+    /// Weapons break placed blocks (C++ `ASCIICKER_DEBUG_BLOCK_BREAK`).
+    pub break_blocks: bool,
 }
 
 impl Server {
@@ -119,6 +121,7 @@ impl Server {
             next_decal_id: 0,
             last_item_event: 0,
             snapshot_seq: 0,
+            break_blocks: false,
         };
         server.create_npcs();
         server.create_items();
