@@ -249,7 +249,8 @@ fn check(name: &str) {
     let mut editor = Editor::new(Library::new(&assets));
     editor.random = FastRand::new(1);
     let mut text = String::new();
-    let script = script.unwrap();
+    // Git may write the files with the line ends of Windows.
+    let script = script.unwrap().replace("\r\n", "\n");
     // The rest is for --test-script.
     let (script, test_script) = script.split_once("!test_script\n").unwrap_or((&script, ""));
     let insert_paths = |text: &str| {
