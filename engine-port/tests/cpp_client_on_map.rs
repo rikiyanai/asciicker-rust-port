@@ -82,6 +82,7 @@ fn walks(mut data: MapData, land: Arc<dyn Surroundings>) {
     let mut last = game.place_of_ann();
     assert!(distance(last, start) < 0.5, "{last:?} is {start:?}");
     let mut heights = vec![last[2]];
+    let mut blocked = Vec::new();
     for key in ["w", "d", "s", "a"] {
         game.ann.tell(&format!("down {key}"));
         game.play(Duration::from_secs(4), |_, _| ());
@@ -90,10 +91,14 @@ fn walks(mut data: MapData, land: Arc<dyn Surroundings>) {
         game.ann.tell(&format!("up {key}"));
         let pos = game.place_of_ann();
         println!("{key}: {last:?} to {pos:?}");
-        assert!(distance(last, pos) > 10.0, "{key}: {last:?} to {pos:?}");
+        if distance(last, pos) <= 10.0 {
+            blocked.push(key);
+        }
         last = pos;
         heights.push(pos[2]);
     }
+    // A rock can be in her way, depending on when exactly she jumps.
+    assert!(blocked.len() <= 1, "she is stuck: {blocked:?}");
     heights.sort_by(f32::total_cmp);
     assert!(heights[4] - heights[0] > 20.0, "level ground: {heights:?}");
 }
@@ -172,7 +177,14 @@ fn fights(data: MapData, land: Arc<dyn Surroundings>) {
     let items = &game.ann.report.items;
     assert!(items.values().any(|item| item[0] == SWORD));
     assert!(health[0][1].len() > 1, "Ann never hit: {health:?}");
-    assert_eq!(health[0], health[1]);
+    // The enemy may strike before both games have shown the beginning.
+    for (theirs, ours) in health[0].iter().zip(&health[1]) {
+        assert!(
+            theirs.len().abs_diff(ours.len()) <= 1
+                && (theirs.ends_with(ours) || ours.ends_with(theirs)),
+            "{health:?}"
+        );
+    }
 
     let is_back = |cpp: &[&mut CppClient], _: Option<&RustClient>| {
         let report = &cpp[0].report;
@@ -210,6 +222,8 @@ fn with_one_enemy(data: &MapData, land: &dyn Surroundings) -> MapData {
     // Ann does not run after those who shoot.
     enemies.crossbow = 0;
     enemies.alive_max = 1;
+    // 8 seconds, as a power of two. The map can let the test wait for longer than it does.
+    (enemies.revive_min, enemies.revive_max) = (3, 3);
     let start = PlayerStart {
         pos,
         yaw: 0.0,
@@ -229,8 +243,6 @@ fn with_one_enemy(data: &MapData, land: &dyn Surroundings) -> MapData {
     }
 }
 
-/// A rock can be in Ann's way, depending on when exactly she jumps. Then this fails, as in one of 6
-/// runs on 2026-12-24. She is not stuck there, as she was after 16 of 60 such walks on the C++ server.
 #[test]
 #[ignore = "needs the C++ client"]
 fn a_cpp_player_walks_on_the_map_of_the_port() {
