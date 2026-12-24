@@ -34,7 +34,7 @@ checksum() {
 }
 
 download() {
-  local system machine archive
+  local system machine archive file item
   case "$(uname -s)" in Linux) system=linux ;; Darwin) system=macos ;; *) return 1 ;; esac
   case "$(uname -m)" in x86_64) machine=x86_64 ;; arm64 | aarch64) machine=aarch64 ;; *) return 1 ;; esac
   archive="asciicker-$system-$machine.tar.gz"
@@ -47,8 +47,10 @@ download() {
   fi
   mkdir -p "$scratch/game" "$game"
   tar -xzf "$scratch/$archive" -C "$scratch/game"
-  rm -rf -- "$game"/{assets,data,asciicker,asciiid,xp_sprite_editor,source_layer_contract_viewer}
-  mv -- "$scratch/game"/* "$game/"
+  for item in "$scratch/game"/*; do
+    rm -rf -- "$game/${item##*/}"
+    mv -- "$item" "$game/"
+  done
 }
 
 compile() {
@@ -99,12 +101,8 @@ if ((numabe)); then
 fi
 
 # The game looks for its files beside the program, so a link would not do.
-for program in asciicker asciiid; do
-  # Older releases have no asciiid.
-  [[ -f "$game/$program" ]] || continue
-  printf '#!/bin/sh\nexec "%s/%s" "$@"\n' "$game" "$program" > "$HOME/.local/bin/$program"
-  chmod +x "$HOME/.local/bin/$program"
-done
+printf '#!/bin/sh\nexec "%s/asciicker" "$@"\n' "$game" > "$HOME/.local/bin/asciicker"
+chmod +x "$HOME/.local/bin/asciicker"
 "$HOME/.local/bin/asciicker" check
 
 echo 'Installed. Run asciicker to play, or asciicker launcher for the menu.'

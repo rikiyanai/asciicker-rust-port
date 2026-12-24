@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 
 use super::material::Material;
+use super::parallel::{band_rows, par_each};
 use super::resolve::extended_cell;
 use super::sample_buffer::SampleBuffer;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
@@ -33,7 +34,7 @@ impl ExtendedCells {
             return;
         }
         let width = grid.width as usize;
-        self.0.extend((0..grid.cells_count()).filter_map(|index| {
+        let find = |index| {
             let cell = [(index % width) as i32, (index / width) as i32];
             let glyph = extended_cell(&samples.samples, samples.width as i32, cell, materials)?;
             glyph.cp437()?;
@@ -42,7 +43,16 @@ impl ExtendedCells {
                 id: glyph.id,
                 drawn: drawn(grid, index),
             })
-        }));
+        };
+        let rows = band_rows(grid.height as usize, 4);
+        let bands = (0..grid.cells_count()).step_by(rows * width);
+        let mut bands: Vec<_> = bands.map(|first| (first, Vec::new())).collect();
+        par_each(&mut bands, |(first, found)| {
+            let end = (*first + rows * width).min(grid.cells_count());
+            found.extend((*first..end).filter_map(find));
+        });
+        self.0
+            .extend(bands.into_iter().flat_map(|(_, found)| found));
     }
 
     /// Places in the grid and ids of the glyphs that nothing was drawn over.

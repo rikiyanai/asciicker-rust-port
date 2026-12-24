@@ -24,52 +24,122 @@ const PERMUTATION: [u8; 256] = [
     229, 169, 127, 225, 81, 205, 165, 198, 123, 28, 49, 239, 57, 159, 84, 227,
 ];
 
-fn permute(i: i32) -> i32 {
-    PERMUTATION[(i & 255) as usize] as i32
+/// Points that are computed side by side.
+pub const LANES: usize = 4;
+
+type Lanes = [f64; LANES];
+
+#[inline(always)]
+fn permute(i: i32) -> usize {
+    PERMUTATION[(i & 255) as usize] as usize
 }
 
+#[inline(always)]
 fn fade(t: f64) -> f64 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
-fn lerp(t: f64, a: f64, b: f64) -> f64 {
-    a + t * (b - a)
+#[inline(always)]
+fn lerp(t: Lanes, a: Lanes, b: Lanes) -> Lanes {
+    std::array::from_fn(|i| a[i] + t[i] * (b[i] - a[i]))
 }
 
-fn grad(hash: i32, x: f64, y: f64, z: f64) -> f64 {
-    let h = hash & 15;
-    let u = if h < 8 { x } else { y };
+/// The direction for a hash below 16: factors of x, y and z, of which one is 0.
+fn gradient(h: usize) -> [f64; 3] {
+    let u = if h < 8 { 0 } else { 1 };
     let v = match h {
-        0..4 => y,
-        12 | 14 => x,
-        _ => z,
+        0..4 => 1,
+        12 | 14 => 0,
+        _ => 2,
     };
-    (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+    let mut factors = [0.0; 3];
+    factors[u] = if h & 1 == 0 { 1.0 } else { -1.0 };
+    factors[v] = if h & 2 == 0 { 1.0 } else { -1.0 };
+    factors
 }
 
-fn noise(point: [f64; 3]) -> f64 {
-    let [xi, yi, zi] = point.map(|v| v.floor() as i32 & 255);
-    let [x, y, z] = point.map(|v| v - v.floor());
-    // Value at one corner of the unit cube around the point.
-    let corner = |dx: i32, dy: i32, dz: i32| {
-        // Only the final lookups may run past 255, where the C++ table repeats.
-        let hash = permute(permute(permute(xi + dx) + yi + dy) + zi + dz);
-        grad(hash, x - dx as f64, y - dy as f64, z - dz as f64)
-    };
-    let edge = |dy, dz| lerp(fade(x), corner(0, dy, dz), corner(1, dy, dz));
-    let face = |dz| lerp(fade(y), edge(0, dz), edge(1, dz));
-    lerp(fade(z), face(0), face(1))
+/// The noise in a plane of constant z.
+struct Slice {
+    /// Position between the two layers of cube corners around the plane, smoothed.
+    blend: f64,
+    /// The gradients in both layers by the hash of x and y.
+    hashes: [[u8; 2]; 256],
+    /// For both layers and all gradients: the factors of x and y, and what z adds.
+    gradients: [[[f64; 3]; 16]; 2],
 }
 
-/// Four octaves of noise, mostly within `[0, 1]`. C++ `octaveNoise0_1(x, y, z, 4)`.
-pub fn octave_noise(mut point: [f64; 3]) -> f64 {
-    let (mut sum, mut amplitude) = (0.0, 1.0);
-    for _ in 0..4 {
-        sum += noise(point) * amplitude;
-        point = point.map(|v| v * 2.0);
-        amplitude *= 0.5;
+impl Slice {
+    fn new(z: f64) -> Self {
+        let (layer, z) = (z.floor() as i32 & 255, z - z.floor());
+        Self {
+            blend: fade(z),
+            hashes: std::array::from_fn(|hash| {
+                [0, 1].map(|dz| permute(hash as i32 + layer + dz) as u8 & 15)
+            }),
+            gradients: [0.0, 1.0].map(|dz| {
+                std::array::from_fn(|hash| {
+                    let [x, y, along_z] = gradient(hash);
+                    [x, y, along_z * (z - dz)]
+                })
+            }),
+        }
     }
-    sum * 0.5 + 0.5
+
+    #[inline(always)]
+    fn noise(&self, x: Lanes, y: Lanes) -> Lanes {
+        let cell = |v: Lanes| v.map(|v| v.floor() as i32 & 255);
+        let (xi, yi) = (cell(x), cell(y));
+        let fraction = |v: Lanes| v.map(|v| v - v.floor());
+        let (x, y) = (fraction(x), fraction(y));
+        // Values of both layers at one corner of the square around each point.
+        let corner = |dx: i32, dy: i32| -> [Lanes; 2] {
+            let found: [_; LANES] = std::array::from_fn(|i| {
+                self.hashes[permute(permute(xi[i] + dx) as i32 + yi[i] + dy)]
+            });
+            [0, 1].map(|layer| {
+                let gradients =
+                    found.map(|hashes| self.gradients[layer][hashes[layer] as usize & 15]);
+                let [gx, gy, gz]: [Lanes; 3] =
+                    std::array::from_fn(|axis| std::array::from_fn(|i| gradients[i][axis]));
+                std::array::from_fn(|i| {
+                    gx[i] * (x[i] - dx as f64) + gy[i] * (y[i] - dy as f64) + gz[i]
+                })
+            })
+        };
+        let corners = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
+        let (fade_x, fade_y) = (x.map(fade), y.map(fade));
+        let layer = |z: usize| {
+            let edge = |i: usize| lerp(fade_x, corners[i][z], corners[i + 1][z]);
+            lerp(fade_y, edge(0), edge(2))
+        };
+        lerp([self.blend; LANES], layer(0), layer(1))
+    }
+}
+
+const OCTAVES: usize = 4;
+
+/// Four octaves of noise in a plane of constant z. C++ `octaveNoise0_1(x, y, z, 4)`.
+pub struct OctaveNoise([Slice; OCTAVES]);
+
+impl OctaveNoise {
+    pub fn new(z: f64) -> Self {
+        Self(std::array::from_fn(|octave| {
+            Slice::new(z * (1 << octave) as f64)
+        }))
+    }
+
+    /// Values at some points, mostly within `[0, 1]`.
+    #[inline(always)]
+    pub fn at(&self, mut x: Lanes, mut y: Lanes) -> Lanes {
+        let (mut sum, mut amplitude) = ([0.0; LANES], 1.0);
+        for slice in &self.0 {
+            let noise = slice.noise(x, y);
+            sum = std::array::from_fn(|i| sum[i] + noise[i] * amplitude);
+            (x, y) = (x.map(|v| v * 2.0), y.map(|v| v * 2.0));
+            amplitude *= 0.5;
+        }
+        sum.map(|sum| sum * 0.5 + 0.5)
+    }
 }
 
 #[cfg(test)]
@@ -85,7 +155,10 @@ mod tests {
             ([250.9, -0.05, 12.34], 0.29013053725780796),
         ];
         for (point, expected) in cases {
-            assert!((octave_noise(point) - expected).abs() < 1e-12, "{point:?}");
+            let [x, y, z] = point;
+            let noise = OctaveNoise::new(z).at([x, 0.5, x, 0.5], [y, 0.5, y, 0.5]);
+            assert!((noise[0] - expected).abs() < 1e-12, "{point:?}");
+            assert_eq!(noise[0], noise[2]);
         }
     }
 

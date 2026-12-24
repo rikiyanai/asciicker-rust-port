@@ -51,7 +51,10 @@ pub fn char_data(grid: &AsciiCellGrid, extended: &ExtendedCells) -> Vec<u8> {
         let [low, high] = glyph.to_le_bytes();
         [low, high, 0, 255]
     };
-    let mut data: Vec<u8> = grid.char_indices.iter().flat_map(|&i| glyph(i)).collect();
+    let mut data = vec![0; 4 * grid.char_indices.len()];
+    for (texel, &index) in data.as_chunks_mut().0.iter_mut().zip(&grid.char_indices) {
+        *texel = glyph(index);
+    }
     for (index, id) in extended.visible(grid) {
         if let Some(place) = place(id) {
             data[4 * index..4 * index + 4].copy_from_slice(&glyph(256 + place));

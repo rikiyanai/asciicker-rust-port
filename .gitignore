@@ -35,3 +35,6 @@ venv/
 # Screenshots of the game
 engine-port/shot.xp
 engine-port/shot.json
+
+# Output of the asset generator
+engine-port/staging/

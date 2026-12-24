@@ -35,6 +35,7 @@ pub mod debug_flags {
     pub const SHAPE_GATED_SEMANTIC: u32 = 1 << 20;
 }
 
+/// How each cell was drawn. Filled only if the resource exists, which it does for captures.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct RenderDebugGrid {
     pub width: u32,

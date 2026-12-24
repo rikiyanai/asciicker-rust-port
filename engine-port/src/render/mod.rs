@@ -1,5 +1,6 @@
 pub mod assembly;
 pub mod camera;
+pub mod cell_pass;
 pub mod config;
 pub mod debug_cells;
 pub mod effects;
@@ -16,7 +17,9 @@ pub mod rasterizer;
 pub mod resolve;
 pub mod resolve_bridge;
 pub mod sample_buffer;
+pub mod scene_pass;
 pub mod shape_vector;
+pub(crate) mod simd;
 pub mod spherical;
 pub mod sprite_atlas;
 pub mod sprite_blit;
@@ -29,7 +32,6 @@ use bevy::prelude::*;
 use assembly::{MeshRegistry, poll_sprites};
 use camera::{GameCamera, camera_update_system};
 use config::RenderConfig;
-use debug_cells::RenderDebugGrid;
 use pipeline::{PipelineTiming, camera_terrain_init_system, render_pipeline_system};
 use sample_buffer::SampleBuffer;
 use shape_vector::{
@@ -94,7 +96,6 @@ impl Plugin for CpuRasterizerPlugin {
             .init_resource::<SpriteQueue>()
             .init_resource::<extended_cells::ExtendedCells>()
             .init_resource::<SpriteRegistry>()
-            .init_resource::<RenderDebugGrid>()
             .init_resource::<ShapeVectorConfig>()
             .init_resource::<ShapeVectorAlphabetRegistry>()
             .init_resource::<ShapeVectorFrameStats>()

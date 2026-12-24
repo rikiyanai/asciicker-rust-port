@@ -14,7 +14,6 @@ use asciicker_engine::render::math::project_vertex;
 use asciicker_engine::render::mesh_shader::render_meshes;
 use asciicker_engine::render::sample_buffer::{Sample, SampleBuffer, spare_bits};
 use asciicker_engine::render::terrain_shader::render_patches;
-use asciicker_engine::render::water::render_water_reflections;
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::world::RuntimeWorld;
 use asciicker_engine::world::instance::RuntimeInstance;
@@ -68,6 +67,30 @@ fn render_terrain(terrain: &RuntimeTerrain, camera: &GameCamera) -> SampleBuffer
         false,
     );
     buf
+}
+
+fn draw_reflections(
+    buf: &mut SampleBuffer,
+    terrain: &RuntimeTerrain,
+    world: &RuntimeWorld,
+    registry: &MeshRegistry,
+    camera: &GameCamera,
+) {
+    let camera = camera.reflected(WATER_Z);
+    let planes = camera.planes_above_water(WATER_Z);
+    let mut patches = Vec::new();
+    terrain.query_visible(&planes, |p| patches.push(p));
+    let water = Some(WATER_Z);
+    render_patches(&mut buf.samples, W, H, &patches, &camera, water, true);
+    let visible = world.query_visible(&planes);
+    let meshes: Vec<_> = visible
+        .into_iter()
+        .filter_map(|instance| match instance {
+            RuntimeInstance::Mesh { mesh_id, tm, .. } => Some((registry.loaded.get(mesh_id)?, tm)),
+            _ => None,
+        })
+        .collect();
+    render_meshes(&mut buf.samples, [W, H], &meshes, &camera, water, true);
 }
 
 #[test]
@@ -159,15 +182,7 @@ fn water_mirrors_the_land_and_leaves_the_land_alone() {
             "the lake bed must not be drawn"
         );
         let mut after = render_terrain(&terrain, &camera);
-        render_water_reflections(
-            &mut after,
-            &terrain,
-            &world,
-            &registry,
-            &[],
-            &camera,
-            WATER_Z,
-        );
+        draw_reflections(&mut after, &terrain, &world, &registry, &camera);
         for (a, b) in after.samples.iter().zip(&before.samples) {
             if b.height >= WATER_Z + HEIGHT_SCALE as f32 / 8.0 {
                 assert_eq!(bytemuck::bytes_of(a), bytemuck::bytes_of(b), "land changed");

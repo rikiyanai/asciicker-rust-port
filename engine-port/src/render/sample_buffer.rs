@@ -72,10 +72,6 @@ impl Sample {
 
 /// 2x supersampled depth/color buffer for the CPU rasterizer.
 ///
-/// Uses a double-allocation pattern: `clear_state` holds a cached template
-/// of cleared samples, and `clear()` copies it into `samples` via
-/// `copy_from_slice` (compiles to memcpy because `Sample` is `Copy + Pod`).
-///
 /// Dimensions are `(2 * ascii_width + 4) x (2 * ascii_height + 4)`.
 #[derive(Resource)]
 pub struct SampleBuffer {
@@ -85,8 +81,6 @@ pub struct SampleBuffer {
     pub height: u32,
     /// Working sample storage (row-major: index = y * width + x).
     pub samples: Vec<Sample>,
-    /// Cached cleared template -- same size as `samples`.
-    clear_state: Vec<Sample>,
 }
 
 impl FromWorld for SampleBuffer {
@@ -102,23 +96,17 @@ impl SampleBuffer {
         let w = 2 * ascii_width + 4;
         let h = 2 * ascii_height + 4;
         let size = (w * h) as usize;
-        let clear_sample = Sample::clear_state();
-        let clear_state = vec![clear_sample; size];
-        let samples = clear_state.clone();
         Self {
             width: w,
             height: h,
-            samples,
-            clear_state,
+            samples: vec![Sample::clear_state(); size],
         }
     }
 
-    /// Clear all samples by copying the cached clear template.
-    ///
-    /// Because `Sample` is `Copy + Pod`, this compiles to a single `memcpy`.
+    /// Set all samples to the clear state.
     #[inline]
     pub fn clear(&mut self) {
-        self.samples.copy_from_slice(&self.clear_state);
+        self.samples.fill(Sample::clear_state());
     }
 
     /// Compute the flat index for coordinates `(x, y)`.

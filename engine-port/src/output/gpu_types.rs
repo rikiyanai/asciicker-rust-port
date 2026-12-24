@@ -66,24 +66,12 @@ pub fn extract_grid_data(
     extended: &ExtendedCells,
     config: &AsciiRenderConfig,
 ) -> ExtractedAsciiGrid {
-    let cell_count = grid.cells_count();
-
-    let mut fg_data = Vec::with_capacity(cell_count * 4);
-    for color in &grid.fg_colors {
-        fg_data.extend_from_slice(color);
-    }
-
-    let mut bg_data = Vec::with_capacity(cell_count * 4);
-    for color in &grid.bg_colors {
-        bg_data.extend_from_slice(color);
-    }
-
     ExtractedAsciiGrid {
         width: grid.width,
         height: grid.height,
         char_data: char_data(grid, extended),
-        fg_data,
-        bg_data,
+        fg_data: bytemuck::cast_slice(&grid.fg_colors).to_vec(),
+        bg_data: bytemuck::cast_slice(&grid.bg_colors).to_vec(),
         font_width: config.font_width,
         font_height: config.font_height,
         origin: config.origin,

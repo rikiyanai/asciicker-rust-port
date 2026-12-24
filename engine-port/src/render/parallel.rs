@@ -3,10 +3,46 @@
 //! Every helper hands each task its own rows, so results never depend on
 //! scheduling or thread count.
 
+use std::ops::Range;
+use std::sync::Mutex;
+
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
 
 fn pool() -> &'static ComputeTaskPool {
     ComputeTaskPool::get_or_init(TaskPool::default)
+}
+
+/// Whether two ranges have something in common.
+#[inline(always)]
+pub fn overlap(a: &Range<i32>, b: &Range<i32>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Height of the bands that `rows` rows are split into: at least `min`, but enough bands to share
+/// the work evenly.
+pub fn band_rows(rows: usize, min: usize) -> usize {
+    rows.div_ceil(24).max(min)
+}
+
+/// Run `f` on every item. Threads take the items one by one, and the calling thread helps, so
+/// a late or busy thread holds nothing up.
+pub fn par_each<T: Send>(items: &mut [T], f: impl Fn(&mut T) + Sync) {
+    let helpers = pool().thread_num().min(items.len().saturating_sub(1));
+    let queue = Mutex::new(items.iter_mut());
+    let work = || {
+        loop {
+            let item = queue.lock().unwrap().next();
+            let Some(item) = item else { return };
+            f(item);
+        }
+    };
+    let work = &work;
+    pool().scope(|scope| {
+        for _ in 0..helpers {
+            scope.spawn(async move { work() });
+        }
+        work();
+    });
 }
 
 /// Fill `out` (row-major, `width` wide) with `f(x, y)`.
@@ -29,25 +65,4 @@ pub fn par_rows<T: Send>(
         return;
     }
     out.par_chunk_map_mut(pool(), width * band, |chunk, rows| f(chunk * band, rows));
-}
-
-/// Like [`par_rows`], over two grids of the same shape.
-pub fn par_rows2<A: Send, B: Send>(
-    a: &mut [A],
-    b: &mut [B],
-    width: usize,
-    band: usize,
-    f: impl Fn(usize, &mut [A], &mut [B]) + Sync,
-) {
-    assert_eq!(a.len(), b.len());
-    if a.is_empty() {
-        return;
-    }
-    let chunk = width * band;
-    let f = &f;
-    pool().scope(|scope| {
-        for (i, (a, b)) in a.chunks_mut(chunk).zip(b.chunks_mut(chunk)).enumerate() {
-            scope.spawn(async move { f(i * band, a, b) });
-        }
-    });
 }

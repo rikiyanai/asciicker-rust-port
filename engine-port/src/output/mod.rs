@@ -17,6 +17,7 @@ use replay::{
 };
 
 use crate::actors::follow_local_player;
+use crate::render::debug_cells::RenderDebugGrid;
 use crate::system_sets::CharacterSet;
 use crate::ui::UiSet;
 
@@ -31,6 +32,12 @@ impl Plugin for AsciiOutputPlugin {
         app.init_resource::<VisualCaptureState>();
         app.init_resource::<ReplayHarnessConfig>();
         app.init_resource::<ReplayHarnessState>();
+        let world = app.world();
+        if world.resource::<VisualCaptureConfig>().enabled()
+            || world.resource::<ReplayHarnessConfig>().enabled()
+        {
+            app.init_resource::<RenderDebugGrid>();
+        }
 
         app.add_systems(
             Update,

@@ -9,7 +9,7 @@ use std::ops::Range;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 use crate::render::camera::GameCamera;
 use crate::render::math::project_vertex;
-use crate::render::parallel::{par_fill_cells, par_rows};
+use crate::render::parallel::{overlap, par_fill_cells, par_rows};
 use crate::render::rasterizer::{RasterShader, bresenham_rows, rasterize_rows};
 use crate::render::sample_buffer::{Sample, spare_bits};
 use crate::terrain::patch_runtime::RuntimePatch;
@@ -54,13 +54,14 @@ pub(super) struct TerrainShader<'a> {
 
 impl RasterShader<3> for TerrainShader<'_> {
     /// The lake bed is not drawn, so that the mirrored world can show there.
+    #[inline(always)]
     fn blend(&self, sample: &mut Sample, &[z, u, v]: &[f32; 3]) {
         // Higher terrain is on top of lower terrain; at equal height the first wins.
         if sample.height >= z {
             return;
         }
         let shore = HEIGHT_SCALE as f32 / 8.0;
-        let cell = |v: f32| (v.floor() as i32).clamp(0, VISUAL_CELLS as i32 - 1) as usize;
+        let cell = |v: f32| (v as i32).clamp(0, VISUAL_CELLS as i32 - 1) as usize;
         if self.reflection {
             if z >= self.water + shore {
                 return;
@@ -170,6 +171,7 @@ pub(super) fn triangle_corners(diag: u16, i: usize) -> [Corner; 3] {
 }
 
 /// Brightness of triangle `i`.
+#[inline(always)]
 pub(super) fn triangle_diffuse(patch: &RuntimePatch, i: usize, camera: &GameCamera) -> u8 {
     let height = |[y, x]: Corner| patch.height[y][x] as i32;
     // Slopes along the two axis-parallel edges of the triangle.
@@ -184,17 +186,25 @@ pub(super) fn triangle_diffuse(patch: &RuntimePatch, i: usize, camera: &GameCame
 }
 
 /// A patch with its vertices in sample-buffer coordinates, ready to rasterize.
-struct ProjectedPatch<'a> {
+pub(super) struct ProjectedPatch<'a> {
     patch: &'a RuntimePatch,
     vertices: [[ScreenVertex; HEIGHT_CELLS + 1]; HEIGHT_CELLS + 1],
     diffuse: [u8; TRIANGLES],
+    /// Screen columns the patch can cover.
+    pub columns: Range<i32>,
     /// Screen rows the patch can cover; empty if it misses the buffer.
-    rows: Range<i32>,
+    pub rows: Range<i32>,
 }
 
 impl<'a> ProjectedPatch<'a> {
     /// `None` if any part of the patch is behind the camera.
-    fn new(patch: &'a RuntimePatch, camera: &GameCamera, buf_w: i32, buf_h: i32) -> Option<Self> {
+    #[inline(always)]
+    pub fn new(
+        patch: &'a RuntimePatch,
+        camera: &GameCamera,
+        buf_w: i32,
+        buf_h: i32,
+    ) -> Option<Self> {
         let mut vertices = [[[0; 4]; HEIGHT_CELLS + 1]; HEIGHT_CELLS + 1];
         for (y, row) in vertices.iter_mut().enumerate() {
             for (x, vertex) in row.iter_mut().enumerate() {
@@ -212,16 +222,19 @@ impl<'a> ProjectedPatch<'a> {
             }
         }
         let diffuse = std::array::from_fn(|i| triangle_diffuse(patch, i, camera));
+        let [columns, rows] = covered_area(&vertices, buf_w, buf_h);
         Some(Self {
             patch,
-            rows: covered_rows(&vertices, buf_w, buf_h),
+            columns,
+            rows,
             vertices,
             diffuse,
         })
     }
 
     /// Draw the part of the patch inside screen rows `rows`; `buf` holds only those.
-    fn draw_rows(
+    #[inline(always)]
+    pub fn draw_rows(
         &self,
         buf: &mut [Sample],
         buf_w: i32,
@@ -229,7 +242,7 @@ impl<'a> ProjectedPatch<'a> {
         water: f32,
         reflection: bool,
     ) {
-        if self.rows.start >= rows.end || rows.start >= self.rows.end {
+        if !overlap(&self.rows, &rows) {
             return;
         }
         for (i, &diffuse) in self.diffuse.iter().enumerate() {
@@ -260,6 +273,7 @@ impl<'a> ProjectedPatch<'a> {
 }
 
 /// Mark the grid lines through the middle of a patch.
+#[inline(always)]
 pub(super) fn draw_grid_cross(
     buf: &mut [Sample],
     buf_w: i32,
@@ -281,13 +295,14 @@ pub(super) fn draw_grid_cross(
     }
 }
 
-/// Buffer rows inside the screen bounding box of the projected corners.
+/// Buffer columns and rows inside the screen bounding box of the projected corners.
 /// Empty when the box misses the buffer.
-fn covered_rows<const N: usize>(
+#[inline(always)]
+fn covered_area<const N: usize>(
     vertices: &[[ScreenVertex; N]; N],
     buf_w: i32,
     buf_h: i32,
-) -> Range<i32> {
+) -> [Range<i32>; 2] {
     let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
     for vertex in vertices.iter().flatten() {
         for axis in 0..2 {
@@ -297,9 +312,9 @@ fn covered_rows<const N: usize>(
     }
     // A grid line can be drawn on the row or column just past the last vertex.
     if hi[0] >= 0 && hi[1] >= 0 && lo[0] < buf_w && lo[1] < buf_h {
-        lo[1].max(0)..(hi[1] + 1).min(buf_h)
+        [(0, buf_w), (1, buf_h)].map(|(axis, end)| lo[axis].max(0)..(hi[axis] + 1).min(end))
     } else {
-        0..0
+        [0..0, 0..0]
     }
 }
 

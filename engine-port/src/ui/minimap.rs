@@ -2,22 +2,25 @@
 //! everybody around the player. Ported from C++ `minimap_renderer.cpp`.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use bevy::prelude::*;
 
 use super::cells::{UiCells, color::BLACK};
 use super::data::{ActorKind, LocalVitals, MapMarker, MapMarkers, RemoteActor, RemoteActors};
 use super::{UiSet, UiState};
-use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex};
+use crate::asset_loader::akm_mesh::{AkmFace, AkmMesh, AkmVertex};
 use crate::asset_loader::constants::VISUAL_CELLS;
 use crate::render::WaterConfig;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::camera::GameCamera;
 use crate::render::material::Material;
+use crate::render::parallel::par_each;
+use crate::render::simd::vectorized;
 use crate::render::spherical::Planet;
 use crate::terrain::RuntimeTerrain;
 use crate::world::RuntimeWorld;
-use crate::world::instance::RuntimeInstance;
+use crate::world::instance::{Bbox, RuntimeInstance};
 
 const WIDTH: i32 = 32;
 const HEIGHT: i32 = 16;
@@ -29,6 +32,8 @@ const INFO_LINES: i32 = 2;
 const SCALE: f32 = 48.0;
 /// Buildings that cover fewer cells are left out.
 const MIN_FOOTPRINT: usize = 2;
+/// Buildings that a thread looks at in one go.
+const BUILDINGS: usize = 16;
 
 const LAVA: usize = 5;
 /// Colors of the terminal palette.
@@ -41,6 +46,9 @@ const BRIGHT: u8 = 0xFF;
 
 /// One value for each cell of the map, the lower row first.
 type Cells = [bool; (WIDTH * HEIGHT) as usize];
+const NOTHING: Cells = [false; (WIDTH * HEIGHT) as usize];
+/// Columns and rows of the map.
+type Area = [Range<i32>; 2];
 
 pub(super) struct MinimapPlugin;
 
@@ -171,7 +179,6 @@ impl Minimap<'_> {
 
     /// The cells under buildings.
     fn footprints(&self) -> Cells {
-        let mut occupied = [false; (WIDTH * HEIGHT) as usize];
         // On a sphere buildings from farther away on the map can be near.
         let reach = if self.planet.is_some() { 2.0 } else { 1.0 };
         let [min, max] = [-reach, reach].map(|side| {
@@ -179,6 +186,7 @@ impl Minimap<'_> {
                 self.local.pos[axis] as f64 + side * (CENTER[axis] as f32 * SCALE) as f64
             })
         });
+        let mut buildings = Vec::new();
         for instance in &self.world.instances {
             let RuntimeInstance::Mesh {
                 mesh_id, tm, bbox, ..
@@ -191,56 +199,68 @@ impl Minimap<'_> {
             if is_outside || !instance.is_visible() {
                 continue;
             }
-            let Some(mesh) = self.meshes.get(mesh_id) else {
+            let bounds = self.planet.is_none().then(|| self.cells_inside(bbox));
+            if bounds.as_ref().is_some_and(|b| count(b) < MIN_FOOTPRINT) {
                 continue;
-            };
-            let covered = self.footprint(mesh, tm);
-            if covered.iter().filter(|&&c| c).count() >= MIN_FOOTPRINT {
-                for (all, covered) in occupied.iter_mut().zip(covered) {
-                    *all |= covered;
+            }
+            if let Some(mesh) = self.meshes.get(mesh_id) {
+                buildings.push((mesh, tm, bounds));
+            }
+        }
+        let mut parts: Vec<_> = buildings
+            .chunks(BUILDINGS)
+            .map(|buildings| (buildings, NOTHING))
+            .collect();
+        par_each(&mut parts, |(buildings, occupied)| {
+            for (mesh, tm, bounds) in *buildings {
+                let is_known = |[columns, rows]: &Area| {
+                    let mut cells = rows
+                        .clone()
+                        .flat_map(|y| columns.clone().map(move |x| [x, y]));
+                    cells.all(|cell| occupied[index(cell)])
+                };
+                if bounds.as_ref().is_some_and(is_known) {
+                    continue;
+                }
+                let mut covered = NOTHING;
+                self.footprint(mesh, tm, &mut covered);
+                if covered.iter().filter(|&&c| c).count() >= MIN_FOOTPRINT {
+                    add(occupied, &covered);
                 }
             }
+        });
+        let mut occupied = NOTHING;
+        for (_, part) in &parts {
+            add(&mut occupied, part);
         }
         occupied
     }
 
-    /// The cells whose middle is below a mesh.
-    fn footprint(&self, mesh: &AkmMesh, tm: &[f64; 16]) -> Cells {
-        let mut covered = [false; (WIDTH * HEIGHT) as usize];
-        // In cells, with the middle of the lower left cell at zero.
-        let place = |v: &AkmVertex| {
-            let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
-            let world = [0, 1]
-                .map(|axis| tm[axis] * x + tm[4 + axis] * y + tm[8 + axis] * z + tm[12 + axis]);
-            let way = match self.planet {
-                Some(planet) => planet.way_to(world.map(|v| v as f32)).map(f64::from),
-                None => [0, 1].map(|axis| world[axis] - self.local.pos[axis] as f64),
-            };
-            [0, 1].map(|axis| way[axis] / SCALE as f64 + CENTER[axis] as f64 - 0.5)
+    /// The cells with their middle inside of bounds on a flat map, or slightly beside them.
+    fn cells_inside(&self, bbox: &Bbox) -> Area {
+        let range = |axis: usize, size: i32| {
+            let [first, last] = [bbox[2 * axis], bbox[2 * axis + 1]].map(|side| {
+                let way = side - self.local.pos[axis] as f64;
+                way / SCALE as f64 + CENTER[axis] as f64 - 0.5
+            });
+            let first = (first - 1e-3).ceil().max(0.0) as i32;
+            let last = (last + 1e-3).floor().min((size - 1) as f64) as i32;
+            first..last + 1
         };
-        let vertices: Vec<_> = mesh.vertices.iter().map(place).collect();
-        for face in &mesh.faces {
-            let corners = face.indices.map(|i| vertices[i as usize]);
-            // Few of the triangles contain the middle of a cell.
-            let range = |axis: usize, size: i32| {
-                let [a, b, c] = corners.map(|corner| corner[axis]);
-                let first = a.min(b).min(c).ceil().max(0.0) as i32;
-                let last = a.max(b).max(c).floor().min((size - 1) as f64) as i32;
-                first..last + 1
-            };
-            let columns = range(0, WIDTH);
-            if columns.is_empty() {
-                continue;
-            }
-            for y in range(1, HEIGHT) {
-                for x in columns.clone() {
-                    if is_in_triangle([x as f64, y as f64], corners) {
-                        covered[index([x, y])] = true;
-                    }
-                }
-            }
+        [range(0, WIDTH), range(1, HEIGHT)]
+    }
+
+    /// Mark the cells whose middle is below a mesh.
+    fn footprint(&self, mesh: &AkmMesh, tm: &[f64; 16], covered: &mut Cells) {
+        let mut corners = Vec::with_capacity(mesh.vertices.len());
+        match self.planet {
+            None => place_flat(&mesh.vertices, tm, self.local.pos, &mut corners),
+            Some(planet) => corners.extend(mesh.vertices.iter().map(|v| {
+                let way = planet.way_to(transform(tm, v).map(|v| v as f32));
+                to_cells(way.map(f64::from))
+            })),
         }
-        covered
+        cover(&mesh.faces, &corners, covered);
     }
 
     /// Cell of a position, if it is on the map.
@@ -331,6 +351,71 @@ impl Minimap<'_> {
     }
 }
 
+/// Horizontal place of a vertex in the world.
+#[inline(always)]
+fn transform(tm: &[f64; 16], v: &AkmVertex) -> [f64; 2] {
+    let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
+    [0, 1].map(|axis| tm[axis] * x + tm[4 + axis] * y + tm[8 + axis] * z + tm[12 + axis])
+}
+
+/// A way from the player in cells, with the middle of the lower left cell at zero.
+#[inline(always)]
+fn to_cells(way: [f64; 2]) -> [f64; 2] {
+    [0, 1].map(|axis| way[axis] / SCALE as f64 + CENTER[axis] as f64 - 0.5)
+}
+
+vectorized! {
+    fn place_flat(
+        vertices: &[AkmVertex],
+        tm: &[f64; 16],
+        player: [f32; 3],
+        corners: &mut Vec<[f64; 2]>,
+    ) {
+        corners.extend(vertices.iter().map(|v| {
+            let world = transform(tm, v);
+            to_cells([0, 1].map(|axis| world[axis] - player[axis] as f64))
+        }));
+    }
+}
+
+vectorized! {
+    /// Mark the cells whose middle is in one of the triangles.
+    fn cover(faces: &[AkmFace], corners: &[[f64; 2]], covered: &mut Cells) {
+        for face in faces {
+            let corners = face.indices.map(|i| corners[i as usize]);
+            // Few of the triangles contain the middle of a cell.
+            let range = |axis: usize, size: i32| {
+                let [a, b, c] = corners.map(|corner| corner[axis]);
+                let first = a.min(b).min(c).ceil().max(0.0) as i32;
+                let last = a.max(b).max(c).floor().min((size - 1) as f64) as i32;
+                first..last + 1
+            };
+            let columns = range(0, WIDTH);
+            if columns.is_empty() {
+                continue;
+            }
+            for y in range(1, HEIGHT) {
+                for x in columns.clone() {
+                    if is_in_triangle([x as f64, y as f64], corners) {
+                        covered[index([x, y])] = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn count([columns, rows]: &Area) -> usize {
+    columns.len() * rows.len()
+}
+
+fn add(all: &mut Cells, more: &Cells) {
+    for (all, more) in all.iter_mut().zip(more) {
+        *all |= more;
+    }
+}
+
+#[inline(always)]
 fn index([x, y]: [i32; 2]) -> usize {
     (y * WIDTH + x) as usize
 }
@@ -345,6 +430,7 @@ fn color(rgb: [u8; 3]) -> u8 {
     16 + 36 * r + 6 * g + b
 }
 
+#[inline(always)]
 fn is_in_triangle([px, py]: [f64; 2], [a, b, c]: [[f64; 2]; 3]) -> bool {
     let side = |p: [f64; 2], q: [f64; 2]| (px - q[0]) * (p[1] - q[1]) - (p[0] - q[0]) * (py - q[1]);
     let sides = [side(a, b), side(b, c), side(c, a)];
