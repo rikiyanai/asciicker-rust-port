@@ -694,6 +694,21 @@ def turn_over(cells, height):
     return {(x, height - 1 - y): (flip.get(glyph, glyph), fg, bg) for (x, y), (glyph, fg, bg) in cells.items()}
 
 
+def hide_behind_bee(cells, angle, frame):
+    """The water sees the bee from below: it covers the rider where the model's rider is missing."""
+    if angle in (2, 6):
+        return cells
+    name, rider, bee = MODELS["bee-rider"]
+    sheet = model(name)
+    column = sheet.length + frame
+
+    def is_covered(x, y):
+        shown = [sheet.cell(layer, angle, column, x, y)[2] != MAGENTA for layer in (rider, bee)]
+        return shown == [False, True]
+
+    return {at: cell for at, cell in cells.items() if not is_covered(*at)}
+
+
 def build(skin, family):
     if (skin, family) not in FILES:
         raise ValueError(f"{skin} has no {family} sheet here")
@@ -706,6 +721,8 @@ def build(skin, family):
             else:
                 cells = upright_frame(skin, family, angle, frame)
                 halves = [cells, turn_over(cells, source.fh)]
+                if family == "bee-rider":
+                    halves[1] = hide_behind_bee(halves[1], angle, frame)
             for half, cells in enumerate(halves):
                 for (x, y), cell in cells.items():
                     assert 0 <= x < source.fw and 0 <= y < source.fh

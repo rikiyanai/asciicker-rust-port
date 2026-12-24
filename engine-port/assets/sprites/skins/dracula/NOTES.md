@@ -50,3 +50,7 @@ wings of the bee). The cape lies on the back of the wolf, so the rider comes aft
 tip reaches the edge of the frame, uncut, at angles 1, 2, 6 and 7 (walk 3, 4, 7, 8; attack 3, 6).
 Angle 0 on the wolf: the ears (character 30 on a transparent ground) belong to `mount_front`. They
 replace the character of the body's cell and take the body's colour as ground.
+In the reflection they are character 31.
+
+The reflection of the bee is seen from below: at all angles but 2 and 6 its belly and wings hide his
+legs, and at some his hands. They are left out of the body there.

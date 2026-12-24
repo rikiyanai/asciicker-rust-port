@@ -53,3 +53,7 @@ the model, but his longer head is then hard to read. The shield and the sword fi
 The body is already cut where the mount is in front of the rider (angles 0, 1 and 7 of the wolf, the
 wings of the bee). Angle 0 on the wolf: the ears (character 30 on a transparent ground) belong to
 `mount_front`. They replace the character of the body's cell and take the body's colour as ground.
+In the reflection they are character 31.
+
+The reflection of the bee is seen from below: at all angles but 2 and 6 its belly and wings hide his
+legs, and at some his hands. They are left out of the body there.
