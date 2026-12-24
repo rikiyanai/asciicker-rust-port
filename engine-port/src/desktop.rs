@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use asciicker_engine::app::add_game;
 use asciicker_engine::cli::{self, Command, Invocation, LaunchOptions};
 use asciicker_engine::commands;
+use asciicker_engine::crash;
 use asciicker_engine::observe::ObservePlugin;
 use asciicker_engine::render::parallel::task_pools;
 use asciicker_engine::session::hosting;
@@ -69,13 +70,21 @@ pub fn main() -> ExitCode {
 }
 
 fn play(options: LaunchOptions) -> Result<AppExit, String> {
-    if let Err(error) = commands::check_assets() {
-        if options.observe.is_none() && !options.terminal && std::io::stderr().is_terminal() {
-            show_error(&error);
+    let has_window = options.observe.is_none() && !options.terminal;
+    // The console of a game that was started from the desktop closes with it.
+    let show = |error: &String| {
+        if has_window && std::io::stderr().is_terminal() {
+            crash::show(error);
         }
-        return Err(error);
+    };
+    commands::check_assets().inspect_err(show)?;
+    if !has_window {
+        return run(options);
     }
+    crash::run(crash::report_file(), || run(options)).inspect_err(show)
+}
 
+fn run(options: LaunchOptions) -> Result<AppExit, String> {
     let mut app = App::new();
     let assets = AssetPlugin {
         // Maps may lie anywhere.
@@ -114,17 +123,3 @@ fn play(options: LaunchOptions) -> Result<AppExit, String> {
 
     Ok(app.run())
 }
-
-/// The console of a game that was started from the desktop closes with it.
-#[cfg(windows)]
-fn show_error(error: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-    use windows_sys::w;
-
-    let text: Vec<u16> = error.encode_utf16().chain([0]).collect();
-    // SAFETY: both texts end with zero and live until the function returns.
-    unsafe { MessageBoxW(0, text.as_ptr(), w!("Asciicker"), MB_OK | MB_ICONERROR) };
-}
-
-#[cfg(not(windows))]
-fn show_error(_: &str) {}

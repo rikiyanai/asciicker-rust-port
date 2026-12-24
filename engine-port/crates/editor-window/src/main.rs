@@ -1,5 +1,6 @@
 //! `asciiid`, the map editor.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -10,6 +11,7 @@ use asciicker_editor::window::NoWindow;
 use asciicker_editor_window::app;
 use asciicker_editor_window::desk::Desk;
 use asciicker_engine::commands::check_assets;
+use asciicker_engine::crash;
 use asciicker_engine::files::base_path;
 use bevy::app::AppExit;
 
@@ -134,9 +136,16 @@ fn main() -> ExitCode {
             None => write_out(&format!("[CDP] Error: invalid port {port}\n")),
         }
     }
-    match app::run(desk, size) {
-        AppExit::Success => ExitCode::SUCCESS,
-        AppExit::Error(code) => ExitCode::from(code.get()),
+    match crash::run(crash::report_file(), || Ok(app::run(desk, size))) {
+        Ok(AppExit::Success) => ExitCode::SUCCESS,
+        Ok(AppExit::Error(code)) => ExitCode::from(code.get()),
+        Err(error) => {
+            write_out(&format!("[EDITOR] {error}\n"));
+            if std::io::stderr().is_terminal() {
+                crash::show(&error);
+            }
+            ExitCode::FAILURE
+        }
     }
 }
 

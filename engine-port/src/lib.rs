@@ -6,6 +6,8 @@ pub mod classic_view;
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod commands;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod crash;
 pub mod files;
 pub mod game;
 pub mod input;

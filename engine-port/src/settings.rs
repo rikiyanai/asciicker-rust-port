@@ -168,7 +168,7 @@ impl Storage {
 
 /// As in C++, beside the program if there is no other place.
 #[cfg(not(target_arch = "wasm32"))]
-fn user_dir() -> PathBuf {
+pub(crate) fn user_dir() -> PathBuf {
     let variables: &[&str] = match cfg!(windows) {
         true => &["APPDATA"],
         false => &["SNAP_USER_DATA", "HOME"],
