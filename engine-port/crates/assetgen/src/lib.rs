@@ -9,6 +9,7 @@ pub mod glyphs;
 pub mod normalize;
 pub mod picture;
 pub mod pipeline;
+pub mod structures;
 pub mod subcell;
 pub mod template;
 pub mod trace;

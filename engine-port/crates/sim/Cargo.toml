@@ -5,6 +5,8 @@ edition = "2024"
 description = "Rules, movement and network protocol of Asciicker, without a window or an engine"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2.0"
 # The clocks of the browser, elsewhere those of `std`.
 web-time = "1"

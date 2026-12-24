@@ -16,6 +16,8 @@ const HOVER: f32 = 0.25;
 const JUMP_SPEED: f32 = 10.0;
 const MAX_RISE: f32 = 20.0;
 const MAX_CONTACT: f32 = 5.0;
+/// Contact of those who have stood or walked for a few steps.
+const FIRM: f32 = 3.0;
 /// Those who push and do not move for so many steps slide along whatever they touch.
 const PATIENCE: u32 = 2;
 /// Bees do not rise further than this above everything around them.
@@ -156,7 +158,13 @@ pub fn step(
     if input.jump && (next.is_grounded() || is_bee) {
         next.contact = 0.0;
         if !is_bee || next.pos[2] < soup.max_height + BEE_CEILING {
-            next.vel[2] = next.vel[2].max(0.0) + JUMP_SPEED;
+            next.vel[2] = if !has_faults && !is_bee && prev.contact < FIRM {
+                // Whoever has only just touched something may still rise from the last jump. In
+                // C++ each touch makes them faster, and they fly up beside a block.
+                next.vel[2].max(JUMP_SPEED)
+            } else {
+                next.vel[2].max(0.0) + JUMP_SPEED
+            };
         }
     }
     let grounded = next.is_grounded();

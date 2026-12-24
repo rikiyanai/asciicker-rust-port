@@ -15,6 +15,7 @@ use crate::protocol::{
     ClientMessage, Contract, ItemAction, ItemChange, Joined, MoveInput, NPC_ID_BASE, RefuseReason,
     ServerMessage, Snapshot, item_action, item_change, move_flags, snapshot_state,
 };
+use crate::structures::{STRUCTURES, id};
 
 use crate::transport::{
     ClientEvent, ClientTransport, Closed, Delivery, Health, MemoryClient, MemoryConnector,
@@ -335,11 +336,19 @@ fn blocks_are_stacked_on_up_to_four_others() {
     use item_id::*;
     for (definitions, tops) in [
         (vec![BLOCK; 6], vec![16.0, 32.0, 48.0, 64.0, 80.0]),
-        (vec![PILLAR; 6], vec![120.0, 240.0, 360.0, 480.0, 600.0]),
+        (vec![PILLAR; 6], vec![128.0, 256.0, 384.0, 512.0, 640.0]),
         (vec![STEPS; 6], vec![40.0, 80.0, 120.0, 160.0, 200.0]),
-        (vec![PILLAR, TALL_BLOCK, STEPS], vec![120.0, 160.0, 200.0]),
+        (vec![PILLAR, TALL_BLOCK, STEPS], vec![128.0, 168.0]),
+        (
+            vec![id("yy_wall"); 6],
+            vec![128.0, 256.0, 384.0, 512.0, 640.0],
+        ),
+        (
+            vec![PILLAR, id("yy_slab"), id("yy_doorway"), id("yy_slab")],
+            vec![128.0, 144.0, 272.0],
+        ),
         // What is slim stands on the middle treads.
-        (vec![STEPS, PILLAR], vec![40.0, 150.0]),
+        (vec![STEPS, PILLAR], vec![40.0, 158.0]),
     ] {
         let (mut server, mut client, mut watcher) = start_with_items(&definitions, 90.0);
         let mut placed = Vec::new();
@@ -360,10 +369,92 @@ fn blocks_are_stacked_on_up_to_four_others() {
     }
 }
 
+/// Where the player stands and looks to place each piece of a house of 12 by 12, whose first pillar
+/// is at 0, 0, and where the piece goes. Always outside and on the ground.
+const HOUSE: [(&str, [f32; 2], f32, [f32; 3]); 12] = [
+    ("yy_pillar", [0.0, -4.0], 180.0, [0.0, 0.0, 0.0]),
+    ("yy_wall", [6.0, -6.0], 180.0, [6.0, 0.0, 0.0]),
+    ("yy_pillar", [12.0, -4.0], 180.0, [12.0, 0.0, 0.0]),
+    ("yy_wall", [18.0, 6.0], 270.0, [12.0, 6.0, 0.0]),
+    ("yy_pillar", [16.0, 12.0], 270.0, [12.0, 12.0, 0.0]),
+    ("yy_wall", [6.0, 18.0], 0.0, [6.0, 12.0, 0.0]),
+    ("yy_pillar", [0.0, 16.0], 0.0, [0.0, 12.0, 0.0]),
+    ("yy_doorway", [-6.0, 6.0], 90.0, [0.0, 6.0, 0.0]),
+    ("yy_slab", [0.0, -6.0], 180.0, [0.0, 0.0, 128.0]),
+    ("yy_slab", [8.0, -6.0], 180.0, [8.0, 0.0, 128.0]),
+    ("yy_slab", [-6.0, 8.0], 90.0, [0.0, 8.0, 128.0]),
+    ("yy_slab", [8.0, 14.5], 0.0, [8.0, 8.0, 128.0]),
+];
+
+#[test]
+fn slabs_are_stacked_as_high_as_players_reach() {
+    let (mut server, mut client, mut watcher) = start_with_items(&[id("yy_slab"); 12], 90.0);
+    let mut next = |item| place(&mut server, [&mut client, &mut watcher], item);
+    let heights: Vec<f32> = (1..=12)
+        .filter_map(|item| Some(next(item)?.pos[2] - START[2]))
+        .collect();
+    let reach = catalog::structure("yy_slab").unwrap().block().reach;
+    assert_eq!(heights.last(), Some(&reach), "{heights:?}");
+}
+
+#[test]
+fn a_house_is_built_from_the_ground_and_taken_back() {
+    let definitions = HOUSE.map(|(slug, ..)| id(slug));
+    let (mut server, mut client, mut watcher) = start_with_items(&definitions, 0.0);
+    // Places are the middles of squares.
+    let origin = [START[0].floor() + 0.5, START[1].floor() + 0.5];
+    let go = |server: &mut Server, [x, y]: [f32; 2], facing: f32| {
+        let body = &mut server.player_mut(0).unwrap().body;
+        body.teleport([origin[0] + x, origin[1] + y, START[2]]);
+        body.actor.state.facing = facing;
+    };
+    for (item, (slug, from, facing, goal)) in (1..).zip(HOUSE) {
+        go(&mut server, from, facing);
+        let told = place(&mut server, [&mut client, &mut watcher], item).expect(slug);
+        let [x, y, z] = told.pos;
+        let place = [x - origin[0], y - origin[1], z - START[2]];
+        assert_eq!(place, goal, "{item}: {slug}");
+    }
+    assert_eq!(server.blocks.iter().flatten().count(), HOUSE.len());
+
+    for (item, (slug, from, facing, _)) in (1..).zip(HOUSE) {
+        // The walls are gone when the last slab is taken, which is too far from outside.
+        let closer = [0, 1].map(|i| from[i].clamp(-5.0, 13.5));
+        go(&mut server, closer, facing);
+        client.act(item_action::PICKUP, item);
+        server.tick();
+        let kinds: Vec<u8> = watcher.item_changes().iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [item_change::PICKUP], "{item}: {slug}");
+    }
+    assert_eq!(server.blocks.iter().flatten().count(), 0);
+}
+
+#[test]
+fn a_slab_needs_something_below_it() {
+    let (mut server, mut client, mut watcher) =
+        start_with_items(&[item_id::PILLAR, id("yy_slab"), id("yy_slab")], 90.0);
+    let mut next = |server: &mut Server, item| {
+        let told = place(server, [&mut client, &mut watcher], item)?;
+        Some(told.pos[2] - START[2])
+    };
+    assert_eq!(next(&mut server, 1), Some(0.0));
+    // Onto the pillar even if the middle is a bit beside it.
+    let [x, y, z] = START;
+    let body = &mut server.player_mut(0).unwrap().body;
+    body.teleport([x - 3.0, y + 3.0, z]);
+    body.actor.state.facing = 90.0;
+    assert_eq!(next(&mut server, 2), Some(128.0));
+    // Beside the first slab nothing holds the second one.
+    let body = &mut server.player_mut(0).unwrap().body;
+    body.teleport([x + 6.0, y, z]);
+    body.actor.state.facing = 90.0;
+    assert_eq!(next(&mut server, 3), Some(0.0));
+}
+
 #[test]
 fn weapons_break_blocks_if_the_server_wants_it() {
     use item_id::*;
-    for block in [BLOCK, TALL_BLOCK, STEPS, PILLAR] {
+    for block in STRUCTURES.iter().map(|structure| structure.item.id) {
         let (mut server, mut client, mut watcher) = start_with_items(&[block, SWORD], 90.0);
         place(&mut server, [&mut client, &mut watcher], 1).expect("the block is placed");
         let mut swing = |server: &mut Server| {
@@ -560,6 +651,60 @@ fn npcs_find_a_way_around_a_pillar() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn npcs_find_a_way_around_a_wall_and_through_a_doorway() {
+    let row = |middle| {
+        let wall = |y| (id("yy_wall"), [15.0, y, 0.0], 1);
+        [wall(-8.0), (id(middle), [15.0, 0.0, 0.0], 1), wall(8.0)]
+    };
+    for is_enemy in [false, true] {
+        let near = if is_enemy { 3.0 } else { 9.0 };
+        for y in [0.0, 1.0, -2.0, 3.0, -3.5] {
+            let (mut server, _client) = with_npc(is_enemy, [25.0, y], &row("yy_doorway"));
+            let (end, highest) = walk_of_npc(&mut server, [0.0; 2]);
+            let distance = end[0].hypot(end[1]);
+            assert!(
+                distance < near && highest < 1.0,
+                "enemy {is_enemy}, from {y}: {end:?}"
+            );
+        }
+        for y in [0.0, 1.0, -3.0] {
+            let alone = [(id("yy_wall"), [15.0, 0.0, 0.0], 1)];
+            let (mut server, _client) = with_npc(is_enemy, [25.0, y], &alone);
+            let (end, highest) = walk_of_npc(&mut server, [0.0; 2]);
+            assert!(
+                end[0].hypot(end[1]) < near && highest < 1.0,
+                "enemy {is_enemy}, from {y}: {end:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_enemy_comes_in_through_the_door_only() {
+    let house: Vec<_> = HOUSE
+        .iter()
+        .map(|&(slug, _, facing, at)| {
+            let kind = catalog::structure(slug).unwrap().block();
+            (id(slug), at, blocks::turn(kind, facing))
+        })
+        .collect();
+    // They walk along walls, but do not think of a door on another side.
+    for (from, arrives) in [
+        ([-15.0, 6.0], true),
+        ([-15.0, 1.0], true),
+        ([-10.0, 15.0], true),
+        ([6.0, -12.0], false),
+        ([25.0, 6.0], false),
+    ] {
+        let (mut server, _client) = with_npc(true, from, &house);
+        let (end, highest) = walk_of_npc(&mut server, [6.0, 6.0]);
+        assert!(highest < 1.0, "from {from:?}: {end:?}");
+        let is_inside = (0.0..12.0).contains(&end[0]) && (0.0..12.0).contains(&end[1]);
+        assert_eq!(is_inside, arrives, "from {from:?}: {end:?}");
     }
 }
 

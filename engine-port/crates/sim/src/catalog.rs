@@ -1,4 +1,11 @@
-//! Every id the server hands out: profiles, skins, items, mounts, and what they mean.
+//! Every id the server hands out: profiles, skins, items, mounts, and what they mean. What players
+//! build with is in `structures.json`.
+
+use std::sync::LazyLock;
+
+pub use crate::structures::{
+    CUBE, Drawing, Material, Part, STRUCTURES, Side, Structure, structure,
+};
 
 /// Slots of an appearance entry and of an equipped item.
 pub mod slot {
@@ -153,7 +160,7 @@ pub enum ItemUse {
     Block = 6,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Item {
     pub id: u16,
     pub slot: u16,
@@ -175,27 +182,9 @@ pub struct Item {
     pub block: Option<Block>,
 }
 
-/// The lowest and the highest corner of a part of a block, which reaches from -1 to 1 across and
-/// from 0 to 1 up.
-pub type Part = [[f32; 3]; 2];
-
-pub const CUBE: &[Part] = &[[[-1.0, -1.0, 0.0], [1.0, 1.0, 1.0]]];
-/// Four treads that rise to the south.
-const STEPS: &[Part] = &[
-    [[-1.0, 0.5, 0.0], [1.0, 1.0, 0.25]],
-    [[-1.0, 0.0, 0.0], [1.0, 0.5, 0.5]],
-    [[-1.0, -0.5, 0.0], [1.0, 0.0, 0.75]],
-    [[-1.0, -1.0, 0.0], [1.0, -0.5, 1.0]],
-];
-/// A shaft with a wider top. Characters fit below the top.
-const PILLAR: &[Part] = &[
-    [[-0.5, -0.5, 0.0], [0.5, 0.5, 0.875]],
-    [[-1.0, -1.0, 0.875], [1.0, 1.0, 1.0]],
-];
-
 /// An item that can be placed in the world as a solid thing. Placeable items are only picked up
 /// on request.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Block {
     pub durability: u16,
     pub place_distance: f32,
@@ -205,14 +194,24 @@ pub struct Block {
     pub parts: &'static [Part],
     /// Whether it turns with the one who places it.
     pub is_directed: bool,
+    /// Whether it lies on whatever is below any part of it, beside others of its kind. Other blocks
+    /// need something below their middle to stand on.
+    pub is_deck: bool,
+    /// Up to which raw height above their feet players can put it on something.
+    pub reach: f32,
     /// Mesh in `assets/meshes`, without extension.
     pub mesh: &'static str,
 }
 
 pub const DEFAULT_SWING_TICKS: u32 = 8;
 
-/// The last two are additions of this port.
-pub static ITEMS: [Item; 11] = [
+/// Gear, mounts and then the structures, by id.
+pub static ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| {
+    let structures = STRUCTURES.iter().map(|structure| structure.item.clone());
+    GEAR.iter().cloned().chain(structures).collect()
+});
+
+static GEAR: [Item; 7] = [
     wearable(item_id::SHIELD, slot::SHIELD, "shield_item", "item-shield"),
     Item {
         usage: ItemUse::Weapon,
@@ -245,28 +244,6 @@ pub static ITEMS: [Item; 11] = [
             "item-crossbow",
         )
     },
-    block(item_id::BLOCK, "legacy_yy_block", 16.0),
-    block(item_id::TALL_BLOCK, "tall_yy_block", 40.0),
-    Item {
-        sprite: "yy-steps-angles",
-        block: Some(Block {
-            parts: STEPS,
-            is_directed: true,
-            mesh: "yy_steps_mesh",
-            ..cube(40.0)
-        }),
-        ..block(item_id::STEPS, "yy_steps", 40.0)
-    },
-    Item {
-        sprite: "yy-pillar-angles",
-        block: Some(Block {
-            half_width: 2.0,
-            parts: PILLAR,
-            mesh: "yy_pillar_mesh",
-            ..cube(120.0)
-        }),
-        ..block(item_id::PILLAR, "yy_pillar", 120.0)
-    },
 ];
 
 const fn wearable(id: u16, slot: u16, slug: &'static str, sprite: &'static str) -> Item {
@@ -283,27 +260,6 @@ const fn wearable(id: u16, slot: u16, slug: &'static str, sprite: &'static str) 
         projectile_units_per_tick: 0.0,
         break_power: 0,
         block: None,
-    }
-}
-
-const fn block(id: u16, slug: &'static str, height: f32) -> Item {
-    Item {
-        usage: ItemUse::Block,
-        break_power: 1,
-        block: Some(cube(height)),
-        ..wearable(id, slot::HELD, slug, "legacy-yy-block-angles")
-    }
-}
-
-const fn cube(height: f32) -> Block {
-    Block {
-        durability: 3,
-        place_distance: 4.0,
-        half_width: 4.0,
-        height,
-        parts: CUBE,
-        is_directed: false,
-        mesh: "legacy_yy_block_mesh",
     }
 }
 
