@@ -1,6 +1,7 @@
 //! From the server to the player: actors, items, interface and sounds.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use asciicker_sim::appearance::{self, Appearance, Life, Locomotion, Presentation};
 use asciicker_sim::catalog::{self, slot};
@@ -34,6 +35,8 @@ use crate::ui::{UiCells, UiState};
 const MOST_BUBBLES: usize = 3;
 /// Nobody rises as fast on a slope, in raw heights per sixtieth of a second.
 const JUMPING: f32 = 5.0;
+/// The server has answered a jump by then.
+const JUMP_ANSWER: Duration = Duration::from_millis(500);
 
 /// Keeps one entity for everybody the server shows, and tells what can be heard of them.
 pub(super) fn show_actors(
@@ -43,9 +46,13 @@ pub(super) fn show_actors(
     mut entities: Local<HashMap<u16, Entity>>,
     mut actors: Query<&mut Actor>,
     mut sounds: MessageWriter<ActorSound>,
+    time: Res<Time<Real>>,
 ) {
     let client = game.client();
     let now = client.map_or(0, |client| client.world().tick());
+    // Players are thrown up as well. Of others the server does not tell why they rise.
+    let jumped = game.0.as_ref().and_then(|running| running.jumped);
+    let has_jumped = jumped.is_some_and(|jumped| time.elapsed() - jumped < JUMP_ANSWER);
     let is_news = now != tick.0;
     tick.0 = now;
 
@@ -63,7 +70,7 @@ pub(super) fn show_actors(
     for seen in client.world().actors() {
         let is_own = Some(seen.id) == client.id();
         if is_news {
-            sounds.write(sound(seen, is_own, now));
+            sounds.write(sound(seen, is_own, !is_own || has_jumped, now));
         }
         // The server tells how somebody looks before it tells where they are.
         let Some(look) = client.world().appearance(seen.id) else {
@@ -83,7 +90,7 @@ pub(super) fn show_actors(
     }
 }
 
-fn sound(seen: &client::Actor, own: bool, tick: u32) -> ActorSound {
+fn sound(seen: &client::Actor, own: bool, may_jump: bool, tick: u32) -> ActorSound {
     let state = &seen.state;
     ActorSound::Seen {
         id: seen.id,
@@ -92,7 +99,8 @@ fn sound(seen: &client::Actor, own: bool, tick: u32) -> ActorSound {
         hp: state.hp,
         attacking: state.combat == combat::ATTACKING,
         moving: state.locomotion == locomotion::MOVING,
-        jumping: state.vel[2] > JUMPING
+        jumping: may_jump
+            && state.vel[2] > JUMPING
             && state.mount != mount::BEE
             && state.state_flags & snapshot_state::GROUNDED == 0,
         pos: state.pos,

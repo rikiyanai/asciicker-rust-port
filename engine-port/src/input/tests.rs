@@ -258,34 +258,17 @@ fn r_attacks_only_with_a_weapon() {
 }
 
 #[test]
-fn an_attack_during_the_cooldown_follows_once() {
+fn an_attack_during_the_cooldown_is_dropped() {
     let mut game = Game::new();
     game.situation.weapon = Some(7);
     game.type_text(KeyCode::KeyR, "r");
     game.type_text(KeyCode::KeyR, "r");
-    game.type_text(KeyCode::KeyR, "r");
-    game.frame();
     assert_eq!(game.take(), [Action::Attack]);
     game.wait(500_000);
     game.frame();
-    game.wait(500_000);
-    game.frame();
+    assert_eq!(game.take(), []);
+    game.type_text(KeyCode::KeyR, "r");
     assert_eq!(game.take(), [Action::Attack]);
-}
-
-#[test]
-fn a_waiting_attack_ends_with_the_talk_box() {
-    let mut game = Game::new();
-    game.situation.weapon = Some(7);
-    game.type_text(KeyCode::KeyR, "r");
-    game.type_text(KeyCode::KeyR, "r");
-    game.ui.talk = true;
-    game.frame();
-    game.ui.talk = false;
-    game.take();
-    game.wait(500_000);
-    game.frame();
-    assert_eq!(game.actions, []);
 }
 
 #[test]

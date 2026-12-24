@@ -33,7 +33,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 
 - C++ gives every player one of four fixed skins, which cannot use gear, mounts or weapons. The port keeps that rule for these skins and adds the `adventurer` skin, which can, as the default.
 - C++ bugs are fixed, not copied. NPCs, for example, walk straight to their target. This makes enemies more dangerous than in C++, where they miss a standing player from some directions.
-- `R` attacks, not `Enter`, which only menus and the talk box use. An attack pressed too early follows as soon as the weapon is ready.
+- `R` attacks, not `Enter`, which only menus and the talk box use.
 - The automatic attack swings only at somebody whom the swing would hit. In C++ it swings at nobody, too, which delays the next swing.
 - The default map is the original map, which the C++ runtime no longer loads. Its old items are mapped to the current catalog. Players start on the ground, not 40960 above it.
 - Code that cannot be reached in C++ is not ported.
@@ -43,3 +43,4 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 - Trains are only drawn: players neither collide with them nor ride on them.
 - Numabe starts with a house between the camera and the player. `Q` and `E` turn the camera.
 - The HTML map editor deletes and restores, but does not move or add objects.
+- The own figure is shown a little behind the server, up to 3 units after a push, and has caught up with most of that after a quarter of a second. A swing at an enemy that looks near enough can miss then. The automatic attack goes by the positions of the server.

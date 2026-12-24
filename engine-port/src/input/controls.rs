@@ -111,8 +111,6 @@ pub struct Controls {
     pub(super) look_yaw: f32,
     last_tap: Option<u64>,
     last_attack: Option<u64>,
-    /// The player attacked too soon after the last swing. It follows as soon as it can.
-    attack_waits: bool,
     last_auto_pickup: Option<u64>,
     pub(super) last_update: Option<u64>,
 }
@@ -384,7 +382,6 @@ impl Input<'_> {
             .controls
             .last_attack
             .is_none_or(|last| self.now.saturating_sub(last) >= ATTACK_COOLDOWN_US);
-        self.controls.attack_waits = self.situation.weapon.is_some() && !is_ready;
         if self.situation.weapon.is_some() && is_ready {
             self.controls.last_attack = Some(self.now);
             self.actions.push(Action::Attack);
@@ -1014,14 +1011,9 @@ impl Input<'_> {
     }
 
     fn attack_automatically(&mut self) {
-        if self.ui.main_menu || self.ui.menu || self.ui.talk {
-            self.controls.attack_waits = false;
-        } else if self.controls.attack_waits {
+        let is_busy = self.ui.main_menu || self.ui.menu || self.ui.talk;
+        if !is_busy && self.settings.auto_attack && self.situation.target_in_reach {
             self.attack();
-        } else if self.settings.auto_attack && self.situation.target_in_reach {
-            self.attack();
-            // Only what the player asks for is made up for.
-            self.controls.attack_waits = false;
         }
     }
 }
