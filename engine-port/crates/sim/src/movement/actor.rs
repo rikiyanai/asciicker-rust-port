@@ -201,8 +201,8 @@ mod tests {
             parts: CUBE,
             turn: 0,
         }];
-        // Deep down, and in the water close to the surface.
-        for z in [-500.0, 55.0] {
+        // Deep down, in the water, and up to the middle in the ground.
+        for z in [-500.0, 55.0, 260.0] {
             for is_npc in [false, true] {
                 let end = |blocks: &[Block], z| {
                     let world = StepWorld {

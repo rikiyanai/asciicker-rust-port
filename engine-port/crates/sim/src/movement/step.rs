@@ -9,6 +9,8 @@ use super::*;
 
 /// How far a character steps up without a jump.
 pub const MAX_STEP_UP: f32 = HEIGHT_SCALE * 1.5;
+/// How deep in a surface characters may be to stand up on it.
+const STEP_OUT: f32 = HEIGHT_SCALE * 2.0;
 /// Characters stand this far above the surface below them.
 const HOVER: f32 = 0.25;
 const JUMP_SPEED: f32 = 10.0;
@@ -78,10 +80,10 @@ pub fn step(
 
     // Look again around the new position if there is nothing below it in the first soup.
     let mut retried = None;
-    let mut support = support_at(&soup, next.pos, 2.0 * HEIGHT_SCALE);
+    let mut support = support_at(&soup, next.pos, STEP_OUT);
     if support.is_none() {
         let around = retried.insert(collect(world, next.pos, [0.0; 3], radius, height));
-        support = support_at(around, next.pos, 2.0 * HEIGHT_SCALE);
+        support = support_at(around, next.pos, STEP_OUT);
         if support.is_none() && next.pos[2] < world.water - HEIGHT_SCALE {
             support = support_at(around, next.pos, height);
         }
@@ -128,7 +130,8 @@ pub fn step(
     if !has_faults && !input.fly {
         let soup = retried.as_ref().unwrap_or(&soup);
         if let Some(z) = way_up(world.map, soup, next.pos, height) {
-            // In C++ whoever sinks into a cliff ends up in the water below the ground.
+            // In C++ whoever sinks into a cliff ends up in the water below the ground, or wades
+            // through level ground.
             stand_at(&mut next, &mut ground, z + HOVER);
             support = None;
         }
@@ -304,12 +307,16 @@ pub(super) fn fade_contact(prev: &MoveState, next: &mut MoveState, ground: f32) 
     }
 }
 
-/// Raw height at which those can stand whose middle is under the terrain, unless something down
-/// there can carry them, such as the floor of a cave.
+/// Raw height at which those can stand whose middle is under the terrain, or who are too deep in
+/// level ground to step out of it. `None` if something down there can carry them, such as the floor
+/// of a cave.
 fn way_up(map: &dyn Surroundings, soup: &Soup, pos: [f32; 3], height: f32) -> Option<f32> {
     let [x, y, z] = pos;
-    let is_below = map.ground_below(x.into(), y.into())? > z + height / 2.0;
-    if !is_below || soup.floor_below(pos, f32::INFINITY, z + HOVER).is_some() {
+    let middle = z + height / 2.0;
+    let level = soup.support_between(x, y, z + STEP_OUT, middle);
+    let is_in_ground = map.ground_below(x.into(), y.into())? > middle
+        || level.is_some_and(|support| support.source == SupportSource::Terrain);
+    if !is_in_ground || soup.floor_below(pos, f32::INFINITY, z + HOVER).is_some() {
         return None;
     }
     standing_height(map, [x, y], height)
