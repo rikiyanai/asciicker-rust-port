@@ -19,6 +19,8 @@ use crate::picture::GLYPH;
 use crate::server::{PORT, Request, listen};
 
 const SIZE: LogicalSize<u32> = LogicalSize::new(1400, 900);
+/// Room for the frame of the window and the task bar.
+const MARGIN: LogicalSize<u32> = LogicalSize::new(40, 120);
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -64,6 +66,18 @@ struct Program {
     input: Input,
     started: Instant,
     failure: Option<Failure>,
+}
+
+/// Smaller than [`SIZE`] on small screens.
+fn first_size(event_loop: &ActiveEventLoop) -> LogicalSize<u32> {
+    let Some(monitor) = event_loop.primary_monitor() else {
+        return SIZE;
+    };
+    let screen: LogicalSize<u32> = monitor.size().to_logical(monitor.scale_factor());
+    LogicalSize::new(
+        SIZE.width.min(screen.width.saturating_sub(MARGIN.width)),
+        SIZE.height.min(screen.height.saturating_sub(MARGIN.height)),
+    )
 }
 
 impl Program {
@@ -119,7 +133,7 @@ impl ApplicationHandler for Program {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let attributes = Window::default_attributes()
             .with_title(self.app.title())
-            .with_inner_size(SIZE);
+            .with_inner_size(first_size(event_loop));
         let window = event_loop.create_window(attributes);
         let surface = window
             .map_err(Failure::from)
