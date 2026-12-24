@@ -11,5 +11,6 @@ pub mod movement;
 pub mod protocol;
 pub mod rapture;
 pub mod server;
+pub mod structures;
 pub mod terrain_diagonals;
 pub mod transport;

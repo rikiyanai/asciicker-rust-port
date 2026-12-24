@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn blocks_look_like_what_is_in_the_way() {
-        for item in &catalog::ITEMS {
+        for item in catalog::ITEMS.iter() {
             let Some(block) = &item.block else { continue };
             let path = base_path().join(format!("assets/meshes/{}.akm", block.mesh));
             let mesh = read_mesh(&path).expect("mesh");

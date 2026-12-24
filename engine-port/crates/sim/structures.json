@@ -1,0 +1,42 @@
+[
+  {
+    "id": 420,
+    "slug": "legacy_yy_block",
+    "half_width": 4,
+    "height": 16,
+    "boxes": [[[-4, -4, 0], [4, 4, 16]]]
+  },
+  {
+    "id": 421,
+    "slug": "tall_yy_block",
+    "looks_like": "legacy_yy_block",
+    "half_width": 4,
+    "height": 40,
+    "boxes": [[[-4, -4, 0], [4, 4, 40]]]
+  },
+  {
+    "id": 422,
+    "slug": "yy_steps",
+    "half_width": 4,
+    "height": 40,
+    "is_directed": true,
+    "boxes": [
+      [[-4, 2, 0], [4, 4, 10]],
+      [[-4, 0, 0], [4, 2, 20]],
+      [[-4, -2, 0], [4, 0, 30]],
+      [[-4, -4, 0], [4, -2, 40]]
+    ],
+    "drawing": { "half_width": 3.7, "rows": 4.4, "first_angle": 155, "dark_sides": ["north"] }
+  },
+  {
+    "id": 423,
+    "slug": "yy_pillar",
+    "half_width": 2,
+    "height": 120,
+    "boxes": [
+      [[-1, -1, 0], [1, 1, 105]],
+      [[-2, -2, 105], [2, 2, 120]]
+    ],
+    "drawing": { "half_width": 2.9, "rows": 6.2, "first_angle": 35, "drawn_heights": [[105, 96]] }
+  }
+]
