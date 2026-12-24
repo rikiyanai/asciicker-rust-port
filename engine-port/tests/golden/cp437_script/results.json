@@ -1,0 +1,60 @@
+[[
+  {"run":"const p = []; ak.getPos(p); akPrint(p, p.length)","printed":["12.34000015258789,-5.599999904632568,1234.5 3"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"const p = [7, 8, 9, 10, 11]; ak.getPos(p, 1); akPrint(p); ak.getPos(p, '2'); akPrint(p)","printed":["7,12.34000015258789,-5.599999904632568,1234.5,11","7,12.34000015258789,12.34000015258789,-5.599999904632568,1234.5"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"const p = new Float32Array(3); akPrint(ak.getPos(p), p[0], p[2])","printed":["undefined 12.34000015258789 1234.5"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint(ak.getDir()); akPrint(ak.getYaw(), typeof ak.getYaw())","printed":["123.4000015258789","-45.25 number"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint(ak.getName(), ak.getName().length)","printed":["Ann 3"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint(ak.getMount(), ak.getAction(), ak.getWater())","printed":["2 1 55"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"const l = []; ak.getLight(l); akPrint(l)","printed":["1,0,1,0.5"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint(ak.isGrounded(), ak.isGrounded() === true)","printed":["true true"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"ak.getPos()","printed":[],"said":[],"jumps":false,"error":"TypeError: Cannot set properties of undefined (setting '0')","movement":[0,0,0]},
+  {"run":"akPrint(ak.getPos.length, Object.isFrozen(ak)); ak.getDir = 1; akPrint(typeof ak.getDir)","printed":["2 true","function"],"said":[],"jumps":false,"movement":[0,0,0]}
+], [
+  {"run":"ak.requestMove([0.25, -1, 1]); const m = []; ak.getMoveIntent(m); akPrint(m)","printed":["0.25,-1,1"],"said":[],"jumps":false,"movement":[0.25,-1,1]},
+  {"run":"const m = []; ak.getMoveIntent(m, 2); akPrint(m)","printed":[",,0.25,-1,1"],"said":[],"jumps":false,"movement":[0.25,-1,1]},
+  {"run":"ak.requestMove([9, 0.1, '0.5', true], 1)","printed":[],"said":[],"jumps":false,"movement":[0.10000000149011612,0.5,1]},
+  {"run":"ak.requestMove(new Float32Array(3))","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"ak.requestMove([1, 2, 3]); oops","printed":[],"said":[],"jumps":false,"error":"ReferenceError: oops is not defined","movement":[1,2,3]},
+  {"run":"ak.requestJump()","printed":[],"said":[],"jumps":true,"movement":[1,2,3]},
+  {"run":"ak.requestSay('hi'); ak.requestSay(12); ak.requestSay(null); ak.requestSay([1, 2])","printed":[],"said":["hi","12","null","1,2"],"jumps":false,"movement":[1,2,3]},
+  {"run":"akPrint(ak.requestSay('x'), ak.requestJump(), ak.requestMove([0, 0, 0]))","printed":["undefined undefined undefined"],"said":["x"],"jumps":true,"movement":[0,0,0]}
+], [
+  {"run":"this.n = 1; let a = 2; var b = 3; c = 4","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint(this.n, typeof a, typeof b, typeof c, this === globalThis)","printed":["1 undefined undefined number false"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"this.add = (x) => this.n += x","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"this.add(5); akPrint(this.n); return; akPrint('never')","printed":["6"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint(1, 'two', [3, [4]], { five: 5 }, null, undefined, 0.1 + 0.2, true)","printed":["1 two 3,4 [object Object] null undefined 0.30000000000000004 true"],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint()","printed":[""],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"akPrint('a'); akPrint('b'); throw 'c'","printed":["a","b"],"said":[],"jumps":false,"error":"c","movement":[0,0,0]},
+  {"run":"Promise.resolve('later').then((text) => akPrint(text)); akPrint('now')","printed":["now","later"],"said":[],"jumps":false,"movement":[0,0,0]}
+], [
+  {"say":"nobody listens","printed":[],"said":[],"jumps":false,"isAllowed":true,"movement":[0,0,0]},
+  {"run":"ak.onSay(function (text) { akPrint(this.n, text, text.length); return text != 'no' }); this.n = 7","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"say":"yes","printed":["7 yes 3"],"said":[],"jumps":false,"isAllowed":true,"movement":[0,0,0]},
+  {"say":"no","printed":["7 no 2"],"said":[],"jumps":false,"isAllowed":false,"movement":[0,0,0]},
+  {"run":"ak.onSay(() => 0)","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"say":"only false blocks","printed":[],"said":[],"jumps":false,"isAllowed":true,"movement":[0,0,0]},
+  {"run":"ak.onSay(() => {})","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"say":"nothing is returned","printed":[],"said":[],"jumps":false,"isAllowed":true,"movement":[0,0,0]},
+  {"run":"ak.onSay(() => { ak.requestJump(); throw new RangeError('no') })","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"say":"it fails","printed":[],"said":[],"jumps":true,"error":"RangeError: no","isAllowed":true,"movement":[0,0,0]},
+  {"run":"ak.onSay('no function')","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"say":"nobody listens again","printed":[],"said":[],"jumps":false,"isAllowed":true,"movement":[0,0,0]}
+], [
+  {"frame":true,"printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"run":"this.n = 0; ak.onFrame(() => { ak.requestMove([++this.n, 0, 1]) })","printed":[],"said":[],"jumps":false,"movement":[0,0,0]},
+  {"frame":true,"printed":[],"said":[],"jumps":false,"movement":[1,0,1]},
+  {"frame":true,"printed":[],"said":[],"jumps":false,"movement":[2,0,1]},
+  {"run":"ak.onFrame(() => { akPrint(this.n); missing() })","printed":[],"said":[],"jumps":false,"movement":[2,0,1]},
+  {"frame":true,"printed":["2"],"said":[],"jumps":false,"error":"ReferenceError: missing is not defined","movement":[2,0,1]},
+  {"run":"ak.onFrame(null)","printed":[],"said":[],"jumps":false,"movement":[2,0,1]},
+  {"frame":true,"printed":[],"said":[],"jumps":false,"movement":[2,0,1]}
+], [
+  {"run":"nothing","printed":[],"said":[],"jumps":false,"error":"ReferenceError: nothing is not defined","movement":[0,0,0]},
+  {"run":"1 +","printed":[],"said":[],"jumps":false,"error":"SyntaxError: Unexpected token '}'","movement":[0,0,0]},
+  {"run":"null.x","printed":[],"said":[],"jumps":false,"error":"TypeError: Cannot read properties of null (reading 'x')","movement":[0,0,0]},
+  {"run":"throw new Error('own')","printed":[],"said":[],"jumps":false,"error":"Error: own","movement":[0,0,0]},
+  {"run":"throw { toString: () => 'object' }","printed":[],"said":[],"jumps":false,"error":"object","movement":[0,0,0]},
+  {"run":"new Array(-1)","printed":[],"said":[],"jumps":false,"error":"RangeError: Invalid array length","movement":[0,0,0]},
+  {"run":"decodeURI('%')","printed":[],"said":[],"jumps":false,"error":"URIError: URI malformed","movement":[0,0,0]}
+]]
