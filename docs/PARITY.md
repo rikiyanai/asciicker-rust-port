@@ -26,7 +26,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Spherical world | drawing, first person | in work: compared, to be merged |
 | Player scripts (`ak.*`) | | done: 53 recorded steps are equal; scripts typed by others never run |
 | Native map editor (`asciiid`) | | in work |
-| Asset generator | console wizard of `scripts/pipeline` | in work |
+| Asset generator | console wizard of `scripts/pipeline` | done: 27 recorded runs are equal (`crates/assetgen`). Its Blender steps are not tried with a real Blender |
 | Browser client | | in work |
 
 ## Deliberate differences
