@@ -1,10 +1,11 @@
 //! Enemies and Gromit.
 
-use super::combat::SwingOrder;
+use super::combat::{REACH_UP, SwingOrder};
 use super::player::{Body, LookOrigin, Phase, Player};
 use super::{MAX_NPCS, Server, TICKS_PER_SECOND, distance_squared, is_level_with};
 use crate::appearance::{ENTRY_EQUIPPED, Entry};
 use crate::catalog::{self, item_id, profile_id};
+use crate::movement::{self, Block, MAX_STEP_UP, Mount};
 use crate::protocol::NPC_ID_BASE;
 use crate::rapture::standoff::{self, facing_degrees};
 
@@ -15,6 +16,11 @@ const WALK: f32 = 0.5;
 const SIGHT: f32 = 50.0;
 /// How far above or below an enemy sees, as raw height.
 const SIGHT_UP: f32 = 12.0;
+/// The same if one of the two stands on a block, enough for steps. In C++ enemies forget everybody
+/// as soon as they are on a block.
+const SIGHT_UP_ON_BLOCKS: f32 = 52.0;
+/// How far ahead NPCs look for blocks in their way.
+const LOOK_AHEAD: f32 = 1.0;
 /// Enemies come a bit closer than their weapon reaches.
 const APPROACH: f32 = 0.8;
 const SWING_COOLDOWN: u32 = 12;
@@ -80,10 +86,65 @@ impl Npc {
         self.facing = facing_degrees(force[0], force[1]);
     }
 
-    fn walk_towards(&mut self, offset: [f32; 2], distance: f32) {
+    fn walk_towards(&mut self, offset: [f32; 2], distance: f32, blocks: &[Option<Block>]) {
+        if let Some(way) = way_around(blocks, self.body.pos(), offset, distance) {
+            self.walk(way.map(|d| d * WALK));
+            return;
+        }
         self.force = offset.map(|d| d * (WALK / distance));
         self.facing = facing_degrees(offset[0], offset[1]);
     }
+}
+
+/// Whether somebody stands on a block, or is about to come down on it.
+fn is_on_block(blocks: &[Option<Block>], pos: [f32; 3]) -> bool {
+    let reach = movement::radius(Mount::None) * 1.1;
+    let mut boxes = blocks.iter().flatten().flat_map(Block::boxes);
+    boxes.any(|[low, high]| {
+        (0..2).all(|i| low[i] - reach <= pos[i] && pos[i] <= high[i] + reach)
+            && (-1.0..=12.0).contains(&(pos[2] - high[2]))
+    })
+}
+
+/// Which way to go if a block is in the way to a goal at `offset`: along its side, to the corner
+/// that makes the shorter trip. In C++ NPCs push against it for ever.
+fn way_around(
+    blocks: &[Option<Block>],
+    pos: [f32; 3],
+    offset: [f32; 2],
+    distance: f32,
+) -> Option<[f32; 2]> {
+    // Those who touch a block are outside of this.
+    let radius = movement::radius(Mount::None) * 0.9;
+    let ahead = offset.map(|d| d / distance * LOOK_AHEAD.min(distance));
+    let boxes = blocks.iter().flatten().flat_map(Block::boxes);
+    boxes
+        .filter(|[low, high]| {
+            high[2] > pos[2] + MAX_STEP_UP && low[2] < pos[2] + movement::height(Mount::None)
+        })
+        .find_map(|[low, high]| {
+            let (low, high) = (
+                [0, 1].map(|i| low[i] - radius),
+                [0, 1].map(|i| high[i] + radius),
+            );
+            let is_within = |i: usize, v: f32| low[i] < v && v < high[i];
+            let is_goal_inside = (0..2).all(|i| is_within(i, pos[i] + offset[i]));
+            let is_ahead = (0..2).all(|i| is_within(i, pos[i] + ahead[i]));
+            // The axis along the side at which the NPC stands.
+            let along = (0..2).find(|&i| is_within(i, pos[i]) && !is_within(1 - i, pos[1 - i]))?;
+            let trip = |corner: f32| {
+                (corner - pos[along]).abs() + (corner - pos[along] - offset[along]).abs()
+            };
+            // Exactly along the side they would get stuck on it.
+            let is_beyond = pos[1 - along] >= high[1 - along];
+            let mut way = [if is_beyond { 0.2 } else { -0.2 }; 2];
+            way[along] = if trip(low[along]) < trip(high[along]) {
+                -1.0
+            } else {
+                1.0
+            };
+            (is_ahead && !is_goal_inside).then_some(way)
+        })
 }
 
 impl Server {
@@ -241,7 +302,7 @@ impl Server {
             npc.is_following = false;
         }
         if npc.is_following {
-            npc.walk_towards([dx, dy], distance);
+            npc.walk_towards([dx, dy], distance, &self.blocks);
         } else {
             npc.stand();
         }
@@ -270,7 +331,12 @@ impl Server {
             };
             let goal = player.body.pos();
             let d = distance_squared(goal, pos).sqrt();
-            if is_level_with(goal, pos, SIGHT_UP) && d < distance {
+            let up = if is_on_block(&self.blocks, pos) || is_on_block(&self.blocks, goal) {
+                SIGHT_UP_ON_BLOCKS
+            } else {
+                SIGHT_UP
+            };
+            if is_level_with(goal, pos, up) && d < distance {
                 distance = d;
                 nearest = Some((slot as u16, goal));
             }
@@ -289,8 +355,11 @@ impl Server {
         } else {
             facing_degrees(dx, dy)
         };
-        if distance > range * APPROACH && distance < SIGHT {
-            npc.walk_towards([dx, dy], distance);
+        // From the last tread of steps they would only hit the air above the player.
+        let is_too_high = is_on_block(&self.blocks, pos) && !is_level_with(goal, pos, REACH_UP);
+        let nearest = if is_too_high { 0.1 } else { range * APPROACH };
+        if distance > nearest && distance < SIGHT {
+            npc.walk_towards([dx, dy], distance, &self.blocks);
             return;
         }
         npc.stand();

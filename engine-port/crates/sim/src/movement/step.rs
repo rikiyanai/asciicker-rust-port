@@ -8,7 +8,7 @@ use super::sweep::{dot, first_hit};
 use super::*;
 
 /// How far a character steps up without a jump.
-const MAX_STEP_UP: f32 = HEIGHT_SCALE * 1.5;
+pub const MAX_STEP_UP: f32 = HEIGHT_SCALE * 1.5;
 /// Characters stand this far above the surface below them.
 const HOVER: f32 = 0.25;
 const JUMP_SPEED: f32 = 10.0;
@@ -46,14 +46,9 @@ pub fn step(
     let soup = collect(world, next.pos, next.vel, radius, height);
     let sweep = sweep(prev, &next, input, mount, &soup);
     let mut ground = sweep.ground;
-    // C++ makes speed of the step onto a block, which can throw the character up. Nobody could
-    // walk up steps like that.
-    let is_step = |block: &&Block| block.parts.len() > 1;
-    let lift = sweep.lift.map_or(0.0, |(lift, support)| {
-        let mut steps = world.blocks.iter().filter(is_step);
-        let is_on_step = steps.any(|block| Some(block.item_id) == support.block);
-        if is_on_step { lift } else { 0.0 }
-    });
+    // C++ makes speed of the step onto a block, which throws the character up.
+    let lift = sweep.lift.filter(|(_, support)| support.block.is_some());
+    let lift = lift.map_or(0.0, |(lift, _)| lift);
     next.vel = [
         (sweep.pos[0] - next.pos[0]) / (XY_SPEED * STEP_FRAMES),
         (sweep.pos[1] - next.pos[1]) / (XY_SPEED * STEP_FRAMES),
@@ -82,9 +77,20 @@ pub fn step(
     }
     let highest_step = prev.pos[2] + MAX_STEP_UP;
     let may_rise = input.jump || is_bee || !prev.is_grounded();
+    let is_falling = !input.jump && !is_bee && prev.vel[2] <= 0.0;
+    let is_too_high = |support: Support| {
+        let is_out_of_reach = !may_rise || is_falling && support.block.is_some();
+        is_out_of_reach && support.z > highest_step
+    };
+    if support.is_some_and(|support| support.block.is_some() && is_too_high(support)) {
+        // In C++ such blocks hide the ground, and those who fall rise to them.
+        let soup = retried.as_ref().unwrap_or(&soup);
+        let reach = highest_step - next.pos[2];
+        support = support_at(soup, next.pos, reach).or(support);
+    }
     if let Some(support) = support
         && !input.fly
-        && (may_rise || support.z <= highest_step)
+        && !is_too_high(support)
     {
         stand_at(&mut next, &mut ground, support.z + HOVER);
     }

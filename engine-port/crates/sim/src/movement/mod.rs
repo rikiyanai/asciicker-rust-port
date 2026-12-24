@@ -16,7 +16,7 @@ pub use actor::Actor;
 pub use facing::{facing_towards, local_force};
 pub use ground::{material_below, standing_height};
 pub use soup::{Area, Face, Soup, TerrainPatch};
-pub use step::step;
+pub use step::{MAX_STEP_UP, step};
 
 use crate::catalog::Part;
 use spherical::{Sphere, SpherePose};

@@ -295,6 +295,118 @@ mod tests {
         assert!(end[1] > 12.0 && (end[0] - 2.5).abs() < 0.01, "{end:?}");
     }
 
+    /// Lets characters walk to and over blocks from all sides, without a jump. Nobody may rise
+    /// above `highest`, the highest top to which steps of 24 lead.
+    fn rises_no_higher_than(highest: f32, blocks: &[(u16, [f32; 3])]) {
+        let blocks: Vec<_> = (0u16..)
+            .zip(blocks)
+            .map(|(index, &(id, [x, y, z]))| Block {
+                item_id: index,
+                ..standing_block(id, [x, y, GROUND + z], 0)
+            })
+            .collect();
+        let world = world(&blocks);
+        let mut worst = (0.0f32, String::new());
+        for angle in (0..360).step_by(15) {
+            let (sin, cos) = (angle as f32).to_radians().sin_cos();
+            for beside in [-5.3, -4.0, -1.7, 0.0, 2.9, 4.6] {
+                // Where in a step they meet the block makes a difference.
+                let away = 13.0 + (angle as f32 * 0.37 + beside).rem_euclid(0.5);
+                let start = [
+                    -cos * away - sin * beside,
+                    -sin * away + cos * beside,
+                    GROUND,
+                ];
+                for (speed, mount, is_npc) in [
+                    (1.0, Mount::None, false),
+                    (0.5, Mount::None, false),
+                    (1.0, Mount::Wolf, false),
+                    (0.5, Mount::None, true),
+                ] {
+                    let force = [cos * speed, sin * speed];
+                    let mut actor = Actor::standing(start);
+                    for step in 0..90 {
+                        if is_npc {
+                            actor.step_npc(force, 0.0, false, mount, &world);
+                        } else {
+                            let force = [force[0], force[1], 0.0];
+                            let input = MoveInput {
+                                force,
+                                ..Default::default()
+                            };
+                            actor.step_player(&input, mount, &world);
+                        }
+                        let z = actor.state.pos[2] - GROUND;
+                        if z > worst.0 {
+                            let way = format!(
+                                "{angle} degrees, {beside} beside, {away} away, force {speed}, \
+                                     {mount:?}, npc {is_npc}, step {step}, at {:?}",
+                                actor.state.pos
+                            );
+                            worst = (z, way);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            worst.0 <= highest + 0.3,
+            "{} instead of {highest}: {}",
+            worst.0,
+            worst.1
+        );
+    }
+
+    #[test]
+    fn nobody_is_thrown_up_by_a_low_block() {
+        rises_no_higher_than(16.0, &[(item_id::BLOCK, [0.0; 3])]);
+    }
+
+    #[test]
+    fn nobody_is_thrown_up_by_a_tall_block() {
+        rises_no_higher_than(0.0, &[(item_id::TALL_BLOCK, [0.0; 3])]);
+    }
+
+    #[test]
+    fn nobody_is_thrown_up_between_two_blocks() {
+        let beside = |a, b| [(a, [-4.0, 0.0, 0.0]), (b, [4.0, 0.0, 0.0])];
+        rises_no_higher_than(16.0, &beside(item_id::BLOCK, item_id::BLOCK));
+        rises_no_higher_than(0.0, &beside(item_id::TALL_BLOCK, item_id::TALL_BLOCK));
+        rises_no_higher_than(40.0, &beside(item_id::BLOCK, item_id::TALL_BLOCK));
+    }
+
+    #[test]
+    fn nobody_climbs_up_the_side_of_a_stack() {
+        for (low, high) in [
+            (item_id::BLOCK, item_id::BLOCK),
+            (item_id::BLOCK, item_id::TALL_BLOCK),
+            (item_id::TALL_BLOCK, item_id::BLOCK),
+        ] {
+            let z = if low == item_id::BLOCK { 16.0 } else { 40.0 };
+            rises_no_higher_than(0.0, &[(low, [0.0; 3]), (high, [0.0, 0.0, z])]);
+        }
+    }
+
+    #[test]
+    fn nobody_rises_on_the_way_down() {
+        // Three low blocks on each other are 32 higher than the one beside them.
+        let stack = [0.0, 16.0, 32.0].map(|z| (item_id::BLOCK, [4.0, 0.0, z]));
+        let [a, b, c] = stack;
+        rises_no_higher_than(16.0, &[(item_id::BLOCK, [-4.0, 0.0, 0.0]), a, b, c]);
+    }
+
+    #[test]
+    fn a_low_block_leads_onto_a_stack() {
+        let blocks = [[-4.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 16.0]];
+        rises_no_higher_than(32.0, &blocks.map(|pos| (item_id::BLOCK, pos)));
+    }
+
+    #[test]
+    fn nobody_is_thrown_up_by_steps_and_pillars() {
+        rises_no_higher_than(40.0, &[(item_id::STEPS, [0.0; 3])]);
+        rises_no_higher_than(0.0, &[(item_id::PILLAR, [0.0; 3])]);
+    }
+
     #[test]
     fn npcs_walk_up_steps() {
         let steps = [standing_block(item_id::STEPS, [8.0, 0.0, GROUND], 1)];

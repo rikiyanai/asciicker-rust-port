@@ -176,6 +176,8 @@ impl Triangle {
 #[derive(Debug)]
 pub struct Soup {
     pub(super) triangles: Vec<Triangle>,
+    /// The lowest and the highest corners of the boxes of blocks, scaled like the triangles.
+    boxes: Vec<[[f32; 3]; 2]>,
     pub(super) mul_xy: f32,
     pub(super) mul_z: f32,
     /// Raw height of the highest triangle.
@@ -198,6 +200,7 @@ impl Soup {
         let reach = distance + radius * (BOX_SUPPORT_MARGIN + 0.1);
         Self {
             triangles: Vec::new(),
+            boxes: Vec::new(),
             mul_xy: 1.0 / radius,
             mul_z: 2.0 / height,
             max_height: water,
@@ -298,7 +301,27 @@ impl Soup {
                 };
                 self.add_face(&face, Origin::Block(block.item_id));
             }
+            let scale = [self.mul_xy, self.mul_xy, self.mul_z];
+            let scaled = [low, high].map(|corner| [0, 1, 2].map(|i| corner[i] * scale[i]));
+            self.boxes.push(scaled);
         }
+    }
+
+    /// Whether the top of a block is below another block where it is nearest to `[x, y]`. C++
+    /// lets characters step onto such tops, and so climb up the sides of stacks.
+    fn is_covered(&self, top: &Triangle, x: f32, y: f32) -> bool {
+        let z = top.max[2];
+        let nearest = [
+            x.clamp(top.min[0], top.max[0]),
+            y.clamp(top.min[1], top.max[1]),
+        ];
+        let is_block = matches!(top.origin, Origin::Block(_));
+        is_block
+            && self.boxes.iter().any(|[low, high]| {
+                low[2] <= z
+                    && high[2] > z
+                    && (0..2).all(|i| low[i] <= nearest[i] && nearest[i] <= high[i])
+            })
     }
 
     /// The highest surface above `min` and up to `max` at a point in world units.
@@ -320,7 +343,7 @@ impl Soup {
         let level = || {
             self.triangles
                 .iter()
-                .filter(|t| t.plane[2] > MIN_SUPPORT_NORMAL)
+                .filter(|t| t.plane[2] > MIN_SUPPORT_NORMAL && !self.is_covered(t, x, y))
         };
         let surfaces = level().filter_map(|t| Some((t, t.height_at(x, y)?)));
         let boxes = level()
