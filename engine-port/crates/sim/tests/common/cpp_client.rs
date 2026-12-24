@@ -5,8 +5,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asciicker_sim::client::*;
@@ -35,6 +35,33 @@ pub struct Host {
     server: Server,
     pub address: SocketAddr,
     last: Instant,
+    progress: Arc<Mutex<Progress>>,
+}
+
+/// What a test waits for, and when the server last ran.
+struct Progress {
+    what: String,
+    last: Instant,
+}
+
+/// Ends the tests if the server stands still, because then no other limit is looked at.
+fn watch(progress: &Arc<Mutex<Progress>>) {
+    const LIMIT: Duration = Duration::from_secs(30);
+    let progress = Arc::downgrade(progress);
+    std::thread::spawn(move || {
+        while let Some(progress) = progress.upgrade() {
+            let (what, still) = {
+                let progress = progress.lock().unwrap();
+                (progress.what.clone(), progress.last.elapsed())
+            };
+            if still > LIMIT {
+                eprintln!("the server stands still since {still:?} while waiting for: {what}");
+                std::process::exit(101);
+            }
+            drop(progress);
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
 }
 
 impl Host {
@@ -60,7 +87,13 @@ impl Host {
             fly: false,
         };
         let transport = Box::new(transport);
+        let progress = Arc::new(Mutex::new(Progress {
+            what: "the start".into(),
+            last: Instant::now(),
+        }));
+        watch(&progress);
         Self {
+            progress,
             server: Server::new(config, map, land, transport, Rng::new(1)),
             address,
             last: Instant::now(),
@@ -70,6 +103,7 @@ impl Host {
     pub fn update(&mut self) {
         self.server.update(self.last.elapsed());
         self.last = Instant::now();
+        self.progress.lock().unwrap().last = self.last;
     }
 }
 
@@ -249,6 +283,7 @@ pub fn play_until(
     mut is_true: impl FnMut(&[&mut CppClient], Option<&RustClient>) -> bool,
 ) {
     let start = Instant::now();
+    host.progress.lock().unwrap().what = what.into();
     loop {
         host.update();
         cpp.iter_mut().for_each(|client| client.read());
@@ -256,6 +291,9 @@ pub fn play_until(
             rust.frame();
         }
         if is_true(cpp, rust.as_deref()) {
+            if start.elapsed() > Duration::from_secs(20) {
+                println!("{what}: only after {:?}", start.elapsed());
+            }
             return;
         }
         let has_crashed = cpp.iter().any(|client| {
