@@ -389,6 +389,12 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         |cpp, _| cpp[0].end.is_some(),
     );
     assert_eq!(other.end, refused);
+    // Her place is only free again once the server has seen the end of the connection.
+    drop(other);
+    let begin = Instant::now();
+    play_until(&mut host, &mut [&mut ann], None, 5, "leaving", |_, _| {
+        begin.elapsed() > Duration::from_secs(1)
+    });
     let mut bob = CppClient::start(&host, "Bob", "", "blocks.a3d");
     play_until(
         &mut host,

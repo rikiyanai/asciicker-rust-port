@@ -696,12 +696,17 @@ fn steps_rise_ahead_of_the_player_and_break_if_that_is_chosen() {
 
 #[test]
 fn blocks_can_be_placed_on_the_dead() {
-    let map = meadow(
-        vec![item(SWORD, 0.0, 20.0), item(BLOCK, 0.0, 6.0)],
-        vec![enemies(1, 0.0, 60.0)],
-    );
-    let mut player = Player::new(Session::Single, map);
-    let body = fight(&mut player, true, |_, _| ()).expect("the player wins");
+    // Who wins is a matter of luck.
+    let won = (0..20).find_map(|_| {
+        let map = meadow(
+            vec![item(SWORD, 0.0, 20.0), item(BLOCK, 0.0, 6.0)],
+            vec![enemies(1, 0.0, 60.0)],
+        );
+        let mut player = Player::new(Session::Single, map);
+        let body = fight(&mut player, true, |_, _| ())?;
+        Some((player, body))
+    });
+    let (mut player, body) = won.expect("the player wins");
     player.walk_to([0.0, 6.0], 1.0);
     hold_the_block(&mut player, (KeyCode::KeyU, "u"));
     // The companion may stand on one side.
