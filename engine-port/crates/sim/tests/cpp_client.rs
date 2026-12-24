@@ -2,21 +2,18 @@
 //! `scripts/cp437_reference/build_server.sh` and then `build_client.sh`, and run this with
 //! `ASCIICKER_CPP_SERVER=<folder of client.exe> cargo test -p asciicker-sim --test cpp_client -- --ignored`.
 
-use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+#[path = "common/cpp_client.rs"]
+mod common;
+
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use asciicker_sim::client::*;
 use asciicker_sim::map_data::{MapData, MapItem};
 use asciicker_sim::movement::{Area, Soup, Surroundings, TerrainPatch};
 use asciicker_sim::protocol::*;
-use asciicker_sim::server::{Rng, Server, ServerConfig};
 use asciicker_sim::transport::*;
+use common::*;
 
 /// The ground of the small map that the C++ client loads.
 const GROUND: u16 = 57;
@@ -52,233 +49,6 @@ impl Surroundings for Flat {
     }
 }
 
-fn folder() -> PathBuf {
-    std::env::var_os("ASCIICKER_CPP_SERVER")
-        .expect("ASCIICKER_CPP_SERVER is not set")
-        .into()
-}
-
-fn contract() -> Contract {
-    if folder().ends_with("root") {
-        Contract::root()
-    } else {
-        Contract::numabe()
-    }
-}
-
-/// The Rust server in this thread.
-struct Host {
-    server: Server,
-    address: SocketAddr,
-    last: Instant,
-}
-
-impl Host {
-    fn start(max_players: u8, limits: Limits, map: MapData) -> Self {
-        let transport = WsServer::bind(WsServerConfig {
-            addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            max_players: max_players.into(),
-            keepalive: true,
-            limits,
-        })
-        .unwrap();
-        let address = transport.local_addr();
-        let config = ServerConfig {
-            max_players,
-            contract: contract(),
-            sphere: None,
-            fly: false,
-        };
-        let transport = Box::new(transport);
-        Self {
-            server: Server::new(config, map, Arc::new(Flat), transport, Rng::new(1)),
-            address,
-            last: Instant::now(),
-        }
-    }
-
-    fn update(&mut self) {
-        self.server.update(self.last.elapsed());
-        self.last = Instant::now();
-    }
-}
-
-/// What the C++ client last told about itself; see `windows/client.cpp`.
-#[derive(Debug, Clone, Default)]
-struct Report {
-    /// Id, tick, whether alive in the world, health.
-    me: [i64; 4],
-    pos: [f32; 3],
-    /// Skin, position and name.
-    players: BTreeMap<u16, (u32, [f32; 3], String)>,
-    npcs: BTreeMap<u16, [f32; 3]>,
-    /// Definition, owner and flags.
-    items: BTreeMap<u16, [u16; 3]>,
-}
-
-struct CppClient {
-    process: Child,
-    lines: Receiver<String>,
-    coming: Report,
-    report: Report,
-    said: Vec<(u16, String)>,
-    end: Option<String>,
-}
-
-impl CppClient {
-    fn start(host: &Host, name: &str, skin: &str) -> Self {
-        let port = host.address.port().to_string();
-        let mut process = Command::new(folder().join("client.exe"))
-            .args(["127.0.0.1", &port, name, skin, "assets/a3d/blocks.a3d"])
-            .current_dir(folder())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let output = BufReader::new(process.stdout.take().unwrap());
-        let (sender, lines) = channel();
-        std::thread::spawn(move || {
-            for line in output.split(b'\n').map_while(Result::ok) {
-                let line = String::from_utf8_lossy(&line).trim_end().to_owned();
-                if std::env::var_os("CLIENT_LOG").is_some() {
-                    println!("client: {line}");
-                }
-                if line.starts_with('@') && sender.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            process,
-            lines,
-            coming: Report::default(),
-            report: Report::default(),
-            said: Vec::new(),
-            end: None,
-        }
-    }
-
-    fn tell(&mut self, command: &str) {
-        let input = self.process.stdin.as_mut().unwrap();
-        writeln!(input, "{command}").unwrap();
-        input.flush().unwrap();
-    }
-
-    fn press(&mut self, key: &str) {
-        self.tell(&format!("down {key}"));
-        self.tell(&format!("up {key}"));
-    }
-
-    fn read(&mut self) {
-        while let Ok(line) = self.lines.try_recv() {
-            let words: Vec<&str> = line.splitn(8, ' ').collect();
-            let number = |at: usize| words[at].parse::<f64>().unwrap();
-            let id = || number(1) as u16;
-            let pos = |at: usize| [at, at + 1, at + 2].map(|at| number(at) as f32);
-            match words[0] {
-                "@me" => {
-                    self.coming.me = [1, 2, 3, 4].map(|at| number(at) as i64);
-                    self.coming.pos = pos(5);
-                }
-                "@player" => {
-                    let player = (number(6) as u32, pos(3), words[7].to_owned());
-                    self.coming.players.insert(id(), player);
-                }
-                "@npc" => {
-                    self.coming.npcs.insert(id(), pos(4));
-                }
-                "@item" => {
-                    let item = [2, 3, 4].map(|at| number(at) as u16);
-                    self.coming.items.insert(id(), item);
-                }
-                "@said" => self.said.push((id(), words[2..].join(" "))),
-                "@end" => self.report = std::mem::take(&mut self.coming),
-                _ => self.end = Some(line),
-            }
-        }
-    }
-
-    fn is_playing(&self) -> bool {
-        self.report.me[2] == i64::from(life::ALIVE)
-    }
-}
-
-impl Drop for CppClient {
-    /// It ends when its standard input does.
-    fn drop(&mut self) {
-        drop(self.process.stdin.take());
-        let start = Instant::now();
-        while self.process.try_wait().unwrap().is_none() {
-            if start.elapsed() > Duration::from_secs(5) {
-                self.process.kill().unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-struct RustClient {
-    session: ClientSession,
-    control: Control,
-    news: Vec<News>,
-    start: Instant,
-}
-
-impl RustClient {
-    fn join(host: &Host, name: &str) -> Self {
-        let address: ServerAddress = host.address.to_string().parse().unwrap();
-        let connect: Connect = Box::new(move || Box::new(WsClient::connect(&address)));
-        Self {
-            session: ClientSession::new(connect, contract(), name, ""),
-            control: Control::default(),
-            news: Vec::new(),
-            start: Instant::now(),
-        }
-    }
-
-    fn frame(&mut self) {
-        self.session
-            .update(self.start.elapsed().as_micros() as u64 + 1);
-        self.news.extend(self.session.take_news());
-        self.session.control(self.control);
-        self.control.jump = false;
-    }
-}
-
-/// Runs the server and everybody until something is true.
-fn play_until(
-    host: &mut Host,
-    cpp: &mut [&mut CppClient],
-    mut rust: Option<&mut RustClient>,
-    seconds: u64,
-    what: &str,
-    mut is_true: impl FnMut(&[&mut CppClient], Option<&RustClient>) -> bool,
-) {
-    let start = Instant::now();
-    loop {
-        host.update();
-        cpp.iter_mut().for_each(|client| client.read());
-        if let Some(rust) = &mut rust {
-            rust.frame();
-        }
-        if is_true(cpp, rust.as_deref()) {
-            return;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(seconds),
-            "{what}: {:?} {:?}",
-            cpp[0].report,
-            cpp[0].end
-        );
-        std::thread::sleep(Duration::from_millis(3));
-    }
-}
-
-fn distance(from: [f32; 3], to: [f32; 3]) -> f32 {
-    (from[0] - to[0]).hypot(from[1] - to[1])
-}
-
 fn map() -> MapData {
     MapData {
         items: vec![MapItem {
@@ -294,8 +64,8 @@ fn map() -> MapData {
 #[test]
 #[ignore = "needs the C++ client"]
 fn a_cpp_and_a_rust_player_meet() {
-    let mut host = Host::start(4, Limits::default(), map());
-    let mut ann = CppClient::start(&host, "Ann", "witch");
+    let mut host = Host::start(4, Limits::default(), map(), Arc::new(Flat));
+    let mut ann = CppClient::start(&host, "Ann", "witch", "blocks.a3d");
     play_until(
         &mut host,
         &mut [&mut ann],
@@ -506,8 +276,8 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         idle: Duration::from_millis(1500),
         ..Limits::default()
     };
-    let mut host = Host::start(2, limits, map());
-    let mut ann = CppClient::start(&host, "Ann", "");
+    let mut host = Host::start(2, limits, map(), Arc::new(Flat));
+    let mut ann = CppClient::start(&host, "Ann", "", "blocks.a3d");
     play_until(
         &mut host,
         &mut [&mut ann],
@@ -517,7 +287,7 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         |cpp, _| cpp[0].is_playing(),
     );
     let refused = Some("@refused".to_owned());
-    let mut other = CppClient::start(&host, "Ann", "");
+    let mut other = CppClient::start(&host, "Ann", "", "blocks.a3d");
     play_until(
         &mut host,
         &mut [&mut other, &mut ann],
@@ -527,7 +297,7 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         |cpp, _| cpp[0].end.is_some(),
     );
     assert_eq!(other.end, refused);
-    let mut bob = CppClient::start(&host, "Bob", "");
+    let mut bob = CppClient::start(&host, "Bob", "", "blocks.a3d");
     play_until(
         &mut host,
         &mut [&mut bob, &mut ann],
@@ -536,7 +306,7 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         "Bob joins",
         |cpp, _| cpp[0].is_playing(),
     );
-    let mut third = CppClient::start(&host, "Eve", "");
+    let mut third = CppClient::start(&host, "Eve", "", "blocks.a3d");
     play_until(
         &mut host,
         &mut [&mut third, &mut ann, &mut bob],

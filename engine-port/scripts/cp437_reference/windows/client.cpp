@@ -92,9 +92,10 @@ static void Report()
 {
 	const LocalPlayerState& me = game->player;
 	ServerAuthority& known = server->authority;
+	// The bar shows this health. `me.HP` only changes with a new life.
 	printf("@me %d %u %d %d %.3f %.3f %.3f\n", server->connection.local_id,
 		(unsigned)known.snapshot_client.last_snapshot_tick, game->ui.main_menu ? 0 : (int)me.life_state,
-		me.HP, me.pos[0], me.pos[1], me.pos[2]);
+		(int)game->debug.dbg_self_hp, me.pos[0], me.pos[1], me.pos[2]);
 	for (Human* h = known.head; h; h = (Human*)h->next)
 	{
 		const int id = (int)(h - known.others);
