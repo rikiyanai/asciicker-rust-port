@@ -1,5 +1,6 @@
 //! Loading a map with everything it needs.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -181,17 +182,30 @@ pub fn load_without_shadows(
 
     let known = known::find(&path);
     let meshes = MeshRegistry { loaded: meshes };
-    let ground = |at| {
-        let surroundings = MapSurroundings::new(&terrain, &world, &meshes);
-        standing_height(&surroundings, at, height(Mount::None))
-    };
+    let surroundings = LazyCell::new(|| MapSurroundings::new(&terrain, &world, &meshes));
+    let highest = |at, height| standing_height(&*surroundings, at, height);
+    let ground = |at| highest(at, height(Mount::None));
     let start = find_start(&choice.start, map.start, &terrain, known, ground);
     let water = choice.start.water.unwrap_or(DEFAULT_WATER);
+    let generators = map.generators.unwrap_or_default();
     let mut items = map_items(&world, &instances.instances);
     if let Some(known) = known {
         items.extend(known.items(&terrain));
-        items.extend(known::blocks_around(start.pos, water, &terrain, ground));
+        let kinds = catalog::STRUCTURES
+            .iter()
+            .filter(|structure| choice.has_candidates || !structure.is_candidate)
+            .map(|structure| structure.item.id);
+        let around = known::Surroundings {
+            start: start.pos,
+            water,
+            terrain: &terrain,
+            items: &items,
+            generators: &generators,
+        };
+        let blocks = known::blocks_around(kinds, &around, |at| highest(at, known::ROOM_ABOVE));
+        items.extend(blocks);
     }
+    drop(surroundings);
     let loaded = LoadedMap {
         materials,
         map: CurrentMap {
@@ -202,7 +216,7 @@ pub fn load_without_shadows(
             markers: map.markers.unwrap_or_default(),
             data: MapData {
                 items,
-                enemy_generators: map.generators.unwrap_or_default(),
+                enemy_generators: generators,
                 player_start: Some(start),
             },
         },
@@ -377,11 +391,14 @@ mod tests {
     use crate::asset_loader::a3d_terrain::TerrainPatch as A3dPatch;
 
     fn load(map: Option<&str>, start: StartOptions) -> LoadedMap {
-        let choice = MapChoice {
+        load_choice(MapChoice {
             map: map.map(str::to_string),
             start,
             ..Default::default()
-        };
+        })
+    }
+
+    fn load_choice(choice: MapChoice) -> LoadedMap {
         let progress = Progress::default();
         let loaded = load_map(&choice, &progress).expect("map");
         assert_eq!(progress.fraction(), 1.0);
@@ -412,6 +429,9 @@ mod tests {
         for id in [402, 409, 410, 411, 412, 413, 417, 420, 421, 422, 423] {
             assert!(count(id) > 0, "no item {id}");
         }
+        for structure in catalog::STRUCTURES.iter().filter(|s| s.is_candidate) {
+            assert_eq!(count(structure.item.id), 0, "{}", structure.item.slug);
+        }
         for item in &map.data.items {
             if matches!(item.definition, 412 | 413 | 420..=423) {
                 assert!((height(item.pos) - item.pos[2] as f64).abs() < 0.01);
@@ -430,16 +450,21 @@ mod tests {
         std::thread::scope(|scope| {
             for map in maps {
                 scope.spawn(move || {
-                    let loaded = load(map.map.as_deref(), StartOptions::default());
+                    let loaded = load_choice(MapChoice {
+                        map: map.map.clone(),
+                        has_candidates: true,
+                        ..Default::default()
+                    });
                     let start = loaded.map.start.pos;
                     let near = |id| {
                         let items = loaded.map.data.items.iter();
                         let is_near = |item: &&MapItem| {
                             let [dx, dy] = [0, 1].map(|i| item.pos[i] - start[i]);
-                            item.definition == id && dx.hypot(dy) < 60.0
+                            item.definition == id && dx.hypot(dy) < 80.0
                         };
                         items.filter(is_near).count()
                     };
+                    keep_away(&map.title, &loaded);
                     let kinds = catalog::ITEMS.iter().filter(|item| item.block.is_some());
                     let counts: Vec<_> = kinds.map(|kind| near(kind.id)).collect();
                     let [x, y] = [start[0], start[1]].map(f64::from);
@@ -447,12 +472,57 @@ mod tests {
                     let water = loaded.map.water;
                     let title = map.title;
                     assert_eq!(
-                        counts, [6; 4],
+                        counts,
+                        vec![6; catalog::STRUCTURES.len()],
                         "{title}: start {start:?}, ground {ground:?}, water {water}"
                     );
                 });
             }
         });
+    }
+
+    /// Piles are where nobody picks up something else by mistake, is attacked, or finds them half
+    /// in a slope, in the water, in a wall or below a roof.
+    fn keep_away(title: &str, loaded: &LoadedMap) {
+        let LoadedMap {
+            terrain,
+            world,
+            meshes,
+            map,
+            ..
+        } = loaded;
+        let is_block = |item: &&MapItem| {
+            catalog::item(item.definition).is_some_and(|item| item.block.is_some())
+        };
+        let surroundings = MapSurroundings::new(terrain, world, meshes);
+        let mut piles: Vec<&MapItem> = map.data.items.iter().filter(is_block).collect();
+        piles.dedup();
+        for pile in piles {
+            let distance = |[x, y, _]: [f32; 3]| (pile.pos[0] - x).hypot(pile.pos[1] - y);
+            let what = format!("{title}, {} at {:?}", pile.definition, pile.pos);
+            for other in map.data.items.iter() {
+                let is_same = other.definition == pile.definition;
+                let distance = distance(other.pos);
+                assert!(
+                    is_same || distance >= 10.0,
+                    "{what}: {distance} from {other:?}"
+                );
+            }
+            for generator in &map.data.enemy_generators {
+                let distance = distance(generator.pos);
+                assert!(distance >= 20.0, "{what}: {distance} from {generator:?}");
+            }
+            for i in 0..81 {
+                let [x, y] = [pile.pos[0] - 4.0, pile.pos[1] - 4.0];
+                let at = [x + (i % 9) as f32, y + (i / 9) as f32];
+                let ground = terrain.interpolate_height(at[0].into(), at[1].into());
+                let ground = ground.expect("on the map") as f32 * HEIGHT_SCALE as f32;
+                assert!(ground > map.water, "{what} is in the water");
+                assert!((ground - pile.pos[2]).abs() <= 28.0, "{what} is on a slope");
+                let highest = standing_height(&surroundings, at, 240.0).expect("on the map");
+                assert!(highest - ground < 8.0, "{what} is in or below a mesh");
+            }
+        }
     }
 
     /// The heights at which a line up through `[x, y]` enters and leaves a mesh or some boxes.
@@ -479,7 +549,7 @@ mod tests {
 
     #[test]
     fn blocks_look_like_what_is_in_the_way() {
-        for item in &catalog::ITEMS {
+        for item in catalog::ITEMS.iter() {
             let Some(block) = &item.block else { continue };
             let path = base_path().join(format!("assets/meshes/{}.akm", block.mesh));
             let mesh = read_mesh(&path).expect("mesh");

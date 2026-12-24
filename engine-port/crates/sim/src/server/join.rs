@@ -36,6 +36,7 @@ impl Server {
         let mut player = Player {
             phase: Phase::Alive,
             name,
+            safe_until: self.tick + self.protection,
             ..Player::default()
         };
         let skin = self.config.skins.requested(&request.skin);
@@ -209,10 +210,12 @@ impl Server {
 
     /// Brings a dead player back at the start.
     pub(super) fn revive(&mut self, slot: u16) {
+        let safe_until = self.tick + self.protection;
         let Some(player) = self.player_mut(slot) else {
             return;
         };
         player.phase = Phase::Alive;
+        player.safe_until = safe_until;
         player.last_swing_at = None;
         let death_ground_z = player.death_ground_z;
         let body = &mut player.body;

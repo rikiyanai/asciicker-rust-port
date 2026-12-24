@@ -309,6 +309,7 @@ impl Server {
     }
 
     fn hunt(&mut self, index: usize) {
+        let tick = self.tick;
         let npc = &mut self.npcs[index];
         let pos = npc.body.pos();
         let at = [pos[0], pos[1]];
@@ -326,7 +327,8 @@ impl Server {
         let mut nearest: Option<(u16, [f32; 3])> = None;
         let mut distance = f32::INFINITY;
         for (slot, player) in players() {
-            let Some(player) = player.as_deref().filter(|p| is_target(p)) else {
+            let can_be_hurt = |p: &&Player| is_target(p) && !p.is_safe(tick);
+            let Some(player) = player.as_deref().filter(can_be_hurt) else {
                 continue;
             };
             let goal = player.body.pos();

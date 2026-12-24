@@ -7,12 +7,16 @@ use asciicker_sim::map_data::MapData;
 use asciicker_sim::movement::Surroundings;
 use asciicker_sim::movement::spherical::Sphere;
 use asciicker_sim::protocol::Contract;
-use asciicker_sim::server::{Rng, Server, ServerConfig, WATER};
+use asciicker_sim::server::{Rng, Server, ServerConfig, TICKS_PER_SECOND, WATER};
 use asciicker_sim::skins::Skins;
 use asciicker_sim::transport::ServerTransport;
 
 use crate::asset_loader::constants::VISUAL_CELLS;
 use crate::terrain::RuntimeTerrain;
+
+/// Time to look around after joining and after each return: 5 seconds. On the Numabe map an enemy
+/// is close enough to the start to come at once.
+const PROTECTION: u32 = 5 * TICKS_PER_SECOND;
 
 /// What a server does differently from others.
 pub struct Rules(ServerConfig);
@@ -46,13 +50,15 @@ impl Rules {
         surroundings: Arc<dyn Surroundings>,
         transport: Box<dyn ServerTransport>,
     ) -> Server {
-        Server::new(
+        let mut server = Server::new(
             self.0,
             map.clone(),
             surroundings,
             transport,
             Rng::new(seed()),
-        )
+        );
+        server.protection = PROTECTION;
+        server
     }
 }
 

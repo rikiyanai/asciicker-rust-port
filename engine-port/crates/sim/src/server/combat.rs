@@ -85,6 +85,7 @@ impl Server {
         };
         player.body.start_swing(tick);
         player.last_swing_at = Some(stamp);
+        player.safe_until = 0;
         self.swings.push(SwingOrder {
             attacker: slot,
             target,
@@ -204,7 +205,8 @@ impl Server {
     }
 
     fn damage(&mut self, attacker: u16, from: [f32; 3], target: u16, distance: f32) {
-        if self.target(target).is_none() {
+        let is_safe = self.player(target).is_some_and(|p| p.is_safe(self.tick));
+        if is_safe || self.target(target).is_none() {
             return;
         }
         let amount = DAMAGE + self.rng.below(DAMAGE_SPREAD) as i16;

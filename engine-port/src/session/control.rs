@@ -3,7 +3,7 @@
 use asciicker_sim::catalog::{self, slot};
 use asciicker_sim::client::{ClientSession, Control};
 use asciicker_sim::protocol::{ItemChange, NOBODY, item_state, mount, snapshot_state};
-use asciicker_sim::server::is_in_reach;
+use asciicker_sim::server::{PICKUP_RADIUS, is_in_reach};
 use bevy::prelude::*;
 
 use super::Game;
@@ -17,8 +17,6 @@ use crate::ui::data::{PickupItem, PickupItems};
 use crate::ui::pickup::PickupStrip;
 use crate::ui::talk::SayText;
 
-/// As on the server, without the height.
-const PICKUP_RADIUS: f32 = 6.0;
 /// Raw height by which blocks can be placed too high or too low.
 const MOST_LIFT: f32 = 16.0 * HEIGHT_SCALE as f32;
 

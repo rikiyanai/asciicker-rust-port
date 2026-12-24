@@ -54,7 +54,7 @@ pub fn load(
         .loaded
         .insert(MARKER.to_string(), SpriteAtlas::marker());
     sprites.request(SAUCER, &asset_server);
-    for item in &catalog::ITEMS {
+    for item in catalog::ITEMS.iter() {
         sprites.request(item.sprite, &asset_server);
     }
     let mut wanted = HashSet::new();

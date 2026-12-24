@@ -1,4 +1,5 @@
-//! Items lying in the world, placed blocks, and the preview of the block about to be placed.
+//! Items lying in the world, placed blocks, and the preview of the block about to be placed, which
+//! looks as it will stand. In C++ the preview is the sprite.
 //! Ported from C++ `authoritative_world_item_appearance.cpp`.
 
 use asciicker_sim::catalog;
@@ -65,10 +66,8 @@ pub fn show_items(
         let Some(definition) = catalog::item(item.definition) else {
             continue;
         };
-        // The preview of a cube is its picture, as in C++. Of other shapes one has to see which
-        // way they go.
         if let Some(block) = &definition.block
-            && (item.is_placed || is_preview && block.parts.len() > 1)
+            && (item.is_placed || is_preview)
         {
             let [width, height] = [block.half_width, block.height].map(f64::from);
             let [x, y, z] = item.pos.map(f64::from);

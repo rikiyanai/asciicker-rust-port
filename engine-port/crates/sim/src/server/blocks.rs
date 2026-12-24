@@ -5,8 +5,6 @@ use crate::catalog;
 use crate::movement::{Block, HEIGHT_SCALE, Mount, Surroundings, radius};
 use crate::protocol::{ItemChange, item_state};
 
-/// A block goes on top of others up to this many times its height above the feet of the player.
-const MAX_LAYERS: f32 = 4.0;
 /// Space between the player and the block.
 const GAP: f32 = 0.5;
 /// Raw height that players and NPCs need.
@@ -61,13 +59,19 @@ pub fn target_position(
     // C++ forgets that 0 degrees are south and places blocks beside the player.
     let (sin, cos) = (facing - 90.0).to_radians().sin_cos();
     let ahead = [player[0] + cos * distance, player[1] + sin * distance];
-    let [x, y] = snap(ahead.map(|v| v.floor() + 0.5), kind.half_width, blocks);
+    let ahead = ahead.map(|v| v.floor() + 0.5);
+    let [x, y] = if kind.is_deck {
+        snap_deck(ahead, kind, blocks)
+    } else {
+        snap(ahead, kind.half_width, blocks).unwrap_or(ahead)
+    };
 
-    let highest = player[2] + kind.height * MAX_LAYERS;
+    let highest = player[2] + kind.reach;
     let mut z = terrain_height(map, x, y, player[2]);
     for block in blocks {
-        let is_below = (block.pos[0] - x).abs() <= block.half_extent
-            && (block.pos[1] - y).abs() <= block.half_extent;
+        let is_below = kind.is_deck
+            || (block.pos[0] - x).abs() <= block.half_extent
+                && (block.pos[1] - y).abs() <= block.half_extent;
         if !is_below {
             continue;
         }
@@ -81,8 +85,27 @@ pub fn target_position(
     [x, y, z]
 }
 
-/// Aligns a place with the nearest block: on it, or right beside it.
-fn snap([x, y]: [f32; 2], half: f32, blocks: &[Block]) -> [f32; 2] {
+/// Aligns a deck with others like it, so that they make a floor, or else with the nearest block that
+/// is under it.
+fn snap_deck(at: [f32; 2], kind: &catalog::Block, blocks: &[Block]) -> [f32; 2] {
+    let is_deck = |block: &&Block| block.parts == kind.parts && block.height == kind.height;
+    let decks: Vec<Block> = blocks.iter().filter(is_deck).copied().collect();
+    if let Some(beside_others) = snap(at, kind.half_width, &decks) {
+        return beside_others;
+    }
+    let offset = |block: &Block| [at[0] - block.pos[0], at[1] - block.pos[1]];
+    let is_under = |block: &&Block| {
+        let reach = kind.half_width + block.half_extent;
+        offset(block).iter().all(|d| d.abs() < reach)
+    };
+    let distance = |block: &&Block| offset(block).iter().map(|d| d * d).sum::<f32>();
+    let under = blocks.iter().filter(is_under);
+    let nearest = under.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+    nearest.map_or(at, |block| [block.pos[0], block.pos[1]])
+}
+
+/// Aligns a place with the nearest block: on it, or right beside it. `None` if none is near.
+fn snap([x, y]: [f32; 2], half: f32, blocks: &[Block]) -> Option<[f32; 2]> {
     let offset = |block: &Block| [x - block.pos[0], y - block.pos[1]];
     let is_over = |block: &Block| offset(block).iter().all(|d| d.abs() <= block.half_extent);
     let mut nearest: Option<&Block> = None;
@@ -99,19 +122,17 @@ fn snap([x, y]: [f32; 2], half: f32, blocks: &[Block]) -> [f32; 2] {
             }
         }
     }
-    let Some(block) = nearest else {
-        return [x, y];
-    };
+    let block = nearest?;
     let [bx, by, _] = block.pos;
     let [dx, dy] = offset(block);
     let beside = block.half_extent + half;
-    if is_over(block) {
+    Some(if is_over(block) {
         [bx, by]
     } else if dx.abs() >= dy.abs() {
         [bx + if dx >= 0.0 { beside } else { -beside }, by]
     } else {
         [bx, by + if dy >= 0.0 { beside } else { -beside }]
-    }
+    })
 }
 
 /// Whether the square around `center` overlaps a box along an axis.
