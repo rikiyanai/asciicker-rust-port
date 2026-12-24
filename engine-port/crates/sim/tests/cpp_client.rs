@@ -432,6 +432,27 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
     assert_eq!(ann.report.players[&1].2, "Bob");
     assert_eq!(bob.report.players[&0].2, "Ann");
 
+    // Who loses the connection starts the game again: it does not connect a second time by itself.
+    drop(ann);
+    play_until(
+        &mut host,
+        &mut [&mut bob],
+        None,
+        10,
+        "Ann's end",
+        |cpp, _| cpp[0].report.players.is_empty(),
+    );
+    let mut ann = CppClient::start(&host, "Ann", "", "blocks.a3d");
+    play_until(
+        &mut host,
+        &mut [&mut ann, &mut bob],
+        None,
+        90,
+        "Ann comes back",
+        |cpp, _| cpp[0].is_playing() && !cpp[1].report.players.is_empty(),
+    );
+    assert_eq!(bob.report.players[&0].2, "Ann");
+
     // Both games end. One whose send fails first frees its server in the middle of a frame and
     // crashes, which is a bug of the C++ client.
     drop(host);
