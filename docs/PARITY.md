@@ -27,7 +27,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | Player scripts (`ak.*`) | | done: 53 recorded steps are equal; scripts typed by others never run |
 | Native map editor (`asciiid`) | | in work |
 | Asset generator | console wizard of `scripts/pipeline` | done: 27 recorded runs are equal (`crates/assetgen`). Its Blender steps are not tried with a real Blender |
-| Browser client | page, WebGL2, WebSocket, single player in the page, `ClassicLoadMap` and its companions for the HTML map editor | done: single player, multiplayer, reconnecting, chat and scripts tried in Chrome on Windows. The answers for the editor are equal to those of C++, its pictures differ by the cells described below. Touch and gamepad only simulated; not tried: a phone, other browsers, the renderer inside the editor's page |
+| Browser client | page, WebGL2, WebSocket, single player in the page, `ClassicLoadMap` and its companions for the HTML map editor | done: single player, multiplayer, reconnecting, chat and scripts tried in Chrome on Windows. The answers for the editor are equal to those of C++, its pictures differ by the cells described below; its page starts, picks and turns with this renderer, saving was not tried with it. Touch and gamepad only simulated; not tried: a phone, other browsers |
 
 ## Deliberate differences
 
