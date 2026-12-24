@@ -997,14 +997,15 @@ impl Input<'_> {
         if !self.settings.auto_pickup || self.ui.layer() != Layer::World || self.ui.talk {
             return;
         }
-        let Some(pickup) = self.situation.pickups.first() else {
+        let mut pickups = self.situation.pickups.iter();
+        let Some(pickup) = pickups.find(|pickup| !pickup.explicit_only) else {
             return;
         };
         let is_ready = self
             .controls
             .last_auto_pickup
             .is_none_or(|last| self.now.saturating_sub(last) >= PICKUP_COOLDOWN_US);
-        if is_ready && !pickup.explicit_only {
+        if is_ready {
             self.controls.last_auto_pickup = Some(self.now);
             self.actions.push(Action::PickUp(pickup.item));
         }

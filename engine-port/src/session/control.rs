@@ -156,9 +156,11 @@ pub(super) fn describe_situation(
             placeable: held_block(client).is_some(),
             pickups: near
                 .iter()
-                .map(|(_, item, _)| Pickup {
+                .map(|(_, item, kind)| Pickup {
                     item: item.item_id,
-                    explicit_only: item.state_flags & item_state::EXPLICIT_PICKUP_ONLY != 0,
+                    // C++ picks up blocks that nobody has placed yet by itself.
+                    explicit_only: kind.block.is_some()
+                        || item.state_flags & item_state::EXPLICIT_PICKUP_ONLY != 0,
                 })
                 .collect(),
             strip_len: strip.len(),
