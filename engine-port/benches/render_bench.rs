@@ -1,8 +1,8 @@
 //! End-to-end CPU render pipeline benchmark (REND-10).
 //!
 //! Runs the real `render_pipeline_system` headlessly (no window, no GPU) on the
-//! map of the game, on the campus map and on one that covers a sphere, and reports the median,
-//! the fastest tenth and the median of each part from `PipelineTiming`, for each of the three
+//! map of the game, on the campus map, on one that covers a sphere and in the town (see
+//! `scripts/fetch_numabe.sh`), and reports the median, the fastest tenth and the median of each part from `PipelineTiming`, for each of the three
 //! render modes.
 //!
 //! The columns `fixed` time a constant calculation on one thread before and after the row. If
@@ -47,10 +47,11 @@ const MEASURED_ORBITS: usize = 3;
 const BUDGET_MS: f64 = 1000.0 / 60.0;
 
 /// Name, map file and camera position (x, y); z is taken from the terrain height at that point.
-const SCENES: [(&str, Option<&str>, [f32; 2]); 3] = [
+const SCENES: [(&str, Option<&str>, [f32; 2]); 4] = [
     ("spawn", None, [0.0, 15.0]),
     ("campus", Some("a3d/numabe/sbu_work.a3d"), [978.86, 986.82]),
     ("sphere", Some(SPHERE_MAP), [-2.8, -73.6]),
+    ("town", Some("a3d/numabe_town/output.a3d"), [1787.0, 1559.0]),
 ];
 /// A map that covers a sphere, with its curvature and anchor. See `scripts/fetch_assets.sh`.
 const SPHERE_MAP: &str = "a3d/numabe/game_map_y8_s3_local.a3d";
