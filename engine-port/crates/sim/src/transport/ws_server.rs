@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -11,7 +12,7 @@ use super::frame::{self, close_payload, write_frame};
 use super::link::{Limits, Link, Side};
 use super::{
     Clock, Delivery, Health, INBOUND_LIMIT, MESSAGE_LIMIT, ServerEvent, ServerTransport,
-    close_code, http,
+    close_code, files, http,
 };
 use crate::protocol::{ClientMessage, MAX_PLAYERS};
 
@@ -39,6 +40,8 @@ pub struct WsServerConfig {
     /// Ping clients, and end connections without traffic.
     pub keepalive: bool,
     pub limits: Limits,
+    /// Folder with the page of the browser client, if it is to be handed out.
+    pub page: Option<PathBuf>,
 }
 
 /// Accepts C++ and Rust clients at `/ws/y8/`.
@@ -51,6 +54,7 @@ pub struct WsServer {
 struct Shared {
     keepalive: bool,
     limits: Limits,
+    page: Option<PathBuf>,
     stopping: AtomicBool,
     clock: Clock,
     started: Instant,
@@ -90,6 +94,7 @@ impl WsServer {
         let shared = Arc::new(Shared {
             keepalive: config.keepalive,
             limits: config.limits,
+            page: config.page,
             stopping: AtomicBool::new(false),
             clock: Clock::new(),
             started: Instant::now(),
@@ -291,13 +296,23 @@ fn open_connection(
     if http::is_health_request(&lines) {
         return finish(shared, stream, shared.health_answer().as_bytes());
     }
+    if let Some(page) = &shared.page
+        && http::header(&lines, "Upgrade").is_none()
+        && let Some(answer) = files::answer(page, &lines)
+    {
+        return finish(shared, stream, &answer);
+    }
     let upgrade = match http::parse_upgrade(&lines, &rest) {
         Ok(upgrade) => upgrade,
         Err(reason) => return finish(shared, stream, http::refused(reason).as_bytes()),
     };
     let Some(slot) = shared.lock().claim_slot() else {
-        // As C++ does, without a handshake: clients recognise the bytes.
-        let mut bytes = Vec::new();
+        // As C++ does, without a handshake: clients recognise the bytes. Browsers would not
+        // tell the page about them.
+        let mut bytes = match upgrade.is_browser {
+            true => http::accepted(&upgrade.key).into_bytes(),
+            false => Vec::new(),
+        };
         let payload = close_payload(close_code::TRY_AGAIN, FULL);
         write_frame(&mut bytes, frame::CLOSE, &payload, None);
         return finish(shared, stream, &bytes);

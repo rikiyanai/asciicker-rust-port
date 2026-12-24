@@ -17,6 +17,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::xp_sprite::XpSprite;
+use crate::files;
 
 /// Above the code page and below the ids C++ reserves for "none" and "unresolved".
 const EXTENDED_IDS: std::ops::Range<u32> = 256..0xFFFF_FFFE;
@@ -123,7 +124,7 @@ fn profile_of(file: &Path) -> Option<PathBuf> {
     let mut path = file.as_os_str().to_owned();
     path.push(".glyph_profile.json");
     let path = PathBuf::from(path);
-    path.is_file().then_some(path)
+    files::is_file(&path).then_some(path)
 }
 
 #[derive(Deserialize)]
@@ -219,7 +220,7 @@ fn content(message: impl Into<String>) -> GlyphProfileError {
 
 fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, GlyphProfileError> {
     let name = || path.display().to_string();
-    let bytes = std::fs::read(path).map_err(|error| GlyphProfileError::Read {
+    let bytes = files::read(path).map_err(|error| GlyphProfileError::Read {
         path: name(),
         error,
     })?;

@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use super::known::{self, map_file};
 use super::trains::Trains;
-use super::{CurrentMap, MapChoice, StartOptions, base_path};
+use super::{CurrentMap, MapChoice, StartOptions};
 use crate::asset_loader::AssetError;
 use crate::asset_loader::a3d_terrain::{A3dTerrain, MatCell};
 use crate::asset_loader::a3d_world::{A3dWorld, WorldInstance};
@@ -23,13 +23,14 @@ use crate::asset_loader::glyph_profile::{
     GlyphProfileError, admit_sprite_glyphs, load_glyph_profile,
 };
 use crate::asset_loader::xp_sprite::parse_xp;
+use crate::files::{self, base_path};
 use crate::physics::environment::MapSurroundings;
 use crate::render::assembly::MeshRegistry;
 use crate::render::material::Material;
 use crate::render::parallel::par_fill_cells;
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::terrain::RuntimeTerrain;
-use crate::terrain::shadow::{LIGHT_DIR, update_terrain_dark};
+use crate::terrain::shadow::{LIGHT_DIR, PATCHES_PER_STEP, ShadowPass};
 use crate::world::RuntimeWorld;
 
 /// Place and view of players on maps that do not say where to start. C++ `GetDefaultGameStart`.
@@ -48,6 +49,9 @@ pub enum LoadError {
     Map { path: String, error: A3dError },
     #[error(transparent)]
     GlyphProfile(#[from] GlyphProfileError),
+    #[cfg(target_arch = "wasm32")]
+    #[error("{0}")]
+    Download(String),
     #[error("the map could not be loaded")]
     Panicked,
 }
@@ -63,6 +67,12 @@ impl Progress {
     pub fn fraction(&self) -> f32 {
         let total = self.total.load(Ordering::Relaxed);
         self.done.load(Ordering::Relaxed) as f32 / total.max(1) as f32
+    }
+
+    /// Something else begins.
+    pub fn restart(&self) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
     }
 
     pub fn expect(&self, steps: usize) {
@@ -86,10 +96,26 @@ pub struct LoadedMap {
 
 /// Needs no app, so that a server can use it too.
 pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, LoadError> {
+    let (mut loaded, shadows) = load_without_shadows(choice, progress)?;
+    let Some(mut shadows) = shadows else {
+        return Ok(loaded);
+    };
+    while shadows.pending() > 0 {
+        shadows.advance(&mut loaded.terrain, PATCHES_PER_STEP);
+        progress.step();
+    }
+    Ok(loaded)
+}
+
+/// The rest is for those who can not wait for the shadows.
+pub fn load_without_shadows(
+    choice: &MapChoice,
+    progress: &Progress,
+) -> Result<(LoadedMap, Option<ShadowPass>), LoadError> {
     let base = base_path();
     let path = map_file(&base, choice.map.as_deref());
     let name = || path.display().to_string();
-    let bytes = std::fs::read(&path).map_err(|error| LoadError::Read {
+    let bytes = files::read(&path).map_err(|error| LoadError::Read {
         path: name(),
         error,
     })?;
@@ -110,7 +136,7 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         materials[material as usize].extended = Some(Box::new(glyphs));
     }
 
-    let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain::from_file(map.patches));
+    let terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain::from_file(map.patches));
     let instances = A3dWorld {
         format_version: map.version,
         instances: map.instances,
@@ -129,10 +155,10 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
     let [mesh_names, sprite_names] = names;
     // Nothing casts shadows on a sphere.
     let has_shadows = map.geometry == Geometry::Flat;
-    let shadow_steps = terrain
-        .patch_count
-        .div_ceil(crate::terrain::shadow::PATCHES_PER_STEP);
-    let shadow_steps = if has_shadows { shadow_steps } else { 0 };
+    let shadow_steps = match has_shadows {
+        true => terrain.patch_count.div_ceil(PATCHES_PER_STEP),
+        false => 0,
+    };
     progress.expect(mesh_names.len() + sprite_names.len() + shadow_steps);
 
     let mesh_folders = mesh_folders(&base, &path, choice.mesh_root.as_deref());
@@ -149,12 +175,8 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
     let mut world = RuntimeWorld::build_from_parsed(&instances);
     world.fit_mesh_bounds(&meshes);
     world.fit_sprite_bounds(&sprites);
-    if has_shadows {
-        update_terrain_dark(&mut terrain, &world, &meshes, &sprites, LIGHT_DIR, || {
-            progress.step()
-        });
-    }
-
+    let shadows =
+        has_shadows.then(|| ShadowPass::new(&terrain, &world, &meshes, &sprites, LIGHT_DIR));
     let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
 
     let known = known::find(&path);
@@ -165,7 +187,7 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
     });
     let mut items = map_items(&world, &instances.instances);
     items.extend(known.into_iter().flat_map(|known| known.items(&terrain)));
-    Ok(LoadedMap {
+    let loaded = LoadedMap {
         materials,
         map: CurrentMap {
             path,
@@ -184,15 +206,16 @@ pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, Lo
         meshes,
         sprites,
         trains,
-    })
+    };
+    Ok((loaded, shadows))
 }
 
 /// Where C++ `ResolveMeshAssetPath` looks, and the folder `meshes` beside the map.
 fn mesh_folders(base: &Path, map: &Path, active: Option<&Path>) -> Vec<PathBuf> {
     let meshes = base.join("assets/meshes");
     let active = active.map(Path::to_path_buf).or_else(|| {
-        let pointer = std::fs::read_to_string(meshes.join("osm_runs/.active_mesh_root")).ok()?;
-        let line = pointer.lines().next()?.trim_end();
+        let pointer = files::read(&meshes.join("osm_runs/.active_mesh_root")).ok()?;
+        let line = str::from_utf8(&pointer).ok()?.lines().next()?.trim_end();
         (!line.is_empty()).then(|| PathBuf::from(line))
     });
     let active = active.map(|folder| base.join(folder));
@@ -214,7 +237,7 @@ fn load_files<T: Send>(
     let mut results: Vec<_> = names.iter().map(|_| None).collect();
     par_fill_cells(&mut results, 1, |_, i| {
         let paths = folders.iter().map(|folder| folder.join(names[i]));
-        let path = paths.into_iter().find(|path| path.is_file());
+        let path = paths.into_iter().find(|path| files::is_file(path));
         let result = match &path {
             Some(path) => read(path),
             None => Err(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
@@ -235,11 +258,11 @@ fn load_files<T: Send>(
 }
 
 pub(super) fn read_mesh(path: &Path) -> Result<AkmMesh, AssetError> {
-    parse_akm(&String::from_utf8_lossy(&std::fs::read(path)?))
+    parse_akm(&String::from_utf8_lossy(&files::read(path)?))
 }
 
-fn read_sprite(path: &Path) -> Result<SpriteAtlas, AssetError> {
-    let mut sprite = parse_xp(&std::fs::read(path)?)?;
+pub(crate) fn read_sprite(path: &Path) -> Result<SpriteAtlas, AssetError> {
+    let mut sprite = parse_xp(&files::read(path)?)?;
     admit_sprite_glyphs(&mut sprite, path, &base_path())
         .map_err(|error| AssetError::Parse(error.to_string()))?;
     SpriteAtlas::from_xp(&sprite)

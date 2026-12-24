@@ -133,7 +133,7 @@ impl RuntimeTerrain {
         }
     }
 
-    fn patch_at_mut(&mut self, x: i32, y: i32) -> Option<&mut RuntimePatch> {
+    pub(crate) fn patch_at_mut(&mut self, x: i32, y: i32) -> Option<&mut RuntimePatch> {
         // Outside of the tree every way leads to a wrong patch.
         self.get_patch_at(x, y)?;
         let mut node = self.root.as_mut()?;

@@ -14,9 +14,10 @@ mod meshes;
 mod terrain;
 
 use std::f64::consts::PI;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use asciicker_sim::movement::spherical::{Sphere, SpherePose};
+use bevy::platform::time::Instant;
 
 use super::parallel::par_each;
 use super::sample_buffer::{Sample, SampleBuffer, spare_bits};

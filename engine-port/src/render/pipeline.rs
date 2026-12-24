@@ -4,9 +4,10 @@
 //! [`cell_pass`] turns the samples into cells, and the sprites follow from far to near.
 //! `PipelineTiming` tells how long each part took.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::ecs::system::SystemParam;
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 
 use crate::asset_loader::akm_mesh::AkmMesh;

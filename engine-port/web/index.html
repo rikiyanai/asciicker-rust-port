@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Asciicker</title>
+<link rel="icon" href="icon.png?v=__VERSION__">
+<link rel="stylesheet" href="page.css?v=__VERSION__">
+</head>
+<body>
+<div id="screen"><canvas id="game" tabindex="0"></canvas></div>
+<canvas id="rain"></canvas>
+
+<div id="login" class="overlay">
+  <form id="card">
+    <h1>ASCIICKER</h1>
+    <p id="error" class="box" role="alert" hidden></p>
+    <p id="status" class="box" role="status" hidden></p>
+    <label for="player">Enter your name:</label>
+    <input id="player" maxlength="30" placeholder="player" autocomplete="off" spellcheck="false">
+    <label for="server">Server (optional):</label>
+    <input id="server" maxlength="100" placeholder="auto-detect" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="skin">Skin:</label>
+    <select id="skin">
+      <option value="adventurer">Adventurer</option>
+      <option value="wallace">Wallace</option>
+      <option value="grandma">Grandma</option>
+      <option value="dracula">Dracula</option>
+      <option value="witch">Witch</option>
+    </select>
+    <button id="play" disabled>LOADING</button>
+    <p id="links">
+      <button type="button" id="alone" disabled>Play alone</button>
+      <button type="button" id="show-help">? Controls</button>
+      <button type="button" id="dismiss" hidden>Main menu</button>
+    </p>
+  </form>
+</div>
+
+<div id="help" class="overlay" role="dialog" aria-labelledby="help-title" hidden>
+  <div id="help-card">
+    <h2 id="help-title">CONTROLS</h2>
+    <div class="columns">
+      <section>
+        <h3>Movement</h3>
+        <dl>
+          <dt>W A S D, arrows</dt><dd>walk</dd>
+          <dt>Shift</dt><dd>walk slowly</dd>
+          <dt>Space</dt><dd>jump</dd>
+          <dt>Q E, Del Ins</dt><dd>turn</dd>
+          <dt>V, F4</dt><dd>first person</dd>
+          <dt>Ctrl + and -</dt><dd>zoom of the browser</dd>
+        </dl>
+        <h3>Mouse</h3>
+        <dl>
+          <dt>Left button</dt><dd>walk there, take, talk</dd>
+          <dt>Right button</dt><dd>turn</dd>
+          <dt>Both</dt><dd>attack</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>Actions</h3>
+        <dl>
+          <dt>R</dt><dd>attack</dd>
+          <dt>1 to 9</dt><dd>take item</dd>
+          <dt>I, B</dt><dd>inventory</dd>
+          <dt>U, 0, P</dt><dd>use, drop, place item</dd>
+          <dt>Tab</dt><dd>talk, send</dd>
+          <dt>M</dt><dd>minimap</dd>
+          <dt>\, Esc</dt><dd>menu, close</dd>
+        </dl>
+        <h3>Touch and gamepad</h3>
+        <dl>
+          <dt>Drag</dt><dd>walk</dd>
+          <dt>Second finger</dt><dd>jump</dd>
+          <dt>Left, right edge</dt><dd>turn</dd>
+          <dt>Gamepad</dt><dd>set it up in the menu under CONTROLS</dd>
+        </dl>
+      </section>
+    </div>
+    <h3>Troubleshooting</h3>
+    <ul>
+      <li>Black screen: refresh the page and allow WebGL in the browser.</li>
+      <li>Cannot connect: check the address of the server.</li>
+      <li>Disconnected: press RECONNECT when the server runs again.</li>
+    </ul>
+    <button type="button" id="close-help">CLOSE</button>
+  </div>
+</div>
+
+<script type="module">
+  import { start } from "./page.js?v=__VERSION__";
+  start({ version: "__VERSION__", wasmSize: __WASM_SIZE__ });
+</script>
+</body>
+</html>

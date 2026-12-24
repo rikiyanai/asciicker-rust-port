@@ -4,7 +4,9 @@
 //! servers tell, and hands that to actors, interface, sound and input.
 
 mod control;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod hosting;
+mod rules;
 mod view;
 
 use std::sync::Arc;
@@ -29,7 +31,8 @@ use crate::terrain::RuntimeTerrain;
 use crate::ui::UiSet;
 use crate::ui::menu::{HasGame, MenuNotice, Session};
 use crate::world::RuntimeWorld;
-use hosting::Rules;
+use rules::Rules;
+pub(crate) use view::map_markers;
 
 /// `Update`: everything that happens between input and the picture.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -204,15 +207,18 @@ impl Wishes<'_> {
                 let client = self.client(connect, Contract::numabe());
                 Ok((serve(1, Box::new(transport)), client))
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Session::Host {
                 address,
                 max_players,
             } => {
-                let transport = hosting::listen(*address, *max_players)?;
+                let transport = hosting::listen(*address, *max_players, self.options.web.clone())?;
                 let address = hosting::own_address(&transport);
                 let client = self.client(connect_to(address), Contract::numabe());
                 Ok((serve(*max_players, Box::new(transport)), client))
             }
+            #[cfg(target_arch = "wasm32")]
+            Session::Host { .. } => Err("Nobody can join a game in a browser.".to_string()),
             Session::Join { address } => Ok((None, self.join(address, Contract::numabe())?)),
         }
     }

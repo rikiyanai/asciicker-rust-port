@@ -16,6 +16,7 @@ fn server(max_players: usize) -> WsServer {
         max_players,
         keepalive: true,
         limits: Limits::default(),
+        page: None,
     })
     .unwrap()
 }
@@ -33,6 +34,7 @@ fn hasty_server(keepalive: bool, shorten: impl FnOnce(&mut Limits)) -> WsServer 
         max_players: 2,
         keepalive,
         limits,
+        page: None,
     })
     .unwrap()
 }
@@ -451,4 +453,75 @@ fn closing_does_not_wait_forever() {
     let waited = start.elapsed();
     assert!((SHORT..10 * SHORT).contains(&waited), "{waited:?}");
     assert_eq!(read_all(&mut stream), b"\x88\x05\x03\xe8bye");
+}
+
+fn ask(server: &WsServer, request: &str) -> Vec<u8> {
+    let mut stream = TcpStream::connect(server.local_addr()).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn the_page_and_nothing_else_is_handed_out() {
+    let folder = std::env::temp_dir().join(format!("asciicker-page-{}", std::process::id()));
+    let page = folder.join("web");
+    std::fs::create_dir_all(&page).unwrap();
+    std::fs::write(folder.join("secret.txt"), "secret").unwrap();
+    std::fs::write(page.join("index.html"), "page").unwrap();
+    std::fs::write(page.join("game.wasm"), "long").unwrap();
+    std::fs::write(page.join("game.wasm.gz"), "gz").unwrap();
+    let server = WsServer::bind(WsServerConfig {
+        addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        max_players: 2,
+        keepalive: true,
+        limits: Limits::default(),
+        page: Some(page),
+    })
+    .unwrap();
+    let get = |path: &str, headers: &str| {
+        let answer = ask(&server, &format!("GET {path} HTTP/1.1\r\n{headers}\r\n"));
+        String::from_utf8(answer).unwrap()
+    };
+
+    let index = get("/?player=ann", "");
+    assert!(index.starts_with("HTTP/1.1 200") && index.ends_with("\r\n\r\npage"));
+    assert!(index.contains("Cache-Control: no-cache"));
+    assert!(get("/game.wasm?v=1", "").ends_with("\r\n\r\nlong"));
+    let packed = get("/game.wasm?v=1", "Accept-Encoding: gzip, br\r\n");
+    assert!(packed.contains("Content-Type: application/wasm\r\n"));
+    assert!(packed.contains("immutable"));
+    assert!(packed.contains("Content-Encoding: gzip\r\n") && packed.ends_with("\r\n\r\ngz"));
+    for path in [
+        "/../secret.txt",
+        "/%2e%2e/secret.txt",
+        "/..\\secret.txt",
+        "//",
+        "/none",
+    ] {
+        assert!(get(path, "").starts_with("HTTP/1.1 404"), "{path}");
+    }
+    assert!(get("/health", "").contains("application/json"));
+    assert!(get("/ws/y8/", "Upgrade: websocket\r\n").starts_with("HTTP/1.1 400"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_full_server_tells_browsers_after_the_handshake() {
+    let mut server = server(1);
+    let _first = client(&server);
+    expect_connected(&mut server);
+    let request = |origin: &str| {
+        format!(
+            "GET /ws/y8/ HTTP/1.1\r\nSec-WebSocket-Version: 13\r\n{origin}\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+        )
+    };
+    let native = ask(&server, &request(""));
+    assert_eq!(native[0], 0x88);
+    let browser = ask(&server, &request("Origin: http://127.0.0.1\r\n"));
+    assert!(browser.starts_with(b"HTTP/1.1 101"));
+    assert!(browser.ends_with(&native));
 }

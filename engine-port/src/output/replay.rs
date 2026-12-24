@@ -670,6 +670,11 @@ fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg(not(any(unix, windows)))]
+fn symlink(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 fn export_variant_bundle_to_desktop(
     out_dir: &Path,
     variant: &VariantReplayConfig,

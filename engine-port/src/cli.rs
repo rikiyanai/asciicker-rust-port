@@ -22,6 +22,8 @@ Commands (without one the main menu opens):
   launcher                  choose from a text menu
   numabe                    walk through the Numabe town
   editor                    open the Numabe map editor
+  web-pack [MAP.a3d...]     write all or these maps, and what the game needs, for browsers
+  editor-pack               write what the renderer of the map editor needs
   check                     check the installed files
 
 Options:
@@ -34,6 +36,8 @@ Options:
                             computer [0.0.0.0, everyone]
   --max-players N           players that host and server admit, 1-50 [5]
   --break-blocks            swords break placed blocks on the server that this starts
+  --web DIR                 page of the browser client, for host and server to hand out and for
+                            web-pack and editor-pack to write to
   --world-geometry KIND     euclidean or spherical [euclidean]
   --renderer classic_cp437  choose characters as the C++ runtime does, not by the shape of
                             what they show
@@ -69,6 +73,9 @@ pub enum Command {
     Numabe,
     Editor,
     Check,
+    WebPack,
+    /// Write [`crate::web_pack::EDITOR_PACK`].
+    EditorPack,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,10 +85,10 @@ pub enum WorldGeometry {
 }
 
 /// How large a character is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CellSize {
     /// The font closest to this many pixels.
-    Pixels(u32),
+    Pixels(f32),
     /// The font that divides the window into about 120x75 cells.
     FitWindow,
 }
@@ -109,6 +116,9 @@ pub struct LaunchOptions {
     pub port: u16,
     pub bind: IpAddr,
     pub max_players: u8,
+    pub web: Option<PathBuf>,
+    /// For [`Command::WebPack`].
+    pub packed_maps: Vec<String>,
     pub world_geometry: WorldGeometry,
     /// Players of servers in this process may fly.
     pub fly: bool,
@@ -141,6 +151,8 @@ impl Default for LaunchOptions {
             port: DEFAULT_PORT,
             bind: Ipv4Addr::UNSPECIFIED.into(),
             max_players: DEFAULT_MAX_PLAYERS,
+            web: None,
+            packed_maps: Vec::new(),
             world_geometry: WorldGeometry::Euclidean,
             fly: false,
             break_blocks: false,
@@ -153,7 +165,7 @@ impl Default for LaunchOptions {
             observe: None,
             shot_on_first_frame: false,
             capture_frame: None,
-            cell_size: CellSize::Pixels(12),
+            cell_size: CellSize::Pixels(12.0),
             window_size: [1280, 720],
         }
     }
@@ -218,6 +230,7 @@ pub fn parse(
                 options.max_players = number(&arg, &value()?, 1..=MAX_PLAYERS)?;
             }
             "--break-blocks" => options.break_blocks = true,
+            "--web" => options.web = Some(value()?.into()),
             "--world-geometry" => {
                 options.world_geometry = match value()?.as_str() {
                     "euclidean" => WorldGeometry::Euclidean,
@@ -238,7 +251,10 @@ pub fn parse(
             "--profile-workspace" => {
                 value()?;
             }
-            _ if !arg.starts_with('-') && arg.ends_with(".a3d") => options.map = Some(arg),
+            _ if !arg.starts_with('-') && arg.ends_with(".a3d") => match options.command {
+                Command::WebPack => options.packed_maps.push(arg),
+                _ => options.map = Some(arg),
+            },
             _ if !arg.starts_with('-')
                 && options.command == Command::Join
                 && options.server.is_none() =>
@@ -251,6 +267,9 @@ pub fn parse(
 
     if options.command == Command::Join && options.server.is_none() {
         return Err("join needs an address: [USER@]HOST[:PORT][/PATH]".into());
+    }
+    if matches!(options.command, Command::WebPack | Command::EditorPack) && options.web.is_none() {
+        return Err("packs need --web DIR".into());
     }
     options.observe = observe_dir.map(|out_dir| ObserveOptions {
         out_dir,
@@ -280,6 +299,8 @@ fn parse_command(arg: &str) -> Option<Command> {
         "launcher" => Command::Launcher,
         "numabe" => Command::Numabe,
         "editor" => Command::Editor,
+        "web-pack" => Command::WebPack,
+        "editor-pack" => Command::EditorPack,
         "check" | "--check" => Command::Check,
         _ => return None,
     })
@@ -314,7 +335,7 @@ fn from_variables(variable: &impl Fn(&str) -> Option<String>) -> LaunchOptions {
         cell_size: match variable("ASCIICKER_CELL_PX").as_deref() {
             Some("legacy" | "auto") => CellSize::FitWindow,
             Some(value) => match value.trim().parse() {
-                Ok(pixels) if pixels > 0 => CellSize::Pixels(pixels),
+                Ok(pixels) if pixels > 0.0 => CellSize::Pixels(pixels),
                 _ => defaults.cell_size,
             },
             None => defaults.cell_size,
@@ -411,6 +432,17 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_client_is_packed_and_handed_out() {
+        let options = run("web-pack --web page a.a3d b.a3d");
+        assert_eq!(options.command, Command::WebPack);
+        assert_eq!(options.packed_maps, ["a.a3d", "b.a3d"]);
+        for args in ["web-pack a.a3d", "editor-pack"] {
+            assert!(run_with(args, &[]).is_err(), "{args}");
+        }
+        assert_eq!(run("server --web page").web, Some("page".into()));
+    }
+
+    #[test]
     fn mistakes_are_reported() {
         for args in ["--mpa a.a3d", "--map", "--world-geometry flat", "wolfie"] {
             assert!(run_with(args, &[]).is_err(), "{args}");
@@ -439,7 +471,7 @@ mod tests {
         ];
         let options = run_with("--skin b", &variables).unwrap();
         assert_eq!(options.skin.as_deref(), Some("b"));
-        assert_eq!(options.cell_size, CellSize::Pixels(20));
+        assert_eq!(options.cell_size, CellSize::Pixels(20.0));
         assert_eq!(options.window_size, [1920, 1080]);
         assert_eq!(options.start.pos, [None, Some(-3.5), None]);
         assert_eq!(options.start.water, Some(60.0));
