@@ -1,9 +1,16 @@
 use std::fmt;
 use std::str::FromStr;
 
-const DEFAULT_PORT: u16 = 8080;
+#[cfg(target_arch = "wasm32")]
+use super::browser::default_port;
+
 /// The only path servers accept. The C++ client needs it typed; here it may be left out.
 const DEFAULT_PATH: &str = "/ws/y8/";
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_port(_host: &str) -> u16 {
+    8080
+}
 
 /// Where a server is: `[ws://][user@]host[:port][/path]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,10 +38,12 @@ impl FromStr for ServerAddress {
 
     fn from_str(text: &str) -> Result<Self, InvalidAddress> {
         let text = text.trim();
-        if text.starts_with("wss://") {
+        let encrypted = text.strip_prefix("wss://");
+        // A browser encrypts by its own rule.
+        if encrypted.is_some() && cfg!(not(target_arch = "wasm32")) {
             return Err(InvalidAddress::Encrypted);
         }
-        let text = text.strip_prefix("ws://").unwrap_or(text);
+        let text = encrypted.or(text.strip_prefix("ws://")).unwrap_or(text);
         let (user, rest) = match text.split_once('@') {
             Some((user, rest)) => (Some(user.to_owned()), rest),
             None => (None, text),
@@ -52,7 +61,7 @@ impl FromStr for ServerAddress {
                 port.parse()
                     .map_err(|_| InvalidAddress::Port(port.to_owned()))?,
             ),
-            None => (server, DEFAULT_PORT),
+            None => (server, default_port(server)),
         };
         if host.is_empty() {
             return Err(InvalidAddress::NoHost);

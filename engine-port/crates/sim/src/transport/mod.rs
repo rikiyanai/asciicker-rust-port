@@ -2,19 +2,35 @@
 //! in the same program.
 
 mod address;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+mod files;
+#[cfg(not(target_arch = "wasm32"))]
 mod frame;
+#[cfg(not(target_arch = "wasm32"))]
 mod http;
+#[cfg(not(target_arch = "wasm32"))]
 mod link;
 mod memory;
+#[cfg(not(target_arch = "wasm32"))]
 mod ws_client;
+#[cfg(not(target_arch = "wasm32"))]
 mod ws_server;
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub use address::{InvalidAddress, ServerAddress};
+#[cfg(target_arch = "wasm32")]
+pub use browser::WsClient;
+#[cfg(not(target_arch = "wasm32"))]
 pub use link::Limits;
 pub use memory::{MemoryClient, MemoryConnector, MemoryServer};
+#[cfg(not(target_arch = "wasm32"))]
 pub use ws_client::WsClient;
+#[cfg(not(target_arch = "wasm32"))]
 pub use ws_server::{WsServer, WsServerConfig};
 
 use crate::protocol::{LagAnswer, LagProbe};

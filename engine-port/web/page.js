@@ -1,0 +1,253 @@
+// The page around the game: name and server, download, sound, keys and errors.
+
+import { addressWith, isBrowserKey, playerName, serverHost, skinName } from "./address.js";
+import { startRain, stopRain } from "./rain.js";
+
+const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
+
+const element = (id) => document.getElementById(id);
+const parameters = new URLSearchParams(location.search);
+let game; // The module of the game, once it is downloaded.
+let files; // The files that every game needs.
+let maps; // The list of maps, as the game takes it.
+const packs = new Map(); // Of maps, by name.
+let build;
+let isStarted = false;
+let isBroken = false;
+/** Where the last game was played; undefined for alone. */
+let lastServer;
+
+export async function start(info) {
+  build = info;
+  startRain(element("rain"));
+  const remembered = settings();
+  element("player").value = parameters.get("player") ?? remembered.name ?? "";
+  const skin = parameters.get("skin") ?? remembered.skin;
+  element("skin").value = skinName(skin, [...element("skin").options].map(({ value }) => value));
+  element("server").value = serverHost(parameters.get("server")) ?? "";
+  listen();
+  if (!document.createElement("canvas").getContext("webgl2")) {
+    return fail("This browser shows no WebGL 2, which the game needs.");
+  }
+  const ownServer = findOwnServer();
+  try {
+    await download();
+  } catch (error) {
+    return fail(`The game cannot be downloaded: ${error.message}. Refresh the page.`);
+  }
+  await ownServer;
+  showStatus("");
+  element("play").textContent = "PLAY";
+  element("play").disabled = false;
+  element("alone").disabled = false;
+}
+
+function settings() {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function remember(changes) {
+  try {
+    localStorage.setItem(SETTINGS, JSON.stringify({ ...settings(), ...changes }));
+  } catch {
+    // Not allowed; then they are typed again.
+  }
+}
+
+/** If the game server hands out this page or is behind the same proxy, play there. */
+async function findOwnServer() {
+  try {
+    const answer = await fetch("/health", { signal: AbortSignal.timeout(5000) });
+    const health = answer.ok && (await answer.json());
+    if (health && !element("server").value) element("server").placeholder = location.host;
+  } catch {
+    // No server here.
+  }
+}
+
+async function download() {
+  maps = await (await request("maps.json")).text();
+  const wanted = parameters.get("map");
+  const map = JSON.parse(maps).find(({ map }) => !wanted || `/${map}`.endsWith(`/${wanted}`));
+  const shares = { "asciicker_bg.wasm": 0.7, "game.pack": 0.2 };
+  if (map) shares[map.pack] = 0.1;
+  const done = {};
+  const fetchPart = (name, size) =>
+    load(name, (part) => {
+      done[name] = part * shares[name];
+      const sum = Object.values(done).reduce((a, b) => a + b);
+      showStatus(`Loading ${Math.floor(sum * 100)} %`);
+    }, size);
+  if (map) packs.set(map.pack, fetchPart(map.pack));
+  const [module, wasm, pack] = await Promise.all([
+    import(`./asciicker.js?v=${build.version}`),
+    fetchPart("asciicker_bg.wasm", build.wasmSize),
+    fetchPart("game.pack"),
+    packs.get(map?.pack),
+  ]);
+  await module.default({ module_or_path: wasm });
+  [game, files] = [module, pack];
+}
+
+async function request(name) {
+  const answer = await fetch(`${name}?v=${build.version}`);
+  if (!answer.ok) throw new Error(`${name}: ${answer.status} ${answer.statusText}`);
+  return answer;
+}
+
+/** Bytes of a file of this page. Tells how much of it there is, from 0 to 1. */
+async function load(name, onProgress, size) {
+  const answer = await request(name);
+  size ??= Number(answer.headers.get("Content-Length"));
+  const chunks = [];
+  let done = 0;
+  for (const reader = answer.body.getReader(); ; ) {
+    const { value } = await reader.read();
+    if (!value) break;
+    chunks.push(value);
+    done += value.length;
+    if (size) onProgress(Math.min(done / size, 1));
+  }
+  onProgress(1);
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+/** What the game calls. */
+const page = {
+  async download(name, onProgress) {
+    const pack = packs.get(name) ?? load(name, onProgress);
+    packs.delete(name);
+    return pack;
+  },
+  save(name, content) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([content]));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  },
+  onState(state, notice) {
+    if (state !== "menu") return showLogin(false);
+    if (notice) {
+      element("play").textContent = lastServer ? "RECONNECT" : "PLAY";
+      element("dismiss").hidden = false;
+      showLogin(true);
+      showError(notice);
+    }
+  },
+};
+
+function play(server) {
+  const player = playerName(element("player").value);
+  const skin = element("skin").value;
+  history.replaceState(null, "", addressWith(location.href, { player, server, skin }));
+  remember({ name: player, skin });
+  lastServer = server;
+  showError("");
+  showLogin(false);
+  if (isStarted) return game.play_again(player, server, skin);
+  isStarted = true;
+  const map = parameters.get("map") || undefined;
+  try {
+    game.play(page, files, maps, player, server, map, skin);
+  } catch (error) {
+    crash(error);
+  }
+  files = undefined;
+}
+
+function listen() {
+  element("card").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (isBroken) return location.reload();
+    const { value, placeholder } = element("server");
+    const own = placeholder === location.host ? location.host : undefined;
+    if (!element("play").disabled) play(serverHost(value) ?? own);
+  });
+  element("alone").addEventListener("click", () => play(undefined));
+  element("dismiss").addEventListener("click", () => showLogin(false));
+  element("show-help").addEventListener("click", () => showHelp(true));
+  element("close-help").addEventListener("click", () => showHelp(false));
+  addEventListener("error", ({ error }) => isStarted && crash(error));
+  addEventListener("unhandledrejection", ({ reason }) => isStarted && crash(reason));
+
+  for (const name of ["keydown", "keyup"]) {
+    addEventListener(name, onKey, { capture: true });
+  }
+  const screen = element("screen");
+  for (const name of ["contextmenu", "wheel", "mousedown"]) {
+    screen.addEventListener(name, (event) => event.preventDefault(), { passive: false });
+  }
+  screen.addEventListener("pointerdown", () => element("game").focus());
+  keepSoundOn();
+}
+
+function onKey(event) {
+  if (event.key === "Escape" && !element("help").hidden) return showHelp(false);
+  if (!element("help").hidden || !element("login").hidden) return;
+  if (isBrowserKey(event)) event.stopPropagation();
+  else event.preventDefault();
+}
+
+/** Browsers let sound begin only with a click or a key, and may stop it later. */
+function keepSoundOn() {
+  const contexts = [];
+  const { AudioContext } = window;
+  window.AudioContext = class extends AudioContext {
+    constructor(...options) {
+      super(...options);
+      contexts.push(this);
+    }
+  };
+  const resume = () => {
+    for (const context of contexts) if (context.state === "suspended") context.resume();
+  };
+  for (const name of ["pointerdown", "touchend", "keydown"]) {
+    addEventListener(name, resume, { capture: true });
+  }
+}
+
+function showLogin(isShown) {
+  element("login").hidden = !isShown;
+  element("rain").hidden = !isShown || isStarted;
+  if (isShown) {
+    element("player").focus();
+  } else {
+    stopRain();
+    element("game").focus();
+  }
+}
+
+function showHelp(isShown) {
+  element("help").hidden = !isShown;
+  element(isShown ? "close-help" : "show-help").focus();
+}
+
+function showStatus(text) {
+  element("status").textContent = text;
+  element("status").hidden = !text;
+}
+
+function showError(text) {
+  element("error").textContent = text;
+  element("error").hidden = !text;
+}
+
+function crash(error) {
+  console.error(error);
+  if (!isBroken) fail("The game has crashed. Refresh the page.");
+}
+
+function fail(message) {
+  isBroken = true;
+  showLogin(true);
+  showStatus("");
+  showError(message);
+  element("play").textContent = "REFRESH";
+  element("play").disabled = false;
+  element("alone").disabled = true;
+}

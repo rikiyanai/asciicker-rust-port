@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::load::read_mesh;
 use crate::asset_loader::akm_mesh::AkmMesh;
 use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::files;
 use crate::render::assembly::MeshRegistry;
 use crate::world::RuntimeWorld;
 use crate::world::instance::{INST_VISIBLE, RuntimeInstance};
@@ -150,7 +151,7 @@ impl Trains {
             time_offset: options.time_offset_s,
             ..Self::default()
         };
-        if options.routes.is_none() && !path.is_file() {
+        if options.routes.is_none() && !files::is_file(&path) {
             return trains;
         }
         let file: RouteFile = match read_json(&path) {
@@ -247,7 +248,7 @@ impl Trains {
 }
 
 fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> std::io::Result<T> {
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    Ok(serde_json::from_slice(&files::read(path)?)?)
 }
 
 /// The cars listed in `<mesh>.json`, or else the mesh as a single car.
@@ -259,7 +260,7 @@ fn load_cars(
 ) -> Vec<Car> {
     let find = |name: &str| {
         let paths = folders.iter().map(|folder| folder.join(name));
-        paths.into_iter().find(|path| path.is_file())
+        paths.into_iter().find(|path| files::is_file(path))
     };
     let mut load = |name: &str| -> bool {
         if !meshes.contains_key(name)

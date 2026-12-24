@@ -409,16 +409,17 @@ pub(super) fn show_vitals(
 }
 
 pub(super) fn show_markers(map: Res<CurrentMap>, mut markers: ResMut<MapMarkers>) {
-    markers.0 = map
-        .markers
-        .iter()
-        .map(|marker| MapMarker {
-            name: marker.name.clone().into(),
-            label: marker.label.clone().into(),
-            pos: marker.pos,
-            fg: marker.fg,
-            glyph: marker.glyph,
-            kind: marker.kind,
-        })
-        .collect();
+    *markers = map_markers(&map);
+}
+
+pub(crate) fn map_markers(map: &CurrentMap) -> MapMarkers {
+    let markers = map.markers.iter().map(|marker| MapMarker {
+        name: marker.name.clone().into(),
+        label: marker.label.clone().into(),
+        pos: marker.pos,
+        fg: marker.fg,
+        glyph: marker.glyph,
+        kind: marker.kind,
+    });
+    MapMarkers(markers.collect())
 }

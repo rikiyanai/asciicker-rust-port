@@ -59,6 +59,7 @@ pub struct Upgrade {
     /// Address of the client according to a proxy.
     pub forwarded_for: Option<Ipv4Addr>,
     pub user_agent: String,
+    pub is_browser: bool,
 }
 
 pub fn is_health_request(lines: &[String]) -> bool {
@@ -125,6 +126,7 @@ pub fn parse_upgrade(lines: &[String], rest: &[u8]) -> Result<Upgrade, &'static 
                 let first = value.split([',', ' ', '\t']).next().unwrap_or_default();
                 upgrade.forwarded_for = first.parse().ok().or(upgrade.forwarded_for);
             }
+            "origin" => upgrade.is_browser = true,
             "user-agent" => upgrade.user_agent = value.to_owned(),
             _ => {}
         }

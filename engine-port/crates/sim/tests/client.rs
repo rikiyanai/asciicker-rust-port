@@ -420,6 +420,7 @@ fn a_restarted_server_is_joined_again() {
             max_players: 5,
             keepalive: true,
             limits: Limits::default(),
+            page: None,
         })
         .unwrap()
     };

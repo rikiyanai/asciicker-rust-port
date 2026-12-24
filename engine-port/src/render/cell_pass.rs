@@ -3,7 +3,9 @@
 //!
 //! Bands of rows go through all steps on their own, so the result does not depend on the threads.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use bevy::platform::time::Instant;
 
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::debug_cells::{RenderDebugCell, RenderDebugGrid, debug_flags};

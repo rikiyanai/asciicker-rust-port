@@ -10,6 +10,11 @@ default-run = "asciicker"
 name = "asciicker"
 path = "src/main.rs"
 
+# See scripts/build-web-classic.sh.
+[[bin]]
+name = "classic_view"
+required-features = ["classic-view"]
+
 [workspace]
 members = ["crates/assetgen", "crates/editor", "crates/editor-window", "crates/script", "crates/sim", "crates/viewer", "crates/xpedit"]
 
@@ -22,6 +27,8 @@ dev = ["bevy/dynamic_linking"]
 test_pattern = []
 # Debug tooling (ADD.2 fix): enable runtime inspector UI
 inspector = ["dep:bevy-inspector-egui"]
+# The renderer for the map editor in browsers
+classic-view = []
 # Schedule dump: dump system schedule graph to DOT file on startup
 schedule_dump = ["dep:bevy_mod_debugdump"]
 
@@ -45,11 +52,19 @@ bevy_kira_audio = "0.25"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 crossterm = "0.29"
 # The versions that Bevy uses: `winit` for the window icon, `ctrlc` to end cleanly when
 # the terminal is closed or the process is told to stop, not only on Ctrl+C.
 winit = { version = "0.30", default-features = false }
 ctrlc = { version = "3.5", features = ["termination"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Storage", "Window"] }
 
 # The version that `winit` uses.
 [target.'cfg(windows)'.dependencies]
@@ -87,3 +102,16 @@ opt-level = 2
 [profile.release]
 opt-level = 3
 lto = true
+
+# For browsers, see scripts/build-web.sh. Small, but fast where the picture is computed.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.web.package.asciicker-engine]
+opt-level = 3
+
+[profile.web.package.asciicker-sim]
+opt-level = 3

@@ -5,7 +5,9 @@
 //! order of the C++ engine, so the result does not depend on the threads. The mirrored world
 //! follows in a second round, because it is only needed where water can be seen.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use bevy::platform::time::Instant;
 
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::render::assembly::MeshRegistry;

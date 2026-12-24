@@ -1,0 +1,88 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: #c6c6c6;
+  font: 14px Consolas, Menlo, "DejaVu Sans Mono", monospace;
+}
+
+#screen, #rain, .overlay { position: fixed; inset: 0; }
+#game { display: block; outline: none; touch-action: none; }
+
+.overlay {
+  display: flex;
+  overflow: auto;
+  padding: 16px;
+}
+.overlay > * { margin: auto; }
+
+#card, #help-card {
+  background: rgba(22, 22, 22, .92);
+  border: 2px solid #393939;
+  padding: 40px;
+  box-shadow: 0 0 40px rgba(218, 30, 40, .15);
+}
+#card { width: min(100%, 420px); text-align: center; }
+#help { background: rgba(0, 0, 0, .8); }
+#help-card { width: min(100%, 760px); }
+
+h1, h2 { margin: 0 0 30px; color: #da1e28; font-size: 28px; letter-spacing: 4px; text-align: center; }
+h2 { margin-bottom: 16px; font-size: 22px; }
+h3 { margin: 16px 0 8px; color: #da1e28; font-size: 14px; }
+
+label { display: block; margin-bottom: 8px; color: #8d8d8d; }
+input, select {
+  width: 100%;
+  margin-bottom: 20px;
+  padding: 12px;
+  border: 2px solid #393939;
+  background: #000;
+  color: #fff;
+  font: 16px inherit;
+  font-family: inherit;
+  text-align: center;
+}
+input:focus, select:focus { border-color: #da1e28; outline: none; }
+
+button { font-family: inherit; cursor: pointer; }
+#play, #close-help {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  background: #da1e28;
+  color: #fff;
+  font-size: 20px;
+  letter-spacing: 2px;
+}
+#play:hover, #close-help:hover { background: #b34700; }
+#play:disabled { background: #393939; cursor: default; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+#links { display: flex; justify-content: center; gap: 24px; margin: 16px 0 0; }
+#links button {
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: #8d8d8d;
+  font-size: 14px;
+}
+#links button:hover { color: #fff; }
+#links button:disabled { color: #525252; cursor: default; }
+
+.box { margin: 0 0 20px; padding: 10px; border: 1px solid; text-align: left; }
+#error { border-color: #8a2f2f; background: #2a0d0d; color: #ff9b9b; }
+#status { border-color: #3f4d64; background: #101722; color: #b6d6ff; }
+
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 0 32px; }
+dl { display: grid; grid-template-columns: 17ch 1fr; gap: 4px 8px; margin: 0; }
+dt { color: #fff; }
+dd { margin: 0; }
+ul { margin: 0 0 20px; padding-left: 20px; }
+
+@media (max-width: 480px) {
+  #card, #help-card { padding: 20px; }
+}
