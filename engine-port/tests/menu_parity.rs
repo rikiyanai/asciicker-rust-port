@@ -117,7 +117,7 @@ fn the_talk_box_looks_like_in_cpp() {
             _ => None,
         };
         let [x, y] = spots[spot];
-        talk.paint(cells, x, y, spot % 2 == 0, speaker);
+        talk.paint(cells, x, y, spot.is_multiple_of(2), speaker);
     });
 }
 
@@ -489,7 +489,9 @@ fn choose(style: Style, items: &[Item], selections: &[i32]) -> Menu {
         if depth > 0 {
             key(ScreenKey::Enter);
         }
-        (0..selection).for_each(|_| drop(key(ScreenKey::Down)));
+        for _ in 0..selection {
+            key(ScreenKey::Down);
+        }
     }
     if selections.last() == Some(&-1) {
         let cancel = ScreenInput::Pointer {

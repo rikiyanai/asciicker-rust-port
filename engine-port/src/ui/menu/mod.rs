@@ -424,6 +424,9 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
         }
         Command::MapEditor => effects.start_tool("asciicker", "editor"),
         Command::ContractViewer => effects.start_tool("source_layer_contract_viewer", ""),
+        Command::SpriteEditor => effects.start_tool("xp_sprite_editor", ""),
+        // Its console closes with it, and with that the last message would be gone.
+        Command::AssetGenerator => effects.start_tool("asset_generator", "--wait"),
         Command::Exit => {
             effects.exit.write(AppExit::Success);
         }
