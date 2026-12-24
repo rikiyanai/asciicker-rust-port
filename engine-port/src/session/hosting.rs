@@ -102,6 +102,7 @@ pub fn run(options: &LaunchOptions) -> Result<(), String> {
         Arc::new(surroundings),
         Box::new(transport),
     );
+    server.break_blocks = options.break_blocks;
     println!("{} on {address}", loaded.map.path.display());
 
     let is_ending = Arc::new(AtomicBool::new(false));

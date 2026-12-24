@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex};
+use crate::asset_loader::akm_mesh::{AkmFace, AkmMesh, AkmVertex, FACES_PER_GROUP, FaceGroup};
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::render::camera::GameCamera;
 use crate::render::math::cull_flags;
@@ -171,6 +171,9 @@ struct MeshProjection<'a> {
     /// Model space to samples, before perspective.
     view_instance_tm: [f64; 16],
     size: [i32; 2],
+    /// For each side of the buffer a function `[x, y, z, 1]` of model space that is negative
+    /// for what is beside it (or behind the camera).
+    sides: [[f64; 4]; 4],
 }
 
 impl<'a> MeshProjection<'a> {
@@ -203,7 +206,43 @@ impl<'a> MeshProjection<'a> {
             instance_tm,
             view_instance_tm,
             size,
+            sides: sides(camera, instance_tm, &view_instance_tm, size),
         }
+    }
+
+    /// Whether all vertices of a group are off the same side of the buffer, or behind the camera.
+    /// Nothing of such a group is drawn.
+    #[inline(always)]
+    fn is_beside(&self, group: &FaceGroup) -> bool {
+        // More than the rounding errors of the vertices.
+        const SLACK: f64 = -0.02;
+        self.sides.iter().any(|side| {
+            let most = |axis: usize| {
+                let [min, max] = group.bounds[axis].map(f64::from);
+                (side[axis] * min).max(side[axis] * max)
+            };
+            most(0) + most(1) + most(2) + side[3] < SLACK
+        })
+    }
+
+    /// A range with all vertices of what can be seen.
+    fn needed_vertices(&self, mesh: &AkmMesh) -> Range<usize> {
+        if !mesh.edges.is_empty() {
+            return 0..mesh.vertices.len();
+        }
+        let groups = mesh.groups.iter().filter(|group| !self.is_beside(group));
+        let ranges = groups.map(|group| group.vertices.clone());
+        let all = ranges.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
+        all.filter(|all| !all.is_empty()).unwrap_or(0..0)
+    }
+
+    /// Whether something that can be seen may use one of `vertices`.
+    fn needs_any(&self, mesh: &AkmMesh, vertices: &Range<usize>) -> bool {
+        let uses = |group: &FaceGroup| {
+            group.vertices.start < vertices.end && vertices.start < group.vertices.end
+        };
+        let mut groups = mesh.groups.iter();
+        !mesh.edges.is_empty() || groups.any(|group| uses(group) && !self.is_beside(group))
     }
 
     /// Put the vertices on the screen, those behind a perspective camera as `None`.
@@ -242,17 +281,18 @@ impl<'a> MeshProjection<'a> {
         }
     }
 
-    /// Add the faces that can be seen. Those with a vertex behind the camera are dropped.
+    /// Add the faces of a group that can be seen. Those with a vertex behind the camera are
+    /// dropped.
     #[inline(always)]
     fn add_faces(
         &self,
         mesh: &AkmMesh,
-        faces: Range<usize>,
+        faces: &[AkmFace],
         corners: &[Corner],
         reflection: bool,
         shapes: &mut ShapeList,
     ) {
-        for face in &mesh.faces[faces] {
+        for face in faces {
             let [Some(a), Some(b), Some(c)] = face.indices.map(|i| corner(corners, i)) else {
                 continue;
             };
@@ -280,6 +320,44 @@ impl<'a> MeshProjection<'a> {
             );
         }
     }
+}
+
+/// See `MeshProjection::sides`. They are two samples away from the buffer.
+fn sides(
+    camera: &GameCamera,
+    instance_tm: &[f64; 16],
+    view_instance_tm: &[f64; 16],
+    size: [i32; 2],
+) -> [[f64; 4]; 4] {
+    const MARGIN: f64 = 2.0;
+    let row = |tm: &[f64; 16], i: usize| [tm[i], tm[4 + i], tm[8 + i], tm[12 + i]];
+    let mut distance = [0.0, 0.0, 0.0, 1.0];
+    if camera.perspective {
+        distance[3] = 0.0;
+        for (axis, scale) in [HEIGHT_CELLS as f64, HEIGHT_CELLS as f64, 1.0]
+            .into_iter()
+            .enumerate()
+        {
+            let (dir, pos) = (camera.view_dir[axis] as f64, camera.view_pos[axis] as f64);
+            for (sum, value) in distance.iter_mut().zip(row(instance_tm, axis)) {
+                *sum += value * scale * dir;
+            }
+            distance[3] -= pos * dir;
+        }
+    }
+    let side = |axis: usize, sign: f64, at: f64| {
+        let origin = camera.view_ofs[axis] as f64;
+        let mut side = row(view_instance_tm, axis);
+        side[3] -= origin;
+        std::array::from_fn(|i| sign * (side[i] - (at - origin) * distance[i]))
+    };
+    let [width, height] = size.map(f64::from);
+    [
+        side(0, 1.0, -MARGIN),
+        side(0, -1.0, width + MARGIN),
+        side(1, 1.0, -MARGIN),
+        side(1, -1.0, height + MARGIN),
+    ]
 }
 
 /// Shapes that are drawn in order.
@@ -348,7 +426,7 @@ fn corner(corners: &[Corner], index: u32) -> Corner {
 }
 
 /// Vertices or faces that a thread projects at once.
-const PART: usize = 2048;
+const PART: usize = 64 * FACES_PER_GROUP;
 
 /// The faces and edges of a mesh instance that can be seen.
 #[derive(Default)]
@@ -428,12 +506,16 @@ impl MeshTask<'_, '_> {
             Self::Whole((mesh, tm), projected) => {
                 let projection = MeshProjection::new(camera, tm, size);
                 let ProjectedMesh { corners, parts } = &mut **projected;
-                projection.place(&mesh.vertices, corners);
+                let needed = projection.needed_vertices(mesh);
+                projection.place(&mesh.vertices[needed.clone()], &mut corners[needed]);
                 add_part(&projection, mesh, 0, corners, reflection, &mut parts[0]);
             }
             Self::Vertices((mesh, tm), first, corners) => {
                 let projection = MeshProjection::new(camera, tm, size);
-                projection.place(&mesh.vertices[*first..], corners);
+                let vertices = *first..*first + corners.len();
+                if projection.needs_any(mesh, &vertices) {
+                    projection.place(&mesh.vertices[vertices], corners);
+                }
             }
             Self::Part((mesh, tm), part, corners, shapes) => {
                 let projection = MeshProjection::new(camera, tm, size);
@@ -452,11 +534,17 @@ fn add_part(
     reflection: bool,
     shapes: &mut ShapeList,
 ) {
-    let last = mesh.faces.len();
-    let faces = (part * PART).min(last)..((part + 1) * PART).min(last);
-    let is_last = faces.end == last;
+    let start = part * PART;
+    let faces = &mesh.faces[start.min(mesh.faces.len())..];
+    let is_last = faces.len() <= PART;
+    let faces = &faces[..faces.len().min(PART)];
+    let groups = mesh.groups.iter().skip(start / FACES_PER_GROUP);
     shapes.clear();
-    projection.add_faces(mesh, faces, corners, reflection, shapes);
+    for (faces, group) in faces.chunks(FACES_PER_GROUP).zip(groups) {
+        if !projection.is_beside(group) {
+            projection.add_faces(mesh, faces, corners, reflection, shapes);
+        }
+    }
     if is_last {
         for edge in &mesh.edges {
             if let (Some(a), Some(b)) = (corner(corners, edge.v0), corner(corners, edge.v1)) {
@@ -537,8 +625,8 @@ mod tests {
             ([12.0, 0.0], [0, 255, 0]),
             ([0.0, 12.0], [0, 0, 255]),
         ];
-        AkmMesh {
-            vertices: corners
+        AkmMesh::new(
+            corners
                 .map(|([x, y], [r, g, b])| AkmVertex {
                     x,
                     y,
@@ -549,9 +637,9 @@ mod tests {
                     alpha: 255,
                 })
                 .to_vec(),
-            faces: vec![AkmFace { indices, freestyle }],
-            edges: vec![],
-        }
+            vec![AkmFace { indices, freestyle }],
+            vec![],
+        )
     }
 
     fn draw(mesh: &AkmMesh, perspective: bool, tm: &[f64; 16]) -> Vec<Sample> {
@@ -565,6 +653,68 @@ mod tests {
         let mut buf = vec![Sample::clear_state(); (SIZE[0] * SIZE[1]) as usize];
         render_meshes(&mut buf, SIZE, &[(mesh, tm)], &camera, None, false);
         buf
+    }
+
+    /// Groups beside the screen are left out, but nothing that would be drawn.
+    #[test]
+    fn groups_beside_the_screen_do_not_matter() {
+        // A bent surface that is much larger than the view.
+        let side = 90;
+        let vertices = (0..side * side).map(|i| {
+            let [x, y] = [i % side, i / side].map(|v| (v - side / 2) as f32);
+            AkmVertex {
+                x,
+                y,
+                z: 100.0 + 60.0 * (x * 0.3).sin() * (y * 0.2).cos(),
+                r: (i % 256) as u8,
+                g: (x.abs() * 5.0) as u8,
+                b: (y.abs() * 5.0) as u8,
+                alpha: 255,
+            }
+        });
+        let faces = (0..(side - 1) * (side - 1)).flat_map(|i| {
+            let at = (i / (side - 1) * side + i % (side - 1)) as u32;
+            let right = at + 1;
+            let above = at + side as u32;
+            [[at, right, above], [right, above + 1, above]].map(|indices| AkmFace {
+                indices,
+                freestyle: at.is_multiple_of(3),
+            })
+        });
+        let mesh = AkmMesh::new(vertices.collect(), faces.collect(), vec![]);
+        assert!(is_large(&mesh));
+        let mut everywhere = mesh.clone();
+        for group in &mut everywhere.groups {
+            group.bounds = [[-1e6, 1e6]; 3];
+        }
+
+        let mut left_out = 0;
+        for view in 0..40 {
+            let turn = view as f32 * 0.7;
+            let mut camera = GameCamera {
+                pos: [30.0 * turn.sin(), 30.0 * turn.cos(), 100.0],
+                yaw: view as f32 * 37.0,
+                zoom: 1.0 + (view % 4) as f32,
+                perspective: view % 2 == 0,
+                ..Default::default()
+            };
+            camera.update(SIZE[0] as f64, SIZE[1] as f64);
+            let projection = MeshProjection::new(&camera, &IDENTITY, SIZE);
+            left_out += mesh
+                .groups
+                .iter()
+                .filter(|g| projection.is_beside(g))
+                .count();
+            let [some, all] = [&mesh, &everywhere].map(|mesh| {
+                let mut buf = vec![Sample::clear_state(); (SIZE[0] * SIZE[1]) as usize];
+                render_meshes(&mut buf, SIZE, &[(mesh, &IDENTITY)], &camera, None, false);
+                buf
+            });
+            assert!(drawn(&all) > 0, "view {view}");
+            let [some, all] = [&some, &all].map(|buf| bytemuck::cast_slice::<_, u8>(buf));
+            assert!(some == all, "view {view}");
+        }
+        assert!(left_out > 40 * mesh.groups.len() / 4, "only {left_out}");
     }
 
     fn drawn(buf: &[Sample]) -> usize {

@@ -32,13 +32,13 @@ use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::debug_cells::RenderDebugGrid;
+use asciicker_engine::render::parallel::task_pools;
 use asciicker_engine::render::pipeline::{PipelineTiming, render_pipeline_system};
 use asciicker_engine::render::shape_vector::{
     ShapeVectorConfig, ShapeVectorFrameStats, ShapeVectorMode,
 };
 use asciicker_engine::render::spherical::Planet;
 use asciicker_sim::movement::spherical::Sphere;
-use bevy::app::TaskPoolOptions;
 use bevy::prelude::*;
 
 const ORBIT_FRAMES: usize = 30;
@@ -126,7 +126,7 @@ fn main() {
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
 
     // Same thread split as the game (DefaultPlugins), not every core.
-    TaskPoolOptions::default().create_default_pools();
+    task_pools().task_pool_options.create_default_pools();
     let perspective = std::env::var_os("RENDER_BENCH_PERSPECTIVE").is_some();
     println!(
         "{:<32} {:>6} {:>6} {:>6} {:>6} | {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} | {:>5} {:>5} | output hash",

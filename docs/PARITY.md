@@ -8,7 +8,7 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 | World rendering | terrain, meshes, water, reflections, shadows, map sprites | done: compared cell by cell with `engine/` of C++ (`tests/runtime_parity.rs`); only cells with ties in depth differ. `numabe/engine` paints cells with meshes and shores differently, by mistake: see below |
 | Server movement | `MpStepOnce`, placed blocks as collision boxes, spherical variant | done: every recorded step is equal (`tests/server_movement.rs`) |
 | Game rules | 30 Hz server tick, spawning, enemy AI, Gromit, melee, crossbow, death, respawn, items, equipment, mounts, chat | done: recorded scenes and duels of the C++ server are replayed byte for byte (`crates/sim`) |
-| Playable blocks | pick up, hold, preview, place, snap, stack, remove | done: with the game rules |
+| Playable blocks | pick up, hold, preview, place, snap, stack, stand on, remove, break | done: with the game rules, whose recorded scenes have blocks. Breaking is off as in C++ and has no recorded scene |
 | Multiplayer | C++ wire protocol, WebSocket server and client, single player as a local server | done: tried live between C++ and Rust in both directions, on level ground. Open: combat and reconnecting with the C++ client, a real map |
 | Skins | Wallace, Gromit, Grandma, Dracula, Witch, adventurer; rapture | done: tables and 21 frames compared (`tests/looks_parity.rs`) |
 | Maps | A3D v0-v6 reader and writer, map choice, start positions, markers, signs, trains | done: compared (`tests/map_parity.rs`, `crates/sim/tests/a3d_maps.rs`) |
@@ -31,6 +31,11 @@ Status words: **done** (integrated and checked as stated), **in work**, **open**
 
 ## Deliberate differences
 
+- Steps (item 422) and pillars (423) are additions. C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see steps and pillars, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).
+- Blocks are only picked up when the player asks for them (`1` to `9`, or a click). C++ takes blocks that lie on the map by itself as well.
+- With "BREAK BLOCKS" in the menu, `--break-blocks` or `ASCIICKER_DEBUG_BLOCK_BREAK=1` a sword breaks the block ahead with the third hit. C++ takes 0 degrees for east there and would break the block to the right of the player.
+- On a sphere blocks are solid. In C++ everybody walks through them there.
+- Who runs against a low block is sometimes thrown into the air, as in C++: the recorded steps have that. Steps do not do it.
 - C++ gives every player one of four fixed skins, which cannot use gear, mounts or weapons. The port keeps that rule for these skins and adds the `adventurer` skin, which can, as the default.
 - C++ bugs are fixed, not copied. NPCs, for example, walk straight to their target. This makes enemies more dangerous than in C++, where they miss a standing player from some directions.
 - Cells with meshes, mirrored meshes and shores look as in `engine/`: mixed colors and halves of cells. `numabe/engine`, which players install, paints them like terrain, with the glyph of the material of the mesh (200 as a rule, blank in most shades). That is a mistake of a refactoring, asciicker-Y9-2 `9caa8993b` (2026-09-24): until then the terrain was painted if a cell was not mixed (`if (use_auto_mat) … else`). Since then the `else` belongs to a new `if (product_automap)` inside of that branch, which was false for the Classic game, so the terrain is painted over the mixed cell. The check after it compared with this version, and `8b8e8ca96` made the result the rule (`ClassicResolveAutomapCell`).

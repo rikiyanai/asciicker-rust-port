@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{Rng, Server, ServerConfig};
-use crate::catalog::{self, SKINS, profile_id};
+use super::{Rng, Server, ServerConfig, blocks};
+use crate::catalog::{self, SKINS, item_id, profile_id};
 use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
 use crate::movement::spherical::Sphere;
 use crate::movement::testing::Flat;
@@ -253,6 +253,167 @@ fn a_block_is_placed_where_the_player_looks() {
     let half = block_kind().block.as_ref().unwrap().half_width;
     assert!(x > START[0] + half, "not in front of the player: {x}");
     assert!((y - START[1]).abs() <= half, "beside the player: {y}");
+}
+
+/// A server with a player at `START` who has these items, numbered from 1, and a watcher.
+fn start_with_items(definitions: &[u16], facing: f32) -> (Server, Client, Client) {
+    let item = |(id, &definition): (usize, &u16)| MapItem {
+        definition,
+        style: 0,
+        pos: START,
+        story_id: id as i32 + 1,
+    };
+    let mut map = MapData {
+        items: definitions.iter().enumerate().map(item).collect(),
+        ..map()
+    };
+    map.player_start.as_mut().unwrap().dir = facing;
+    let (mut server, connector) = start(config(), map);
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    let watcher = Client::join(&connector, "two", "");
+    for id in 1..=definitions.len() as u16 {
+        client.act(item_action::PICKUP, id);
+    }
+    server.tick();
+    client.item_changes();
+    let far = [START[0] + 100.0, START[1], START[2]];
+    server.player_mut(1).unwrap().body.teleport(far);
+    for npc in &mut server.npcs {
+        npc.body.teleport(far);
+    }
+    (server, client, watcher)
+}
+
+/// Takes an item in hand and places it. Returns what the watcher is told if that works.
+fn place(server: &mut Server, [client, watcher]: [&mut Client; 2], id: u16) -> Option<ItemChange> {
+    watcher.item_changes();
+    client.act(item_action::USE, id);
+    client.act(item_action::PLACE, id);
+    server.tick();
+    let mut changes = watcher.item_changes().into_iter();
+    changes.find(|change| change.kind == item_change::PLACE)
+}
+
+#[test]
+fn others_see_which_way_steps_were_placed() {
+    for (facing, turn, [x, y]) in [
+        (0.0, 0, [0.0, -1.0]),
+        (88.0, 1, [1.0, 0.0]),
+        (180.0, 2, [0.0, 1.0]),
+        (-88.0, 3, [-1.0, 0.0]),
+    ] {
+        let (mut server, mut client, mut watcher) =
+            start_with_items(&[item_id::STEPS, item_id::PILLAR], facing);
+        let told = place(&mut server, [&mut client, &mut watcher], 1);
+        let steps = blocks::told(&told.expect("the steps are placed")).unwrap();
+        assert_eq!(steps.turn, turn, "facing {facing}");
+        let rise = steps
+            .boxes()
+            .max_by(|a, b| a[1][2].total_cmp(&b[1][2]))
+            .unwrap();
+        let middle = |i: usize| (rise[0][i] + rise[1][i]) / 2.0 - steps.pos[i];
+        assert_eq!(
+            [middle(0), middle(1)],
+            [3.0 * x, 3.0 * y],
+            "facing {facing}"
+        );
+
+        client.act(item_action::PICKUP, 1);
+        server.tick();
+        let change = watcher.item_changes().pop().unwrap();
+        assert_eq!((change.kind, change.owner), (item_change::PICKUP, 0));
+        assert_eq!(change.state_flags, 0);
+        assert!(server.blocks.iter().flatten().next().is_none());
+    }
+}
+
+#[test]
+fn blocks_are_stacked_on_up_to_four_others() {
+    use item_id::*;
+    for (definitions, tops) in [
+        (vec![BLOCK; 6], vec![16.0, 32.0, 48.0, 64.0, 80.0]),
+        (vec![PILLAR; 6], vec![120.0, 240.0, 360.0, 480.0, 600.0]),
+        (vec![STEPS; 6], vec![40.0, 80.0, 120.0, 160.0, 200.0]),
+        (vec![PILLAR, TALL_BLOCK, STEPS], vec![120.0, 160.0, 200.0]),
+        // What is slim stands on the middle treads.
+        (vec![STEPS, PILLAR], vec![40.0, 150.0]),
+    ] {
+        let (mut server, mut client, mut watcher) = start_with_items(&definitions, 90.0);
+        let mut placed = Vec::new();
+        for id in 1..=definitions.len() as u16 {
+            let told = place(&mut server, [&mut client, &mut watcher], id);
+            placed.extend(told.map(|told| blocks::told(&told).unwrap()));
+        }
+        let heights: Vec<f32> = placed
+            .iter()
+            .map(|block| block.pos[2] + block.height - START[2])
+            .collect();
+        assert_eq!(heights, tops, "{definitions:?}");
+        let first = placed[0].pos;
+        assert!(
+            placed.iter().all(|b| b.pos[..2] == first[..2]),
+            "{placed:?}"
+        );
+    }
+}
+
+#[test]
+fn weapons_break_blocks_if_the_server_wants_it() {
+    use item_id::*;
+    for block in [BLOCK, TALL_BLOCK, STEPS, PILLAR] {
+        let (mut server, mut client, mut watcher) = start_with_items(&[block, SWORD], 90.0);
+        place(&mut server, [&mut client, &mut watcher], 1).expect("the block is placed");
+        let mut swing = |server: &mut Server| {
+            client.send(ClientMessage::Swing {
+                target: 0,
+                debug: false,
+            });
+            // The next swing only counts after a while.
+            std::thread::sleep(Duration::from_millis(410));
+            server.tick();
+            watcher.item_changes()
+        };
+        assert!(swing(&mut server).is_empty(), "blocks are safe at first");
+        server.break_blocks = true;
+        let kinds: Vec<u8> = (0..4)
+            .flat_map(|_| swing(&mut server))
+            .map(|change| change.kind)
+            .collect();
+        let (damaged, removed) = (item_change::PLACE, item_change::REMOVE);
+        assert_eq!(kinds, [damaged, damaged, removed], "{block}");
+        assert!(server.items.iter().all(|item| item.id != 1));
+        assert!(server.blocks.iter().flatten().next().is_none());
+    }
+}
+
+#[test]
+fn weapons_break_only_the_nearest_block_ahead() {
+    use item_id::*;
+    for (facing, weapon, is_hit) in [
+        (90.0, SWORD, true),
+        (270.0, SWORD, false),
+        (90.0, CROSSBOW, false),
+    ] {
+        let (mut server, mut client, mut watcher) = start_with_items(&[BLOCK, BLOCK, weapon], 90.0);
+        server.break_blocks = true;
+        for id in [1, 2] {
+            place(&mut server, [&mut client, &mut watcher], id).expect("the block is placed");
+        }
+        server.player_mut(0).unwrap().body.actor.state.facing = facing;
+        client.send(ClientMessage::Swing {
+            target: 0,
+            debug: false,
+        });
+        server.tick();
+        let hit: Vec<u16> = watcher.item_changes().iter().map(|c| c.item_id).collect();
+        // The upper block is too high.
+        assert_eq!(
+            hit,
+            if is_hit { vec![1] } else { vec![] },
+            "{facing} {weapon}"
+        );
+    }
 }
 
 #[test]

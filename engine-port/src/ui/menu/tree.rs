@@ -42,6 +42,7 @@ pub enum Command {
     Mute,
     AutoAttack,
     AutoPickup,
+    BreakBlocks,
     GamepadScreen,
     MapEditor,
     ContractViewer,
@@ -169,6 +170,7 @@ fn controls(facts: &Facts) -> Vec<Item> {
         action("GAMEPAD", Command::GamepadScreen),
         switch("AUTO ATTACK", settings.auto_attack, Command::AutoAttack),
         switch("AUTO PICKUP", settings.auto_pickup, Command::AutoPickup),
+        switch("BREAK BLOCKS", settings.break_blocks, Command::BreakBlocks),
     ]
 }
 

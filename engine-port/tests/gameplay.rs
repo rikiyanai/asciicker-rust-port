@@ -8,6 +8,7 @@ use std::time::Duration;
 use asciicker_engine::actors::items::{HeldPreview, WorldItems};
 use asciicker_engine::actors::{Actor, ActorsPlugin, LocalPlayer};
 use asciicker_engine::asset_loader::a3d_terrain::{A3dTerrain, TerrainPatch};
+use asciicker_engine::asset_loader::xp_sprite::parse_xp;
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
@@ -18,7 +19,8 @@ use asciicker_engine::render::WaterConfig;
 use asciicker_engine::render::assembly::MeshRegistry;
 use asciicker_engine::render::camera::GameCamera;
 use asciicker_engine::render::config::RenderConfig;
-use asciicker_engine::render::sprite_atlas::SpriteRegistry;
+use asciicker_engine::render::pipeline::PlacedMeshes;
+use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::script::ScriptPlugin;
 use asciicker_engine::session::{Game, SessionPlugin};
@@ -46,6 +48,7 @@ const GROUND: f32 = 100.0;
 const SWORD: u16 = 409;
 const CROSSBOW: u16 = 417;
 const BLOCK: u16 = 420;
+const STEPS: u16 = 422;
 
 /// A player at the keyboard.
 struct Player(App);
@@ -430,16 +433,25 @@ fn the_camera_follows_a_player_around_a_sphere() {
 fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> bool {
     let map = meadow(vec![item(SWORD, 0.0, 20.0)], vec![enemies(1, 0.0, 60.0)]);
     let mut player = Player::new(Session::Single, map);
+    fight(&mut player, auto_attack, defends).is_some()
+}
+
+/// Returns where the enemy lies in the end.
+fn fight(
+    player: &mut Player,
+    auto_attack: bool,
+    defends: impl Fn(&mut Player, [f32; 2]),
+) -> Option<[f32; 2]> {
     player.0.world_mut().resource_mut::<Settings>().auto_attack = auto_attack;
     player.begin();
     player.wait("see the enemy", 5, |player| {
         !player.get::<RemoteActors>().0.is_empty()
     });
-    assert_eq!(player.get::<WorldItems>().0.len(), 1);
+    let items = player.get::<WorldItems>().0.len();
 
     player.hold(KeyCode::KeyW);
     player.wait("find the sword", 10, |player| player.owns("sword", true));
-    assert!(player.get::<WorldItems>().0.is_empty());
+    assert_eq!(player.get::<WorldItems>().0.len(), items - 1);
     player.release(KeyCode::KeyW);
 
     // At 30 frames per second a player would swing every 16 ticks instead of 15.
@@ -452,12 +464,12 @@ fn wins_a_fight(auto_attack: bool, defends: impl Fn(&mut Player, [f32; 2])) -> b
         let enemy = all.next().expect("an enemy");
         let place = [enemy.pos[0], enemy.pos[1]];
         if !enemy.is_alive {
-            return true;
+            return Some(place);
         }
         if player.get::<LocalVitals>().hp == 0 {
-            return false;
+            return None;
         }
-        defends(&mut player, place);
+        defends(player, place);
         player.0.update();
         // The server measures the time between two swings with its own clock.
         std::thread::sleep(frame);
@@ -544,16 +556,9 @@ fn a_block_is_placed_and_carries_the_player() {
     );
     player.begin();
     player.walk_to([0.0, 10.0], 5.0);
-    assert!(player.owns("block", false));
-    assert!(player.get::<HeldPreview>().0.is_none());
-
-    player.tap(KeyCode::KeyI, "i");
-    player.tap(KeyCode::KeyU, "u");
-    player.play(5);
-    assert!(player.owns("block", true));
+    hold_the_block(&mut player);
     let place = player.get::<HeldPreview>().0.expect("a preview").pos;
     player.tap(KeyCode::KeyP, "p");
-    player.tap(KeyCode::KeyI, "i");
     player.wait("see the block", 2, |player| {
         player
             .get::<WorldItems>()
@@ -582,6 +587,131 @@ fn a_block_is_placed_and_carries_the_player() {
     assert!((height - 16.0).abs() < 1.0, "{height} above the ground");
     // It was put there on purpose and is not picked up again by itself.
     assert!(player.get::<WorldItems>().0[0].is_placed);
+}
+
+/// Takes the block nearby in hand.
+fn hold_the_block(player: &mut Player) {
+    // Only what has a picture is in the strip with the numbers.
+    let sprites = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sprites");
+    for sprite in ["legacy-yy-block-angles", "yy-steps-angles"] {
+        let sheet = parse_xp(&std::fs::read(format!("{sprites}/{sprite}.xp")).unwrap()).unwrap();
+        let mut registry = player.0.world_mut().resource_mut::<SpriteRegistry>();
+        let atlas = SpriteAtlas::from_xp(&sheet).unwrap();
+        registry.loaded.insert(sprite.to_string(), atlas);
+    }
+    player.play(30);
+    assert!(!player.owns("yy", false), "nobody asked for it");
+    player.tap(KeyCode::Digit1, "1");
+    player.wait("take the block", 2, |player| player.owns("yy", false));
+    assert!(player.get::<HeldPreview>().0.is_none());
+
+    let mut owned = player.get::<OwnedItems>().0.iter();
+    let row = owned.position(|item| item.label.contains("yy")).unwrap();
+    player.tap(KeyCode::KeyI, "i");
+    (0..row).for_each(|_| player.tap(KeyCode::ArrowDown, ""));
+    player.tap(KeyCode::KeyU, "u");
+    player.tap(KeyCode::KeyI, "i");
+    player.play(5);
+    assert!(player.owns("yy", true));
+}
+
+/// Goes to somewhere at this distance or a little less in small steps. After a long way players
+/// run on until the server knows that the key is up.
+fn approach(player: &mut Player, place: [f32; 2], distance: f32) {
+    for _ in 0..100 {
+        player.face(place);
+        player.hold(KeyCode::KeyW);
+        player.play(3);
+        player.release(KeyCode::KeyW);
+        player.play(15);
+        if player.distance(place) <= distance {
+            return;
+        }
+    }
+    panic!("not there: {:?}", player.pos());
+}
+
+#[test]
+fn steps_rise_ahead_of_the_player_and_break_if_that_is_chosen() {
+    let map = meadow(
+        vec![item(STEPS, 0.0, 10.0), item(SWORD, 0.0, 2.0)],
+        Vec::new(),
+    );
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.walk_to([0.0, 10.0], 5.0);
+    hold_the_block(&mut player);
+    player.face([100.0, player.pos()[1]]);
+    player.hold(KeyCode::KeyW);
+    player.play(3);
+    player.release(KeyCode::KeyW);
+    player.play(30);
+    let preview = player.get::<HeldPreview>().0.expect("a preview");
+    assert_eq!(preview.turn, 1, "they rise to the east");
+    let shown = player.get::<PlacedMeshes>().0.clone();
+    assert_eq!(shown[0].0, "yy_steps_mesh.akm");
+
+    player.tap(KeyCode::KeyP, "p");
+    player.wait("see the steps", 2, |player| {
+        player.get::<HeldPreview>().0.is_none()
+    });
+    let steps = player.get::<WorldItems>().0[0];
+    assert!(steps.is_placed);
+    assert_eq!((steps.pos, steps.turn), (preview.pos, preview.turn));
+    assert_eq!(player.get::<PlacedMeshes>().0, shown);
+
+    player.face([steps.pos[0], steps.pos[1]]);
+    let is_broken = |player: &Player| player.get::<WorldItems>().0.is_empty();
+    let swing = |player: &mut Player| {
+        press_r(player);
+        player.play(16);
+        // The server measures the time between two swings with its own clock.
+        std::thread::sleep(Duration::from_millis(450));
+    };
+    (0..4).for_each(|_| swing(&mut player));
+    assert!(!is_broken(&player));
+
+    let [x, y, _] = steps.pos;
+    player.hold(KeyCode::KeyW);
+    player.wait("walk up", 5, |player| player.pos()[0] > x - 2.5);
+    player.release(KeyCode::KeyW);
+    player.play(30);
+    approach(&mut player, [x + 2.0, y], 1.0);
+    let height = player.pos()[2] - GROUND;
+    assert!((height - 40.0).abs() < 1.0, "{height} above the ground");
+
+    player.face([x - 10.0, y]);
+    player.hold(KeyCode::KeyW);
+    player.wait("walk down", 5, |player| player.pos()[0] < x - 5.6);
+    player.release(KeyCode::KeyW);
+    player.play(30);
+    assert!((player.pos()[2] - GROUND).abs() < 1.0);
+
+    approach(&mut player, [x, y], 6.5);
+    player.0.world_mut().resource_mut::<Settings>().break_blocks = true;
+    (0..3).for_each(|_| swing(&mut player));
+    assert!(is_broken(&player));
+    assert!(player.get::<PlacedMeshes>().0.is_empty());
+}
+
+#[test]
+fn blocks_can_be_placed_on_the_dead() {
+    let map = meadow(
+        vec![item(SWORD, 0.0, 20.0), item(BLOCK, 0.0, 6.0)],
+        vec![enemies(1, 0.0, 60.0)],
+    );
+    let mut player = Player::new(Session::Single, map);
+    let body = fight(&mut player, true, |_, _| ()).expect("the player wins");
+    player.walk_to([0.0, 6.0], 1.0);
+    hold_the_block(&mut player);
+    // The companion may stand on one side.
+    let is_over_the_body = [[0.0, -12.0], [12.0, 0.0], [0.0, 12.0], [-12.0, 0.0]].map(|[x, y]| {
+        player.walk_to([body[0] + x, body[1] + y], 2.0);
+        approach(&mut player, body, 6.5);
+        let preview = player.get::<HeldPreview>().0.map(|preview| preview.pos);
+        preview.is_some_and(|[x, y, _]| (x - body[0]).hypot(y - body[1]) < 4.0)
+    });
+    assert!(is_over_the_body.contains(&true));
 }
 
 #[test]

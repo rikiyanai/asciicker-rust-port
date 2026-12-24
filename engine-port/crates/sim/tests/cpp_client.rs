@@ -8,6 +8,7 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use asciicker_sim::catalog::item_id;
 use asciicker_sim::client::*;
 use asciicker_sim::map_data::{MapData, MapItem};
 use asciicker_sim::movement::{Area, Soup, Surroundings, TerrainPatch};
@@ -266,6 +267,97 @@ fn a_cpp_and_a_rust_player_meet() {
         |cpp, bob| cpp[0].end.is_some() && bob.unwrap().session.world().actor(0).is_none(),
     );
     assert_eq!(ann.end.as_deref(), Some("@left"));
+}
+
+/// Steps and pillars are additions of the Rust game.
+#[test]
+#[ignore = "needs the C++ client"]
+fn a_cpp_player_bears_items_that_it_does_not_know() {
+    const UNKNOWN: [u16; 2] = [item_id::STEPS, item_id::PILLAR];
+    let items = UNKNOWN.map(|definition| MapItem {
+        definition,
+        style: 0,
+        pos: BLOCK,
+        story_id: i32::from(definition),
+    });
+    let map = MapData {
+        items: items.into(),
+        ..MapData::default()
+    };
+    let mut host = Host::start(4, Limits::default(), map);
+    let mut ann = CppClient::start(&host, "Ann", "witch");
+    play_until(
+        &mut host,
+        &mut [&mut ann],
+        None,
+        90,
+        "Ann joins",
+        |cpp, _| cpp[0].is_playing() && cpp[0].report.items.len() == 2,
+    );
+    let mut bob = RustClient::join(&host, "Bob");
+    play_until(
+        &mut host,
+        &mut [&mut ann],
+        Some(&mut bob),
+        10,
+        "Bob joins",
+        |_, bob| bob.unwrap().session.me().is_some(),
+    );
+    for id in UNKNOWN {
+        bob.session.pick_up(id);
+    }
+    for id in UNKNOWN {
+        bob.session.use_item(id);
+        let is_placed = |cpp: &CppClient| cpp.report.items[&id][2] & item_state::PLACED != 0;
+        for step in 0.. {
+            assert!(step < 10, "no place for {id}");
+            bob.session.place_item(id, 0.0);
+            let begin = Instant::now();
+            play_until(
+                &mut host,
+                &mut [&mut ann],
+                Some(&mut bob),
+                5,
+                "an answer",
+                |cpp, _| is_placed(cpp[0]) || begin.elapsed() > Duration::from_millis(500),
+            );
+            if is_placed(&ann) {
+                break;
+            }
+            bob.control.force = [1.0, 0.0, 0.0];
+            let begin = Instant::now();
+            play_until(
+                &mut host,
+                &mut [&mut ann],
+                Some(&mut bob),
+                5,
+                "a step",
+                |_, _| begin.elapsed() > Duration::from_millis(400),
+            );
+            bob.control.force = [0.0; 3];
+        }
+        assert_eq!(ann.report.items[&id][0], id);
+    }
+    // It plays on beside them, looks at its inventory and tries to take them.
+    let start = ann.report.pos;
+    for key in ["b", "b", "1", "2"] {
+        ann.press(key);
+    }
+    ann.tell("down s");
+    let begin = Instant::now();
+    play_until(
+        &mut host,
+        &mut [&mut ann],
+        Some(&mut bob),
+        10,
+        "Ann runs",
+        |_, bob| {
+            let seen = bob.unwrap().session.world().actor(0).unwrap();
+            distance(seen.state.pos, start) > 10.0 && begin.elapsed() > Duration::from_secs(3)
+        },
+    );
+    assert_eq!(ann.end, None);
+    assert!(ann.is_playing());
 }
 
 #[test]
