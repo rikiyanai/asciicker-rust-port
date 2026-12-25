@@ -1,10 +1,19 @@
 //! Players stand where they start, on every map of the menu.
 
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
 use asciicker_engine::maps::load::{LoadedMap, Progress, load_map};
 use asciicker_engine::maps::{MapChoice, available_maps};
 use asciicker_engine::physics::environment::MapSurroundings;
-use asciicker_sim::a3d::Map;
+use asciicker_engine::session::rules::Rules;
+use asciicker_sim::a3d::{Geometry, Map};
+use asciicker_sim::client::{Actor, ClientSession};
+use asciicker_sim::creatures;
 use asciicker_sim::movement::{Mount, MoveInput, MoveState, StepWorld, step};
+use asciicker_sim::protocol::Contract;
+use asciicker_sim::transport::MemoryServer;
 
 #[test]
 fn players_stand_where_they_start() {
@@ -52,4 +61,75 @@ fn players_stand_where_they_start() {
         }
     }
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// A tame creature is of no use on an island that nobody reaches.
+#[test]
+fn players_can_walk_to_the_creatures() {
+    let mut maps = 0;
+    for entry in available_maps() {
+        // The original map has no name here.
+        let stem = |map: &String| Some(Path::new(map).file_stem()?.to_string_lossy().into_owned());
+        let stem = entry.map.as_ref().and_then(stem);
+        if stem.is_some_and(|stem| creatures::of_map(&stem).is_empty()) {
+            continue;
+        }
+        maps += 1;
+        let choice = MapChoice {
+            map: entry.map.clone(),
+            ..MapChoice::default()
+        };
+        let loaded = load_map(&choice, &Progress::default()).expect("map");
+        let surroundings = Arc::new(MapSurroundings::new(
+            &loaded.terrain,
+            &loaded.world,
+            &loaded.meshes,
+        ));
+        let transport = MemoryServer::new(2);
+        let connector = transport.connector();
+        let rules = Rules::new(2, false, Geometry::Flat, &loaded.terrain);
+        let mut server = rules.serve(&loaded.map, surroundings.clone(), Box::new(transport));
+        let connect = Box::new(move || Box::new(connector.connect()) as _);
+        let mut client = ClientSession::new(connect, Contract::numabe(), "Ann", "");
+        for tick in 1..=5 {
+            client.update(tick * 33_334);
+            server.update(Duration::from_micros(33_334));
+            client.update(tick * 33_334);
+        }
+        let world = client.world();
+        let is_creature = |actor: &&Actor| world.creature(actor.id).is_some();
+        let places: Vec<_> = world
+            .actors()
+            .filter(is_creature)
+            .map(|a| a.state.pos)
+            .collect();
+        println!(
+            "{}: {:?}, creatures at {places:?}",
+            entry.title, loaded.map.start.pos
+        );
+        assert_eq!(places.len(), 2, "{}", entry.title);
+        for place in places {
+            let mut state = MoveState::standing(loaded.map.start.pos);
+            let mut nearest = f32::INFINITY;
+            for i in 1..=2000 {
+                let way = [0, 1].map(|i| place[i] - state.pos[i]);
+                let distance = way[0].hypot(way[1]);
+                nearest = nearest.min(distance);
+                let input = MoveInput {
+                    force: [way[0] / distance, way[1] / distance, 0.0],
+                    ..MoveInput::default()
+                };
+                let around = StepWorld {
+                    map: &*surroundings,
+                    blocks: &[],
+                    sphere: None,
+                    water: loaded.map.water,
+                    time_us: i * 15_000,
+                };
+                state = step(&state, &input, Mount::None, &around).0;
+            }
+            assert!(nearest < 6.0, "{}: {place:?}, {nearest} away", entry.title);
+        }
+    }
+    assert!(maps > 0, "the original map is always there");
 }

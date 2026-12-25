@@ -1,0 +1,146 @@
+//! Players can walk into the buildings of the map CASTLE ISLAND. It is only there once
+//! `scripts/import_y92_maps.py` has fetched it.
+
+use std::collections::{BTreeMap, HashMap};
+use std::f32::consts::FRAC_PI_4;
+
+use asciicker_engine::maps::MapChoice;
+use asciicker_engine::maps::load::{Progress, load_map};
+use asciicker_engine::physics::environment::MapSurroundings;
+use asciicker_sim::movement::{Mount, MoveInput, MoveState, StepWorld, step};
+
+const MAP: &str = "assets/a3d/castle_island.a3d";
+/// How far around the start somebody looks for a way.
+const REACH: f32 = 25.0;
+
+struct Land {
+    map: MapSurroundings,
+    water: f32,
+}
+
+impl Land {
+    fn walk(&self, from: &MoveState, angle: f32, steps: u64, jump: bool) -> MoveState {
+        let mut state = from.clone();
+        for i in 1..=steps {
+            let input = MoveInput {
+                force: [angle.cos(), angle.sin(), 0.0],
+                jump: jump && i == 1,
+                ..MoveInput::default()
+            };
+            let around = StepWorld {
+                map: &self.map,
+                blocks: &[],
+                sphere: None,
+                water: self.water,
+                time_us: i * 15_000,
+            };
+            state = step(&state, &input, Mount::None, &around).0;
+        }
+        state
+    }
+
+    /// The heights by place of where somebody gets on foot, without a jump, until they reach the
+    /// goal. Those nearest to it look for a way first.
+    fn explore(&self, start: [f32; 3], goal: [f32; 2]) -> HashMap<[i32; 2], Vec<f32>> {
+        let mut places: HashMap<[i32; 2], Vec<f32>> = HashMap::new();
+        let mut open: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        open.insert(0, vec![MoveState::standing(start)]);
+        while let Some(mut nearest) = open.first_entry() {
+            let Some(from) = nearest.get_mut().pop() else {
+                nearest.remove();
+                continue;
+            };
+            for way in 0..8u8 {
+                let end = self.walk(&from, f32::from(way) * FRAC_PI_4, 5, false);
+                let [x, y, z] = end.pos;
+                if (x - start[0]).abs().max((y - start[1]).abs()) > REACH {
+                    continue;
+                }
+                let heights = places.entry([x, y].map(|v| v.floor() as i32)).or_default();
+                if heights.iter().all(|h| (h - z).abs() > 24.0) {
+                    heights.push(z);
+                    let distance = (x - goal[0]).hypot(y - goal[1]);
+                    if distance < 1.0 {
+                        return places;
+                    }
+                    let end = MoveState {
+                        vel: [0.0; 3],
+                        ..end
+                    };
+                    open.entry(distance as i32).or_default().push(end);
+                }
+            }
+        }
+        places
+    }
+}
+
+/// Every place with its height in world units, north at the top.
+fn draw(places: &HashMap<[i32; 2], Vec<f32>>, start: [f32; 3]) {
+    let [x, y] = [start[0], start[1]].map(|v| v as i32);
+    let reach = REACH as i32;
+    for row in (y - reach..=y + reach).rev() {
+        let cells = (x - reach..=x + reach).map(|col| {
+            let heights = places.get(&[col, row]);
+            let highest = heights.map(|h| h.iter().copied().fold(f32::MIN, f32::max) / 16.0);
+            highest.map_or(" .".to_string(), |h| format!("{:2}", h as i32 % 100))
+        });
+        println!("{row:4} {}", cells.collect::<String>());
+    }
+}
+
+/// The map, if it is installed.
+fn load() -> Option<Land> {
+    if !std::path::Path::new(MAP).is_file() {
+        println!("{MAP} is not installed");
+        return None;
+    }
+    let choice = MapChoice {
+        map: Some(MAP.to_string()),
+        ..MapChoice::default()
+    };
+    let loaded = load_map(&choice, &Progress::default()).expect("map");
+    Some(Land {
+        map: MapSurroundings::new(&loaded.terrain, &loaded.world, &loaded.meshes),
+        water: loaded.map.water,
+    })
+}
+
+/// Whether somebody gets from a place, x, y and height, to another one.
+fn check(start: [f32; 3], goal: [f32; 2]) {
+    let Some(land) = load() else { return };
+    let start = [start[0], start[1], start[2] * 16.0];
+    let places = land.explore(start, goal);
+    draw(&places, start);
+    let is_there = |place: &[i32; 2]| {
+        let [dx, dy] = [0, 1].map(|i| place[i] as f32 + 0.5 - goal[i]);
+        dx.hypot(dy) < 2.0
+    };
+    assert!(places.keys().any(is_there), "nobody gets in");
+}
+
+#[test]
+fn players_can_walk_into_the_church() {
+    check([-73.0, 285.0, 25.0], [-73.0, 305.0]);
+}
+
+#[test]
+fn players_can_walk_into_the_cathedral() {
+    check([7.0, 436.0, 28.0], [7.0, 455.0]);
+}
+
+/// The ground at its foot has a raised edge, as in many places of the original map.
+#[test]
+fn a_jump_leads_onto_the_ramp_of_the_chapel() {
+    let Some(land) = load() else { return };
+    let west = std::f32::consts::PI;
+    let at_edge = land.walk(&MoveState::standing([12.0, 225.5, 300.0]), west, 60, false);
+    let end = land.walk(&at_edge, west, 45, true);
+    println!("from {:?} to {:?}", at_edge.pos, end.pos);
+    assert!(end.pos[0] < 0.0 && end.pos[2] > 360.0, "{:?}", end.pos);
+}
+
+#[test]
+fn players_can_walk_into_the_chapel() {
+    check([-14.0, 224.0, 22.7], [-14.0, 200.0]);
+}

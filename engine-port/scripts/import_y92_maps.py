@@ -61,6 +61,16 @@ COLORS = {
     # Its window over the door is part of the wall there.
     "glass": srgb(0.42, 0.4, 0.37),
 }
+# Players are three times as wide here as in Y92 and do not fit through these doors. Within these
+# bounds, west and east, south and north, below and above, the walls block no way.
+DOORS = {
+    "generated_cliff_church": ((-1.7, 1.7), (-5, 1), (0.41, 6.2)),
+    "generated_cathedral": ((-1.7, 1.7), (-1.5, 1), (1.1, 6.6)),
+    "native_chapel_garden": ((-1.7, 1.7), (26.5, 28), (0.46, 6)),
+}
+# Y92 leaves out all loose rocks of this map. This one closes the ramp to the chapel, the others
+# stay.
+ROCK_ON_RAMP = ("rock-1.akm", (-2.1, 226.5))
 IN_STATUES = ("mary", "pieta", "hand", "laocoon", "nike")
 MATERIALS = {210: COLORS["rock"], 211: COLORS["moss"]}
 # Wood, leaves in the light, in between and in the shadow, moss: _tree_paint in
@@ -162,8 +172,41 @@ def outside_out(points: list, faces: list) -> list:
     return faces if volume >= 0 else [face[::-1] for face in faces]
 
 
-def mesh_of(rows: list, colors: list, both_sides: bool = False) -> bytes:
-    """Four corners for a face, x, height, y and a number each, and one color for a face."""
+def cut(points: list, faces: list, bounds: tuple) -> tuple:
+    """The faces outside of the bounds, and those inside, each with their points."""
+    parts = ([], {}), ([], {})
+
+    def add(part: tuple, corners: list) -> None:
+        faces, index = part
+        for corners in zip(corners[:1] * len(corners), corners[1:], corners[2:]):
+            if len(set(corners)) == 3:
+                faces.append([index.setdefault(corner, len(index)) for corner in corners])
+
+    for face in faces:
+        rest = whole = [points[i] for i in face]
+        cut_off = []
+        for axis, side in [(axis, side) for axis in range(3) for side in (0, 1)]:
+            # How far inside a corner is.
+            depth = lambda corner: (corner[0][axis] - bounds[axis][side]) * (1 - 2 * side)
+            inside, outside = [], []
+            for a, b in zip(rest, rest[1:] + rest[:1]):
+                (inside if depth(a) > 0 else outside).append(a)
+                if (depth(a) > 0) != (depth(b) > 0):
+                    t = depth(a) / (depth(a) - depth(b))
+                    place = tuple(round(v + (w - v) * t, 4) for v, w in zip(a[0], b[0]))
+                    inside.append((place, a[1]))
+                    outside.append((place, a[1]))
+            cut_off.append(outside)
+            rest = inside
+        for corners in cut_off if rest else [whole]:
+            add(parts[0], corners)
+        add(parts[1], rest)
+    return tuple((list(index), faces) for faces, index in parts)
+
+
+def faces_of(rows: list, colors: list, both_sides: bool = False) -> tuple:
+    """The points and faces of rows with four corners for a face, x, height, y and a number each,
+    and one color for a face."""
     faces, index = [], {}
     for face, color in enumerate(colors):
         corners = []
@@ -176,8 +219,12 @@ def mesh_of(rows: list, colors: list, both_sides: bool = False) -> bytes:
                 faces.append(triangle)
     points = list(index)
     if both_sides:
-        return akm(points, faces + [face[::-1] for face in faces])
-    return akm(points, outside_out(points, faces))
+        return points, faces + [face[::-1] for face in faces]
+    return points, outside_out(points, faces)
+
+
+def mesh_of(rows: list, colors: list, both_sides: bool = False) -> bytes:
+    return akm(*faces_of(rows, colors, both_sides))
 
 
 def landmark(product: dict) -> bytes:
@@ -229,7 +276,8 @@ def tree(shallot: Path, file: str) -> tuple:
 
 
 def buildings(placement: dict, materials: list) -> dict:
-    """The meshes of a building: each statue of its own, so that few are drawn at a time."""
+    """The meshes of a building: the frame of its door, which blocks no way, and each statue on its
+    own, so that few are drawn at a time."""
     names = [name for name, count in materials for _ in range(count)]
     rows = placement["rows"]
     if not len(names) == placement["face_count"] == len(rows) // 16:
@@ -242,7 +290,10 @@ def buildings(placement: dict, materials: list) -> dict:
         of_part[1].append(COLORS[color])
     # The faces of the chapel turn either way.
     is_mixed = "mary" in parts
-    return {part: mesh_of(*of_part, is_mixed and not part) for part, of_part in parts.items()}
+    meshes = {part: faces_of(*of_part, is_mixed and not part) for part, of_part in parts.items()}
+    if placement["id"] in DOORS:
+        meshes[""], meshes["door"] = cut(*meshes[""], DOORS[placement["id"]])
+    return {part: akm(*mesh) for part, mesh in meshes.items()}
 
 
 def ground_of_chapel(read, origin: list) -> bytes:
@@ -289,7 +340,7 @@ def generated(read, middle: list, folder: Path, shallot: Path | None) -> tuple:
     """What stands on the map, and which meshes block no way."""
     materials = json.loads(Path(__file__).with_name("y92_materials.json").read_text("utf-8"))
     placements = json.loads(read("world_mesh/generated_structures.v1.json"))["placements"]
-    added, crowns = [], []
+    added, open_ways = [], []
     trees = {}
     for placement in placements:
         name = placement["id"]
@@ -302,7 +353,7 @@ def generated(read, middle: list, folder: Path, shallot: Path | None) -> tuple:
             turn, size, file = TREES[name]
             if file not in trees:
                 trees[file] = f"tree_{file[:8]}.akm", f"crown_{file[:8]}.akm"
-                crowns.append(trees[file][1])
+                open_ways.append(trees[file][1])
                 for mesh, data in zip(trees[file], tree(shallot, file)):
                     (folder / mesh).write_bytes(data)
             for mesh in trees[file]:
@@ -319,13 +370,28 @@ def generated(read, middle: list, folder: Path, shallot: Path | None) -> tuple:
                 parts["ground"] = ground_of_chapel(read, placement["origin"])
                 if shallot:
                     parts["leaves"] = leaves_of_chapel(shallot)
-                    crowns.append(f"{short}_leaves.akm")
             for part, data in parts.items():
                 mesh = f"{short}_{part}.akm" if part else f"{short}.akm"
+                if part in ("door", "leaves"):
+                    open_ways.append(mesh)
                 (folder / mesh).write_bytes(data)
                 added.append(instance(mesh, mesh.removesuffix(".akm"), place))
         print(f"  {name} at {place[0]:.1f}, {place[1]:.1f}")
-    return added, crowns
+    return added, open_ways
+
+
+def without(data: bytes, mesh: str, place: tuple) -> bytes:
+    """The objects of a map without the one that has this mesh and stands there."""
+    text = struct.pack("<i", len(mesh)) + mesh.encode()
+    at = data.find(text)
+    while at >= 0:
+        name_at = at + len(text)
+        matrix_at = name_at + 4 + max(struct.unpack_from("<i", data, name_at)[0], 0)
+        found = struct.unpack_from("<2d", data, matrix_at + 12 * 8)
+        if math.dist(found, place) < 0.1:
+            return data[:at] + data[matrix_at + 16 * 8 + 2 * 4 :]
+        at = data.find(text, name_at)
+    raise SystemExit(f"{mesh} is not at {place} any more")
 
 
 def castle_island(read, shallot: Path | None) -> None:
@@ -336,7 +402,7 @@ def castle_island(read, shallot: Path | None) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.akm"):
         old.unlink()
-    added, crowns = generated(read, terrain.middle, folder, shallot)
+    added, open_ways = generated(read, terrain.middle, folder, shallot)
     for name, entry in landmarks["placements"].items():
         x, y = [v + middle for v, middle in zip(entry["xz"], terrain.middle)]
         base = entry["base_y"] if "base_y" in entry else terrain.height(x, y) - entry["sink"]
@@ -351,10 +417,11 @@ def castle_island(read, shallot: Path | None) -> None:
     version, count = struct.unpack_from("<ii", data, world)
     if version != -4:
         raise SystemExit(f"game_map_y8.a3d has version {version}, not -4")
-    head = data[:world] + struct.pack("<ii", version, count + len(added))
-    (TARGET / "castle_island.a3d").write_bytes(head + b"".join(added) + data[world + 8 :])
+    head = data[:world] + struct.pack("<ii", version, count + len(added) - 1)
+    others = without(data[world + 8 :], *ROCK_ON_RAMP)
+    (TARGET / "castle_island.a3d").write_bytes(head + b"".join(added) + others)
     walk_through = TARGET / "castle_island.collision_passthrough.v1.json"
-    walk_through.write_text(json.dumps({"map_id": "castle_island", "meshes": crowns}, indent=2))
+    walk_through.write_text(json.dumps({"map_id": "castle_island", "meshes": open_ways}, indent=2))
     licenses = TARGET / "castle_island.licenses"
     licenses.mkdir(exist_ok=True)
     (licenses / "STATUES.txt").write_text(STATUES, encoding="utf-8")

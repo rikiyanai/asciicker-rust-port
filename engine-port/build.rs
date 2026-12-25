@@ -16,7 +16,10 @@ fn git_output(args: &[&str]) -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../.git/HEAD");
+    // Every commit and checkout adds a line to this log. Worktrees have their own.
+    if let Some(log) = git_output(&["rev-parse", "--git-path", "logs/HEAD"]) {
+        println!("cargo:rerun-if-changed={log}");
+    }
 
     let git_hash = git_output(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "nogit".into());
     let iteration = git_output(&["rev-list", "--count", "HEAD"]).unwrap_or_else(|| "0".into());
