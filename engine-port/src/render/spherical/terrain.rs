@@ -30,26 +30,49 @@ const SIDE: usize = HEIGHT_CELLS + 1;
 /// Patches that a thread projects at once.
 pub(super) const PATCHES: usize = 64;
 
-#[derive(Clone, Copy)]
-struct Vertex {
+struct Vertex<'a> {
+    /// Without what C++ rounds, if it is between others. See [`exact`](Self::exact).
     point: Vec4,
     seen: Option<Seen>,
     /// Beyond the point opposite to the anchor, where the map covers the sphere again.
     is_beyond: bool,
     /// Place in the material map of the patch.
     uv: [f32; 2],
+    /// Those that it is between.
+    ends: Option<[&'a Self; 2]>,
 }
 
-impl Vertex {
-    fn between(view: &SphereView, a: &Self, b: &Self) -> Self {
-        let sum: Vec4 = from_fn(|i| a.point[i] + b.point[i]);
-        let inverse = 1.0 / dot4(sum, sum).sqrt();
-        let point = view.as_on_map(sum.map(|v| v * inverse));
-        Self {
+fn middle(a: Vec4, b: Vec4) -> Vec4 {
+    let sum: Vec4 = from_fn(|i| a[i] + b[i]);
+    let inverse = 1.0 / dot4(sum, sum).sqrt();
+    sum.map(|v| v * inverse)
+}
+
+impl<'a> Vertex<'a> {
+    fn between(view: &SphereView, a: &'a Self, b: &'a Self) -> Self {
+        let point = middle(a.point, b.point);
+        let mut vertex = Self {
             point,
             seen: view.see(point),
             is_beyond: false,
             uv: [0, 1].map(|i| 0.5 * (a.uv[i] + b.uv[i])),
+            ends: Some([a, b]),
+        };
+        // Finding out what C++ rounds takes long, and it seldom makes a difference.
+        let seen = vertex.seen.as_ref();
+        if !seen.is_some_and(|seen| view.is_certain(point, seen)) {
+            vertex.point = vertex.exact(view);
+            vertex.seen = view.see(vertex.point);
+            vertex.ends = None;
+        }
+        vertex
+    }
+
+    /// The point as C++ has it.
+    fn exact(&self, view: &SphereView) -> Vec4 {
+        match self.ends {
+            Some([a, b]) => view.as_on_map(middle(a.exact(view), b.exact(view))),
+            None => self.point,
         }
     }
 }
@@ -195,6 +218,7 @@ fn project_patch(
         seen: seen[i].filter(|_| !is_beyond(i)),
         is_beyond: is_beyond(i),
         uv: [i % SIDE, i / SIDE].map(|i| (i * VISUAL_PER_HEIGHT) as f32),
+        ends: None,
     });
     // Only a patch that is seen one way has its picture between those of its corners.
     let way = vertices[0].seen.map(|seen| seen.way);
@@ -354,4 +378,60 @@ fn is_off_screen<'a>(seen: impl Iterator<Item = &'a Seen> + Clone, size: [i32; 2
         seen.clone().all(|s| s.at[axis] < 0.0)
             || seen.clone().all(|s| s.at[axis] >= size[axis] as f32)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use asciicker_sim::movement::spherical::Sphere;
+
+    use super::super::Planet;
+    use super::*;
+
+    #[test]
+    fn points_between_others_are_seen_where_cpp_sees_them() {
+        let sphere = Sphere::new(1.0 / 3600.0, [5.0, -5.0, 55.0]).unwrap();
+        let planet = Planet {
+            sphere,
+            pose: sphere.pose_at(40.0, 20.0),
+            first_person: false,
+            pitch: 0.0,
+        };
+        let view = SphereView::new(&planet, 55.0, 30.0, [484.0, 274.0], [0, 0]);
+        let corner = |x: f32, y: f32, z: f32| {
+            let point = view.embed([x, y, z]);
+            Vertex {
+                point,
+                seen: view.see(point),
+                is_beyond: false,
+                uv: [0.0; 2],
+                ends: None,
+            }
+        };
+        let (mut count, mut certain) = (0, 0);
+        for i in 0..100_000 {
+            let [x, y] = [i * 37 % 91 - 45, i * 53 % 89 - 44].map(|v| v as f32 * 2.0);
+            let z = (i * 7919 % 4000) as f32;
+            let [a, b, c] = [
+                corner(x, y, z),
+                corner(x + 2.0, y, z + (i % 300) as f32),
+                corner(x, y + 2.0, z + (i % 170) as f32),
+            ];
+            let [ab, bc] = [(&a, &b), (&b, &c)].map(|(a, b)| Vertex::between(&view, a, b));
+            let inner = Vertex::between(&view, &ab, &bc);
+            let last = Vertex::between(&view, &inner, &ab);
+            // As C++ does it, one after the other.
+            let exact = |a: Vec4, b: Vec4| view.as_on_map(middle(a, b));
+            let [exact_ab, exact_bc] = [exact(a.point, b.point), exact(b.point, c.point)];
+            let exact_inner = exact(exact_ab, exact_bc);
+            let exact_last = exact(exact_inner, exact_ab);
+            let all = [exact_ab, exact_bc, exact_inner, exact_last];
+            for (vertex, exact) in [&ab, &bc, &inner, &last].into_iter().zip(all) {
+                let place = |seen: Option<Seen>| seen.map(|seen| (seen.way, seen.vertex()));
+                assert_eq!(place(vertex.seen), place(view.see(exact)), "{x} {y} {z}");
+                count += 1;
+                certain += usize::from(vertex.ends.is_some());
+            }
+        }
+        assert!(certain * 10 > count * 7, "only {certain} of {count}");
+    }
 }
