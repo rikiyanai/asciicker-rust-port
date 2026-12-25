@@ -6,8 +6,7 @@
 #   RUNTIME_DIR  checkout of https://github.com/rikiyanai/AsciickerY92-CP437-runtime,
 #                recorded so far from commit 9d4048936edffb1facb9cdfb33e20f1e452f21ba
 #
-# Needs g++ and all meshes of the map in assets/meshes. The order in which objects at the
-# same distance are drawn, and with it a few cells, depends on the C library.
+# Needs g++ and all meshes of the map in assets/meshes.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,7 +26,7 @@ sources=(
   engine/render/{render_observation_builder,render_projection,render_resolve,render_scene}.cpp
   engine/render/{render_sprite_blit,render_stage_shadow,render_world_pass}.cpp
 )
-flags=(-O2 -w -DGAME -DPURE_TERM -D_USE_MATH_DEFINES
+flags=(-O2 -w -DGAME -DPURE_TERM -D_USE_MATH_DEFINES -include "$here/stable_qsort.h"
   -I. -Iengine -Iengine/render -Ieditor -Iplatform -Iserver)
 for source in "${sources[@]}" "$here/record.cpp"; do
   printf '%s\0' "$source"

@@ -10,6 +10,9 @@
 #   elsewhere and leave holes,
 # - divides what is beyond the far end of the sphere too, whose parts then cover the land there,
 # - leaves out triangles that begin at the feet of the player and reach far out of the screen.
+#
+# Of two faces of meshes at the same depth, it also lets the first one win, as engine/ does and
+# the port. In numabe it is the one with the smaller number.
 set -euo pipefail
 
 correct() { # file changed_lines sed_script
@@ -27,7 +30,7 @@ correct render_s3.cpp 6 '/^void RenderS3TerrainMidpoint/,/^}/ {
   s|(double)\(p[12]\.w[xy]\) -|(double)\1 / HEIGHT_CELLS -|
   s|= (float)(\(c[xy] + r->s3_anchor\[[01]\]\))|= (float)((\1) * HEIGHT_CELLS)|
 }'
-correct render_world_pass.cpp 7 '
+correct render_world_pass.cpp 8 '
 /const S3TerrainVertex\* vv\[3\] = { &a, &b, &c };/ a\
 		int beyond = 0;\
 		for (int i = 0; i < 3; i++)\
@@ -36,4 +39,5 @@ correct render_world_pass.cpp 7 '
 		if (beyond == 3)\
 			return;
 s/if (ex > kS3TerrainHaloDropX || ey > kS3TerrainHaloDropY)/if ((ex > kS3TerrainHaloDropX || ey > kS3TerrainHaloDropY) \&\& fmaxf(dep[0], fmaxf(dep[1], dep[2])) <= 800000 - 5000 * M_PI)/
+s/if (s->height != z || !fl4208_prov || !sample_base)/if (true)/
 '

@@ -179,6 +179,10 @@ int main(int argc, char** argv)
         std::vector<AnsiCell> cells(WIDTH * HEIGHT);
         now = START_US;
         Renderer* renderer = CreateRenderer(now);
+        // See record.cpp.
+        renderer->sprites_alloc_size = 4096;
+        renderer->sprites_alloc =
+            (SpriteRenderBuf*)calloc(renderer->sprites_alloc_size, sizeof(SpriteRenderBuf));
         RendererSetCurvatureFromPublished(renderer, 1, ASCK_CURVATURE_KIND_SPHERICAL, kappa, anchor);
         RendererSetS3AuthoritativePose(renderer, 1, ground, east, pos[2], yaw);
         RendererSetS3CameraView(renderer, first_person, pitch);

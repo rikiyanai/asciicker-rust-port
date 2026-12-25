@@ -34,10 +34,8 @@ use asciicker_sim::a3d::ItemId;
 use asciicker_sim::catalog;
 use bevy::prelude::*;
 
-use golden::{TOLERATED_CELLS, check_frame, golden, read_gz};
+use golden::{check_frame, golden, read_gz};
 
-/// Terrain cells of one view, see `runtime_parity.rs`.
-const TOLERATED_SHADOWS: u32 = 5;
 const TOWN: &str = "numabe/.run/fl4876_builds/live_numabe/output.a3d";
 
 /// The copy that `fetch_assets.sh` makes of a map of the runtime.
@@ -138,7 +136,7 @@ fn frames_of_maps_match_the_cp437_runtime() {
             let mut terrain = world.resource_mut::<RuntimeTerrain>();
             terrain.for_each_patch(|patch| shadows.push(patch.dark));
             let wrong = check_shadows(&mut terrain, name);
-            if wrong > TOLERATED_SHADOWS {
+            if wrong > 0 {
                 failures.push(format!("{name}: {wrong} wrong shadows"));
             }
         }
@@ -173,7 +171,7 @@ fn frames_of_maps_match_the_cp437_runtime() {
                 "{name}: {different} of {} extended glyphs differ",
                 expected.len()
             );
-            if different > TOLERATED_CELLS {
+            if different > 0 {
                 failures.push(format!("{name}: {different} extended glyphs differ"));
             }
         } else if !actual.is_empty() {

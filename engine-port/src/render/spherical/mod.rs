@@ -25,7 +25,7 @@ use super::scene_pass::{Band, Scene, SceneTiming, Strips};
 use super::simd::vectorized;
 use super::sprite_blit::SpritePlace;
 use super::types::AnsiCell;
-use crate::asset_loader::constants::HEIGHT_SCALE;
+use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE};
 use crate::terrain::patch_runtime::RuntimePatch;
 
 use meshes::ProjectedMesh;
@@ -242,6 +242,30 @@ impl SphereView {
         let (sin, cos) = (rho / self.radius).sin_cos();
         let (sin_up, cos_up) = (up / self.radius).sin_cos();
         [cos_up * sin * dx, cos_up * sin * dy, cos_up * cos, sin_up]
+    }
+
+    /// The point as C++ keeps it: as a position on the map, which has less precision. That can
+    /// move it to the next sample.
+    fn as_on_map(&self, point: Vec4) -> Vec4 {
+        let up = point[3].clamp(-1.0, 1.0).asin();
+        let cos_up = up.cos();
+        if cos_up <= 1e-9 {
+            return point;
+        }
+        let [x, y, z] = [0, 1, 2].map(|i| point[i] / cos_up);
+        let across = (x * x + y * y).sqrt();
+        let rho = across.atan2(z) * self.radius;
+        let [cx, cy] = if across > 1e-12 {
+            [rho * x / across, rho * y / across]
+        } else {
+            [0.0; 2]
+        };
+        let hc = HEIGHT_CELLS as f64;
+        self.embed([
+            ((cx + self.anchor[0]) * hc) as f32 / hc as f32,
+            ((cy + self.anchor[1]) * hc) as f32 / hc as f32,
+            (up * self.radius * HEIGHT_SCALE as f64 + self.anchor[2]) as f32,
+        ])
     }
 
     fn on_chart(&self, x: f32, y: f32) -> [f64; 2] {

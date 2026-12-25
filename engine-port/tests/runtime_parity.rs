@@ -21,10 +21,6 @@ use asciicker_engine::world::instance::{INST_USE_TREE, INST_VISIBLE, RuntimeInst
 use bevy::prelude::*;
 use golden::{check_frame, number, read_gz, read_table};
 
-/// Terrain cells, of 312,064, whose shadow may differ. Where the light crosses a sprite
-/// and a mesh, C++ sometimes forgets the sprite, depending on the order of its instances.
-const TOLERATED_SHADOWS: u32 = 5;
-
 fn add_actors(world: &mut World) {
     let actors = read_table("cp437_frames/actors.txt");
     world.resource_scope(|world, mut runtime_world: Mut<RuntimeWorld>| {
@@ -60,7 +56,7 @@ fn check_shadows(world: &World) {
     }
     assert_eq!(patches, 4876);
     println!("{wrong} terrain cells with the wrong shadow");
-    assert!(wrong <= TOLERATED_SHADOWS, "{wrong} wrong shadows");
+    assert_eq!(wrong, 0);
 }
 
 #[test]

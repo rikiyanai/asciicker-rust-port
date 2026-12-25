@@ -196,6 +196,12 @@ static void record_frames(const std::string& dir, const std::string& scratch, bo
         std::vector<AnsiCell> cells(WIDTH * HEIGHT);
         now = START_US;
         Renderer* renderer = CreateRenderer(now);
+        // Of two sprites at the same distance, such as one and its reflection, the engine draws
+        // that with the smaller `render_order_bias` first, but never sets it. With zeros it is
+        // the one that was found first, instead of what the memory happens to hold.
+        renderer->sprites_alloc_size = 4096;
+        renderer->sprites_alloc =
+            (SpriteRenderBuf*)calloc(renderer->sprites_alloc_size, sizeof(SpriteRenderBuf));
         for (int frame = 0; frame <= last_frame; frame++)
         {
             now = START_US + frame * 16666ull;

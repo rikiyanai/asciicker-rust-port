@@ -7,11 +7,6 @@ use std::path::{Path, PathBuf};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::resolve_bridge::XTERM_256_PALETTE;
 
-/// Cells of a frame, of 32,400, that may differ. Where meshes overlap or their edges are
-/// equally far away, the result depends on the order in which they are drawn. That of C++
-/// follows from how the C library sorts.
-pub const TOLERATED_CELLS: usize = 20;
-
 pub fn golden(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -63,13 +58,14 @@ fn differing_cells(grid: &AsciiCellGrid, expected: &[u8]) -> Vec<String> {
     differing
 }
 
-/// Compare a frame with `<dir>/<name>.cells.gz`. Returns what is wrong if too much is.
+/// Compare a frame with `<dir>/<name>.cells.gz`. Returns which cells differ, if any.
 pub fn check_frame(dir: &str, name: &str, grid: &AsciiCellGrid) -> Option<String> {
     let expected = read_gz(&format!("{dir}/{name}.cells.gz"));
     assert_eq!(expected.len(), 3 * grid.char_indices.len(), "{name}");
     let differing = differing_cells(grid, &expected);
     println!("{name}: {} cells differ", differing.len());
-    (differing.len() > TOLERATED_CELLS).then(|| {
+    differing.iter().for_each(|cell| println!("  {cell}"));
+    (!differing.is_empty()).then(|| {
         let first = &differing[..differing.len().min(10)];
         format!(
             "{name}: {} cells differ\n  {}",

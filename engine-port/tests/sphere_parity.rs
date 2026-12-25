@@ -26,6 +26,7 @@ use asciicker_engine::ui::UiCells;
 use asciicker_engine::ui::data::{ActorKind, LocalVitals, MapMarker, RemoteActor};
 use asciicker_engine::ui::minimap::Minimap;
 use asciicker_engine::world::RuntimeWorld;
+use asciicker_engine::world::instance::RuntimeInstance;
 use asciicker_sim::movement::spherical::{Sphere, SpherePose};
 use bevy::prelude::*;
 
@@ -143,6 +144,12 @@ fn frames_match_the_renderer_of_numabe() {
             // One of the maps is flat, and is only drawn as a sphere here. Spheres have no shadows.
             let mut terrain = world.resource_mut::<RuntimeTerrain>();
             terrain.for_each_patch_mut(|patch| patch.dark = 0);
+            // In numabe the sprites of the map stand still, such as fires. In engine/ they do not.
+            for instance in &mut world.resource_mut::<RuntimeWorld>().instances {
+                if let RuntimeInstance::Sprite { reps, .. } = instance {
+                    *reps = [0; 4];
+                }
+            }
             let mut schedule = Schedule::default();
             schedule.add_systems(render_pipeline_system);
             loaded = Some((map.clone(), world, schedule));

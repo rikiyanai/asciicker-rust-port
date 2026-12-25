@@ -474,14 +474,12 @@ pub fn render_pipeline_system(
                 let creature = entry.creature.as_ref();
                 let creature =
                     creature.and_then(|pose| ProjectedFigure::new(pose, camera, rows, mirror));
-                visible.extend(Visible::new(creature, sprite, mirror.is_some()));
+                visible.extend(Visible::new(creature, sprite));
             }
         }
-        // Sprites are as far away as their reflections, which go below them.
-        visible.sort_by(|a, b| {
-            let order = b.dist.total_cmp(&a.dist);
-            order.then(b.is_reflection.cmp(&a.is_reflection))
-        });
+        // Of two at the same distance, such as a sprite and its reflection, the one found first is
+        // drawn first. C++ leaves that to `render_order_bias`, which it never sets.
+        visible.sort_by(|a, b| b.dist.total_cmp(&a.dist));
 
         let raptures = sprites.effects.as_ref().map_or(&[][..], |e| &e.raptures);
         let bolts = sprites.effects.as_ref().map_or(&[][..], |e| &e.bolts);
@@ -632,14 +630,12 @@ struct Visible<'a> {
     /// Sits on the creature, if there is one.
     sprite: Option<ProjectedSprite<'a>>,
     dist: f32,
-    is_reflection: bool,
 }
 
 impl<'a> Visible<'a> {
     fn new(
         creature: Option<ProjectedFigure<'a>>,
         sprite: Option<ProjectedSprite<'a>>,
-        is_reflection: bool,
     ) -> Option<Self> {
         let own = creature.as_ref().map(|creature| creature.dist);
         let dist = own.or(sprite.as_ref().map(|sprite| sprite.dist))?;
@@ -647,7 +643,6 @@ impl<'a> Visible<'a> {
             creature,
             sprite,
             dist,
-            is_reflection,
         })
     }
 

@@ -44,7 +44,7 @@ impl Vertex {
     fn between(view: &SphereView, a: &Self, b: &Self) -> Self {
         let sum: Vec4 = from_fn(|i| a.point[i] + b.point[i]);
         let inverse = 1.0 / dot4(sum, sum).sqrt();
-        let point = sum.map(|v| v * inverse);
+        let point = view.as_on_map(sum.map(|v| v * inverse));
         Self {
             point,
             seen: view.see(point),
