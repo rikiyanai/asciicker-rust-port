@@ -31,7 +31,7 @@ use quadtree::{
 pub struct RuntimeTerrain {
     /// Root node of the terrain quadtree (None if no patches loaded).
     pub root: Option<QuadNode>,
-    /// Tree depth: smallest power of 2 covering the terrain extent.
+    /// Tree depth. The tree is `2^level` patches wide.
     pub level: i32,
     /// World-space X origin of the quadtree.
     pub base_x: i32,
@@ -44,10 +44,8 @@ pub struct RuntimeTerrain {
 impl RuntimeTerrain {
     /// Build the quadtree from parsed terrain data.
     ///
-    /// P5-070 FIX: `level` is computed as the smallest power of 2 where
-    /// `2^level >= max(x_extent, y_extent)`. `base_x = min(patch.x)`,
-    /// `base_y = min(patch.y)`. Quadtree covers
-    /// `[base_x, base_x + 2^level * VISUAL_CELLS) x [base_y, ...]`.
+    /// It covers `2^level` patches from `base_x` and `base_y` on, like that of C++, which
+    /// depends on the order of the patches.
     pub fn build_from_parsed(terrain: &A3dTerrain) -> Self {
         let patch_count = terrain.patches.len();
         let (root, level, base_x, base_y) = build_quadtree(&terrain.patches);
@@ -418,8 +416,7 @@ mod tests {
 
         assert_eq!(rt.patch_count, 3);
         assert!(rt.root.is_some());
-        assert_eq!(rt.base_x, 0);
-        assert_eq!(rt.base_y, 0);
+        assert_eq!([rt.base_x, rt.base_y], [-2, -1]);
     }
 
     #[test]

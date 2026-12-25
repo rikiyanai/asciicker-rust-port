@@ -51,7 +51,7 @@ impl QuadNode {
 ///
 /// Returns `(root, level, base_x, base_y)` where:
 /// - `root`: the quadtree root node (None if patches is empty)
-/// - `level`: tree depth (smallest power of 2 covering the extent)
+/// - `level`: tree depth
 /// - `base_x`, `base_y`: world-space origin of the quadtree
 ///
 /// The quadtree covers `[base_x .. base_x + 2^level) x [base_y .. base_y + 2^level)`
@@ -61,43 +61,52 @@ pub fn build_quadtree(patches: &[TerrainPatch]) -> (Option<QuadNode>, i32, i32, 
         return (None, 0, 0, 0);
     }
 
-    // Find bounding box of all patches
-    let mut min_x = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut min_y = i32::MAX;
-    let mut max_y = i32::MIN;
-
-    for p in patches {
-        if p.x < min_x {
-            min_x = p.x;
-        }
-        if p.x > max_x {
-            max_x = p.x;
-        }
-        if p.y < min_y {
-            min_y = p.y;
-        }
-        if p.y > max_y {
-            max_y = p.y;
-        }
-    }
-
-    let base_x = min_x;
-    let base_y = min_y;
-
-    // P5-070 FIX: Compute level as smallest power of 2 where 2^level >= max extent
-    let x_extent = (max_x - min_x + 1) as u32;
-    let y_extent = (max_y - min_y + 1) as u32;
-    let max_extent = x_extent.max(y_extent);
-    let level = if max_extent <= 1 {
-        0
-    } else {
-        (max_extent - 1).ilog2() as i32 + 1
-    };
-
+    let (level, [base_x, base_y]) = grown_extent(patches);
     let root = build_node(patches.iter().collect(), level, base_x, base_y);
 
     (root, level, base_x, base_y)
+}
+
+/// Level and origin of the tree that C++ `AddTerrainPatch` grows when it gets the patches one
+/// after the other. They decide the order in which patches are drawn, and that shows where
+/// neighbors meet: the grid lines of one can cover those of the other.
+fn grown_extent(patches: &[TerrainPatch]) -> (i32, [i32; 2]) {
+    let mut origin = [patches[0].x as i64, patches[0].y as i64];
+    let mut size = 1i64;
+    for patch in patches {
+        let place = [patch.x as i64, patch.y as i64];
+        let [mut x, mut y] = [place[0] - origin[0], place[1] - origin[1]];
+        // Each time the tree becomes a quarter of a larger one, which reaches towards the patch.
+        // Across that direction it grows to the side where the patch is nearer to the border.
+        while x < 0 {
+            if 2 * y < size {
+                y += size;
+            }
+            x += size;
+            size *= 2;
+        }
+        while y < 0 {
+            if 2 * x < size {
+                x += size;
+            }
+            y += size;
+            size *= 2;
+        }
+        while x >= size {
+            if 2 * y <= size {
+                y += size;
+            }
+            size *= 2;
+        }
+        while y >= size {
+            if 2 * x <= size {
+                x += size;
+            }
+            size *= 2;
+        }
+        origin = [place[0] - x, place[1] - y];
+    }
+    (size.ilog2() as i32, origin.map(|v| v as i32))
 }
 
 /// Recursively build a quadtree node for patches within the given region.
@@ -465,9 +474,9 @@ mod tests {
         let (root, level, bx, by) = build_quadtree(&patches);
 
         assert!(root.is_some());
-        assert!(level >= 1, "2x2 grid needs level >= 1");
-        assert_eq!(bx, 0);
-        assert_eq!(by, 0);
+        // As in C++: patch (1, 0) makes the tree grow to the east and south, (0, 1) to the north
+        // and west.
+        assert_eq!((level, bx, by), (2, -2, -1));
 
         // Count leaves
         let mut count = 0;
@@ -514,13 +523,11 @@ mod tests {
 
         // They should be in different subtrees since they differ in Y
         if let Some(QuadNode::Interior { ref children, .. }) = root {
-            // NW (0) and SW (2) differ by Y axis
-            let nw_has_patch = children[0].is_some();
-            let sw_has_patch = children[2].is_some();
-            assert!(
-                nw_has_patch && sw_has_patch,
-                "Patches at same X but different Y should be in NW and SW quadrants"
-            );
+            let used: Vec<usize> = (0..4).filter(|&i| children[i].is_some()).collect();
+            let [low, high] = used[..] else {
+                panic!("patches at different Y share a quadrant: {used:?}");
+            };
+            assert_eq!(high, low + 2, "quadrants differ by the Y axis");
         }
     }
 

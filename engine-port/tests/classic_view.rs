@@ -1,4 +1,9 @@
-//! The renderer of the map editor. `web/classic/compare.mjs` compares its pictures with C++.
+//! The renderer of the map editor. `web/classic/compare.mjs` compares its pictures with those of
+//! the C++ renderer of the editor, which is a later one than the one compared here.
+
+#[path = "common/golden.rs"]
+#[allow(dead_code)]
+mod golden;
 
 use std::path::Path;
 use std::time::Duration;
@@ -8,6 +13,63 @@ use asciicker_engine::render::types::AnsiCell;
 
 const SIZE: [u32; 2] = [120, 60];
 const NOW: Duration = Duration::from_secs(1);
+
+/// Two maps from many places, near and far. `scripts/cp437_reference/record_views.sh` records
+/// what C++ shows there.
+#[test]
+fn pictures_are_those_of_cpp() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = tempfile::tempdir().expect("folder");
+    let sprites = folder.path().join("sprites.a3d");
+    let bytes = golden::read_gz("classic_views/sprites.a3d.gz");
+    std::fs::write(&sprites, bytes).expect("map");
+    let recorded = golden::read_gz("classic_views/views.cells.gz");
+    let mut recorded = recorded.as_slice();
+
+    let mut loaded = (String::new(), None);
+    let mut wrong = Vec::new();
+    for row in golden::read_table("classic_views/views.txt") {
+        let name = &row[0];
+        let [x, y, z, yaw, zoom] = std::array::from_fn(|i| golden::number::<f32>(&row[i + 1]));
+        let [perspective, columns, rows] =
+            std::array::from_fn(|i| golden::number::<u32>(&row[i + 6]));
+        let (expected, rest) = recorded.split_at((3 * columns * rows) as usize);
+        recorded = rest;
+
+        // The maps and most sprites come from the runtime.
+        let is_sprites = name == "sprites";
+        let map = if is_sprites {
+            sprites.clone()
+        } else {
+            root.join(name)
+        };
+        let needed = root.join("assets/more_sprites/player-body.xp");
+        if !map.is_file() || is_sprites && !needed.is_file() {
+            eprintln!("NOT COMPARED with the runtime: {name}, see scripts/fetch_assets.sh");
+            continue;
+        }
+        if loaded.0 != *name {
+            let map = map.to_str().expect("path");
+            let mut view = ClassicView::load(map, None, Duration::ZERO).expect("map");
+            view.bake_shadows(usize::MAX);
+            loaded = (name.clone(), Some(view));
+        }
+        let view = loaded.1.as_mut().expect("loaded");
+        view.set_camera([x, y, z], yaw, zoom, perspective != 0);
+        let cells = view.render([columns, rows], false, Duration::ZERO);
+        let differing = cells
+            .iter()
+            .zip(expected.chunks(3))
+            .filter(|(cell, expected)| [cell.gl, cell.fg, cell.bk] != **expected)
+            .count();
+        println!("{}: {differing} cells differ", row.join(" "));
+        if differing > 0 {
+            wrong.push(row.join(" "));
+        }
+    }
+    assert!(recorded.is_empty(), "the recording has other views");
+    assert!(wrong.is_empty(), "other pictures than C++: {wrong:#?}");
+}
 
 fn picture(view: &mut ClassicView) -> Vec<AnsiCell> {
     view.render(SIZE, false, NOW).to_vec()
