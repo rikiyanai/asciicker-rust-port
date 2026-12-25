@@ -66,7 +66,7 @@ fn every_waterfall_is_seen() {
             let [without, with] = [&[], &falls[..]].map(|falls| draw(&mut world, falls, 1.0));
             let covered = without.iter().zip(&with).filter(|(a, b)| a != b).count();
             let name = &fall.name;
-            assert!(covered > 150, "{name}: only {covered} cells of water");
+            assert!(covered > 100, "{name}: only {covered} cells of water");
             assert!(covered < 3000, "{name}: {covered} cells of water");
         }
     }

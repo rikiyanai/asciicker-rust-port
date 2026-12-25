@@ -1109,6 +1109,36 @@ fn riders_who_die_or_leave_let_their_creature_go() {
 }
 
 #[test]
+fn riders_change_from_a_creature_to_a_wolf_and_back() {
+    let [x, y, z] = START;
+    let item = |definition, aside, story_id| MapItem {
+        definition,
+        style: 0,
+        pos: [x + aside, y, z],
+        story_id,
+    };
+    let map = MapData {
+        items: vec![item(430, 1.0, 7), item(item_id::WOLF, -1.0, 8)],
+        ..map()
+    };
+    let (mut server, connector) = start(config(), map);
+    let mut client = Client::join(&connector, "one", "");
+    server.tick();
+    let mut take = |id: u16| {
+        client.act(item_action::PICKUP, id);
+        server.tick();
+        let is_free = server
+            .npcs
+            .iter()
+            .any(|npc| npc.roaming.is_some() && npc.is_active);
+        (server.player(0).unwrap().body.look.mount, is_free)
+    };
+    assert_eq!(take(7), (952, false));
+    assert_eq!(take(8), (mount_id::WOLF, true));
+    assert_eq!(take(7), (952, false));
+}
+
+#[test]
 fn nobody_hits_a_creature() {
     let (server, _client, id) = with_beetle(3.0);
     let npc = npc(&server, id);
