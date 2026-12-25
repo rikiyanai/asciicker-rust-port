@@ -201,7 +201,29 @@ function listen() {
     screen.addEventListener(name, (event) => event.preventDefault(), { passive: false });
   }
   screen.addEventListener("pointerdown", () => element("game").focus());
+  keepKeys(element("game"));
   keepSoundOn();
+}
+
+/**
+ * Extensions like Vimium take single keys for themselves: `r` would reload the page instead of
+ * attacking. They leave them to whatever one can write in, so the game says that one can.
+ */
+function keepKeys(game) {
+  // On a touch screen that could open the keyboard.
+  if (!matchMedia("(pointer: fine)").matches) return;
+  game.contentEditable = "true";
+  game.inputMode = "none";
+  game.spellcheck = false;
+  game.dataset.gramm = "false";
+  for (const name of ["beforeinput", "drop"]) {
+    game.addEventListener(name, (event) => event.preventDefault());
+  }
+  // They also take the focus away with Escape.
+  game.addEventListener("blur", () => setTimeout(() => {
+    const isPlaying = element("login").hidden && element("help").hidden;
+    if (isPlaying && document.hasFocus() && document.activeElement === document.body) game.focus();
+  }));
 }
 
 function onKey(event) {

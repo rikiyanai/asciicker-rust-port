@@ -11,7 +11,7 @@ html, body {
 }
 
 #screen, #rain, .overlay { position: fixed; inset: 0; }
-#game { display: block; outline: none; touch-action: none; }
+#game { display: block; outline: none; touch-action: none; caret-color: transparent; }
 
 .overlay {
   display: flex;

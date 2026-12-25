@@ -15,6 +15,9 @@ The address of the page can say what to play: `?player=NAME&server=HOST:PORT&map
 `map` is for playing alone: a server tells which map it plays, and everybody who joins gets that
 one. Only servers in C++ do not tell. Choose the map with `server --map FILE`.
 
+Browser extensions that use single keys, such as Vimium, leave these to the game, because its canvas
+counts as something to write in. Vimium keeps `Esc` for itself; `\` closes the menu as well.
+
 ## Host it
 
 The server of the game can do it alone (`--web`), but only without encryption. For `https` put it
