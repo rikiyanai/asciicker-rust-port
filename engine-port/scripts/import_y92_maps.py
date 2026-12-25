@@ -14,6 +14,10 @@
   the pool of the chapel. This runs it, in a folder for the time being. It needs trueff-shallot, for
   the scans, and the Python package numpy.
 
+Y92 shows its maps as a mirror sees them: its south is the north of the map. The gardens, which are
+made there, are turned back as a whole. On the castle island, where the ground is that of the
+original map, everything keeps its place on it, and only the figures are turned back.
+
 All go to assets/a3d, which is not in git. Some statues are for non-commercial use only and need
 their authors named: see the folders *.licenses before showing the maps to others.
 Only reads the checkouts. Needs git and Python; numpy for the last one only.
@@ -72,14 +76,21 @@ COLORS = {
 # Players are three times as wide here as in Y92 and do not fit through these doors. Within these
 # bounds, west and east, south and north, below and above, the walls block no way.
 DOORS = {
-    "generated_cliff_church": ((-2.2, 2.2), (-5, 1), (0.41, 6.2)),
-    "generated_cathedral": ((-2.5, 2.5), (-1.5, 1), (1.1, 6.6)),
-    "native_chapel_garden": ((-2.5, 2.5), (26.5, 28), (0.46, 6)),
+    "generated_cliff_church": [((-2.2, 2.2), (-5, 1), (0.41, 6.2))],
+    "generated_cathedral": [((-2.5, 2.5), (-1.5, 1), (0.51, 7.4))],
+    "native_chapel_garden": [((-2.5, 2.5), (26.5, 28), (0.46, 6))],
+    # The gate and the door of a tower. The one of the other tower is behind a gap of one unit.
+    "castle_interior": [
+        ((-2.5, 2.5), (-2.5, -1.5), (0.02, 6)),
+        ((12.5, 13.5), (-5.9, -2.1), (0.02, 6)),
+    ],
 }
 # Y92 leaves out all loose rocks of this map. This one closes the ramp to the chapel, the others
 # stay.
 ROCK_ON_RAMP = ("rock-1.akm", (-2.1, 226.5))
-IN_STATUES = ("mary", "pieta", "hand", "laocoon", "nike")
+# Which way they look, in degrees from the north to the east.
+IN_STATUES = {"mary": 0, "pieta": 0, "hand": 24, "laocoon": -12, "nike": 20}
+LANDMARK_STATUES = {"pieta_statue": 0, "female_hand": 0}
 MATERIALS = {210: COLORS["rock"], 211: COLORS["moss"]}
 # Wood, leaves in the light, in between and in the shadow, moss: _tree_paint in
 # WebAsciiProductBackend.gd of Y92. Flowers: true_ff_surface_paint.glslinc.
@@ -208,7 +219,11 @@ def outside_out(points: list, faces: list) -> list:
 
 
 def cut(points: list, faces: list, bounds: tuple) -> tuple:
-    """The faces outside of the bounds, and those inside, each with their points."""
+    """The faces outside of the bounds, and those inside, each with their points.
+
+    The game stops players at the box around a face, as the Classic runtime does. So faces are
+    split too that only reach around the bounds.
+    """
     parts = ([], {}), ([], {})
 
     def add(part: tuple, corners: list) -> None:
@@ -233,10 +248,25 @@ def cut(points: list, faces: list, bounds: tuple) -> tuple:
                     outside.append((place, a[1]))
             cut_off.append(outside)
             rest = inside
-        for corners in cut_off if rest else [whole]:
+        is_near = all(
+            min(place[axis] for place, _ in whole) < bounds[axis][1]
+            and max(place[axis] for place, _ in whole) > bounds[axis][0]
+            for axis in range(3)
+        )
+        for corners in cut_off if is_near else [whole]:
             add(parts[0], corners)
         add(parts[1], rest)
     return tuple((list(index), faces) for faces, index in parts)
+
+
+def with_doors(name: str, mesh: tuple) -> dict:
+    """The mesh of a building, and what blocks no way at its doors as a mesh of its own."""
+    points, faces = [], []
+    for bounds in DOORS.get(name, []):
+        mesh, (more_points, more_faces) = cut(*mesh, bounds)
+        faces += [[i + len(points) for i in face] for face in more_faces]
+        points += more_points
+    return {"": mesh, "door": (points, faces)} if faces else {"": mesh}
 
 
 def faces_of(rows: list, colors: list, both_sides: bool = False) -> tuple:
@@ -262,13 +292,28 @@ def mesh_of(rows: list, colors: list, both_sides: bool = False) -> bytes:
     return akm(*faces_of(rows, colors, both_sides))
 
 
-def landmark(product: dict) -> bytes:
+def true_figure(rows: list, looks: float) -> list:
+    """What is left and right in a mirror changes sides, and the figure goes on looking the same way."""
+    corners = [rows[i : i + 4] for i in range(0, len(rows), 4)]
+    ends = [(min(axis), max(axis)) for axis in zip(*corners)]
+    x0, y0 = ((ends[i][0] + ends[i][1]) / 2 for i in (0, 2))
+    cos, sin = math.cos(math.radians(2 * looks)), math.sin(math.radians(2 * looks))
+    turned = []
+    for x, z, y, number in corners:
+        x, y = x - x0, y - y0
+        turned += [x0 - x * cos + y * sin, z, y0 + x * sin + y * cos, number]
+    return turned
+
+
+def landmark(product: dict, looks: float | None) -> tuple:
     """The first number of a face is its material."""
     mats, rows = product["mats"], product["rows"]
+    if looks is not None:
+        rows = true_figure(rows, looks)
     colors = MATERIALS
     if not isinstance(mats, dict):
         colors = {mat["id"]: tuple(round(255 * v) for v in mat["color"]) for mat in mats}
-    return mesh_of(rows, [colors[round(rows[face + 3])] for face in range(0, len(rows), 16)])
+    return faces_of(rows, [colors[round(rows[face + 3])] for face in range(0, len(rows), 16)])
 
 
 def boxes(parts: list) -> bytes:
@@ -323,11 +368,13 @@ def buildings(placement: dict, materials: list) -> dict:
         of_part = parts.setdefault(part, ([], []))
         of_part[0].extend(rows[16 * face : 16 * face + 16])
         of_part[1].append(COLORS[color])
+    for part in parts:
+        if part:
+            parts[part] = true_figure(parts[part][0], IN_STATUES[part]), parts[part][1]
     # The faces of the chapel turn either way.
     is_mixed = "mary" in parts
     meshes = {part: faces_of(*of_part, is_mixed and not part) for part, of_part in parts.items()}
-    if placement["id"] in DOORS:
-        meshes[""], meshes["door"] = cut(*meshes[""], DOORS[placement["id"]])
+    meshes |= with_doors(placement["id"], meshes[""])
     return {part: akm(*mesh) for part, mesh in meshes.items()}
 
 
@@ -442,11 +489,17 @@ def castle_island(read, shallot: Path | None) -> None:
         x, y = [v + middle for v, middle in zip(entry["xz"], terrain.middle)]
         base = entry["base_y"] if "base_y" in entry else terrain.height(x, y) - entry["sink"]
         if "mesh" in entry:
-            mesh = landmark(json.loads(read(entry["mesh"].removeprefix("assets/"))))
+            product = json.loads(read(entry["mesh"].removeprefix("assets/")))
+            parts = with_doors(name, landmark(product, LANDMARK_STATUES.get(name)))
+            parts = {part: akm(*mesh) for part, mesh in parts.items()}
         else:
-            mesh = boxes(entry["boxes"])
-        (folder / f"{name}.akm").write_bytes(mesh)
-        added.append(instance(f"{name}.akm", name, (x, y, base)))
+            parts = {"": boxes(entry["boxes"])}
+        for part, mesh in parts.items():
+            of_part = f"{name}_{part}" if part else name
+            if part == "door":
+                open_ways.append(f"{of_part}.akm")
+            (folder / f"{of_part}.akm").write_bytes(mesh)
+            added.append(instance(f"{of_part}.akm", of_part, (x, y, base)))
         print(f"  {name} at {x:.1f}, {y:.1f}")
     world = terrain.end + MATERIAL_BYTES
     version, count = struct.unpack_from("<ii", data, world)
@@ -462,33 +515,77 @@ def castle_island(read, shallot: Path | None) -> None:
     (licenses / "STATUES.txt").write_text(STATUES, encoding="utf-8")
 
 
+def map_turned_back(data: bytes) -> bytes:
+    """The map as it is without the mirror: north and south change places."""
+    header, count = struct.unpack_from("<II", data, 4)
+    patches = []
+    for i in range(count):
+        patch = struct.unpack_from("<ii64H25HH", data, header + i * PATCH_BYTES)
+        x, y, visual, heights, diagonals = patch[0], patch[1], patch[2:66], patch[66:91], patch[91]
+        visual = [v for row in range(7, -1, -1) for v in visual[row * 8 : row * 8 + 8]]
+        heights = [v for row in range(4, -1, -1) for v in heights[row * 5 : row * 5 + 5]]
+        rows = [~diagonals >> row * 4 & 15 for row in range(3, -1, -1)]
+        diagonals = sum(row << i * 4 for i, row in enumerate(rows))
+        patches.append(struct.pack("<ii64H25HH", x, -1 - y, *visual, *heights, diagonals))
+    at = header + count * PATCH_BYTES + MATERIAL_BYTES
+    version, objects = struct.unpack_from("<ii", data, at)
+    result = [data[:header], *patches, data[at - MATERIAL_BYTES : at + 8]]
+    at += 8
+    for _ in range(objects):
+        start = at
+        for _ in ("mesh", "name"):
+            length = struct.unpack_from("<i", data, at)[0]
+            if length < 0:
+                raise SystemExit("this map has more than meshes")
+            at += 4 + length
+        matrix = list(struct.unpack_from("<16d", data, at))
+        for i in range(4):
+            matrix[4 + i] *= -1
+            matrix[4 * i + 1] *= -1
+        result += [data[start:at], struct.pack("<16d", *matrix), data[at + 128 : at + 136]]
+        at += 136
+    has_start, x, y, z, yaw, direction, enemies, markers = struct.unpack("<i5fii", data[at:])
+    if (version, has_start, yaw, direction, enemies, markers) != (-4, 1, 0, 0, 0, 0):
+        raise SystemExit("this map ends in another way than expected")
+    return b"".join(result) + struct.pack("<i5fii", 1, x, -y, z, yaw, direction, 0, 0)
+
+
+def mesh_turned_back(lines: list) -> list:
+    """The points of such a map."""
+    end = lines.index("end_header")
+    count = next(int(line.split()[2]) for line in lines if line.startswith("element vertex"))
+    points = [line.split() for line in lines[end + 1 : end + 1 + count]]
+    points = [" ".join([x, "%.4f" % -float(y), *rest]) for x, y, *rest in points]
+    turned = "comment turned back by engine-port/scripts/import_y92_maps.py"
+    return [*lines[:end], turned, "end_header", *points, *lines[end + 1 + count :]]
+
+
 def sculpture_garden(assets: Path) -> bool:
     name = "sculpture_garden"
     if not (assets / f"maps/{name}.a3d").is_file():
         return False
-    shutil.copy(assets / f"maps/{name}.a3d", TARGET)
+    data = (assets / f"maps/{name}.a3d").read_bytes()
+    (TARGET / f"{name}.a3d").write_bytes(map_turned_back(data))
     shutil.copy(assets / f"world_mesh/{name}.collision_passthrough.v1.json", TARGET)
     for folder, files in (("meshes", "*.akm"), ("licenses", "*")):
         target = TARGET / f"{name}.{folder}"
         target.mkdir(exist_ok=True)
         for file in (assets / f"world_mesh/{name}.{folder}").glob(files):
             shutil.copy(file, target)
-    # These turn clockwise as the game sees them.
     for file in (TARGET / f"{name}.meshes").glob("*.akm"):
-        lines = file.read_text("ascii").splitlines()
-        if "comment winding outward" in lines:
-            start = lines.index("comment winding outward")
-            lines[start] = "comment turned by engine-port/scripts/import_y92_maps.py"
+        lines = mesh_turned_back(file.read_text("ascii").splitlines())
+        # The game shows only faces that turn counterclockwise.
+        if "comment winding outward" not in lines:
             for i in range(lines.index("end_header"), len(lines)):
                 if lines[i].startswith("3 ") and lines[i].count(" ") == 3:
                     lines[i] = " ".join(["3", *lines[i].split()[:0:-1]])
-            file.write_text("\n".join(lines) + "\n", "ascii", newline="\n")
+        file.write_text("\n".join(lines) + "\n", "ascii", newline="\n")
     return True
 
 
 def each_outside_out(data: bytes) -> bytes:
     """A mesh of several bodies, every one of which shows its outside."""
-    lines = data.decode("ascii").splitlines()
+    lines = mesh_turned_back(data.decode("ascii").splitlines())
     end = lines.index("end_header")
     count = next(int(line.split()[2]) for line in lines if line.startswith("element vertex"))
     points = [tuple(float(v) for v in line.split()[:3]) for line in lines[end + 1 : end + 1 + count]]
@@ -513,8 +610,7 @@ def each_outside_out(data: bytes) -> bytes:
         volumes[of(a)] = volumes.get(of(a), 0) + volume
     faces = [face if volumes[of(face[0])] >= 0 else face[::-1] for face in faces]
     turned = ["3 %d %d %d" % tuple(face) for face in faces]
-    lines.insert(end, "comment turned by engine-port/scripts/import_y92_maps.py")
-    return ("\n".join(lines[: end + 2 + count] + turned) + "\n").encode()
+    return ("\n".join(lines[: end + 1 + count] + turned) + "\n").encode()
 
 
 def statue_garden(checkout: Path, revision: str, read, shallot: Path) -> None:
@@ -541,7 +637,8 @@ def statue_garden(checkout: Path, revision: str, read, shallot: Path) -> None:
         if done.returncode:
             raise SystemExit(done.stdout.decode("utf-8", "replace"))
         assets = root / ASSETS
-        shutil.copy(assets / "maps/sculpture_garden.a3d", TARGET / f"{name}.a3d")
+        data = (assets / "maps/sculpture_garden.a3d").read_bytes()
+        (TARGET / f"{name}.a3d").write_bytes(map_turned_back(data))
         meshes = TARGET / f"{name}.meshes"
         meshes.mkdir(exist_ok=True)
         for file in (assets / "world_mesh/sculpture_garden.meshes").glob("garden_*.akm"):

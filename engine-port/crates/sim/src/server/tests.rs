@@ -1125,6 +1125,8 @@ fn riders_change_from_a_creature_to_a_wolf_and_back() {
     let mut client = Client::join(&connector, "one", "");
     server.tick();
     let mut take = |id: u16| {
+        // Nobody can take at once what they have just let go of.
+        (0..super::items::REGRAB_TICKS).for_each(|_| server.tick());
         client.act(item_action::PICKUP, id);
         server.tick();
         let is_free = server

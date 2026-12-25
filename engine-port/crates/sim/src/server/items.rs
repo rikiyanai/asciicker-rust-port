@@ -16,7 +16,7 @@ pub const PICKUP_RADIUS: f32 = 6.0;
 /// Items a player can carry.
 const CAPACITY: usize = 160;
 /// The one who drops an item cannot pick it up at once.
-const REGRAB_TICKS: u32 = 60;
+pub(super) const REGRAB_TICKS: u32 = 60;
 const HEAL: i16 = 30;
 
 /// Ids of map items that have none.

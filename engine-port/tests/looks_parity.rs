@@ -171,7 +171,7 @@ fn every_look_matches_the_runtime() {
     assert_eq!(keys.len(), 205);
 
     // Everything else is unknown to the runtime. The port adds gear and mounts for skins that
-    // have none there, and nothing else.
+    // have none there, creatures that every skin can ride, and nothing else.
     let items = [0, 402, 409, 410, 411, 417, 999];
     let mut known = 0;
     let mut added: BTreeMap<[u16; 3], usize> = BTreeMap::new();
@@ -196,7 +196,8 @@ fn every_look_matches_the_runtime() {
                         known += 1;
                     } else if is_known {
                         let is_equipped = gear != 0 || mount != 0;
-                        assert!(is_equipped && !matches!(skin, 101 | 103), "{key:?}");
+                        let is_new = mount == 952 || !matches!(skin, 101 | 103);
+                        assert!(is_equipped && is_new, "{key:?}");
                         *added.entry([skin, kind, mount]).or_default() += 1;
                     }
                 }

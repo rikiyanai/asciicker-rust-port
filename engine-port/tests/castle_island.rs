@@ -119,6 +119,34 @@ fn check(start: [f32; 3], goal: [f32; 2]) {
     assert!(places.keys().any(is_there), "nobody gets in");
 }
 
+/// The way around a corner may be longer than people look for, so doors are open for everybody
+/// who goes straight ahead, not only in their middle. The ledges in front of church and cathedral
+/// are a bit too high for a step where the ground is low, and take a jump there.
+#[test]
+fn doors_are_open_straight_ahead() {
+    let Some(land) = load() else { return };
+    let north = 2.0 * FRAC_PI_4;
+    // Where somebody starts, the direction, and how far they have to get.
+    let doors = [
+        ([-73.0, 285.0, 25.0], north, 300.0),
+        ([7.0, 436.0, 28.0], north, 446.0),
+        ([-233.0, 550.0, 54.0], north, 566.0),
+        ([-14.0, 224.0, 22.7], -north, 210.0),
+    ];
+    for ([x, y, z], angle, goal) in doors {
+        for beside in [-0.8, -0.4, 0.0, 0.4, 0.8] {
+            let start = MoveState::standing([x + beside, y, z * 16.0]);
+            let is_inside = |state: &MoveState| (state.pos[1] - goal) * angle.sin() > 0.0;
+            let mut end = land.walk(&start, angle, 100, false);
+            if !is_inside(&end) {
+                end = land.walk(&end, angle, 100, true);
+            }
+            println!("from {:?} to {:?}", start.pos, end.pos);
+            assert!(is_inside(&end), "stopped at {:?}", end.pos);
+        }
+    }
+}
+
 #[test]
 fn players_can_walk_into_the_church() {
     check([-73.0, 285.0, 25.0], [-73.0, 305.0]);
@@ -127,6 +155,16 @@ fn players_can_walk_into_the_church() {
 #[test]
 fn players_can_walk_into_the_cathedral() {
     check([7.0, 436.0, 28.0], [7.0, 455.0]);
+}
+
+#[test]
+fn players_can_walk_into_the_castle() {
+    check([-233.0, 550.0, 54.0], [-233.0, 566.0]);
+}
+
+#[test]
+fn players_can_walk_into_the_tower_of_the_castle() {
+    check([-224.0, 552.0, 54.0], [-218.0, 555.0]);
 }
 
 /// The ground at its foot has a raised edge, as in many places of the original map.
