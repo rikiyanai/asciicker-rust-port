@@ -11,6 +11,7 @@
 //   'I' item on the map: definition, style (uint16), position (3 floats), story id (int32)
 //   'P' player start: position, yaw, direction (5 floats)
 //   'Z' seed of the random numbers (uint32); the world is set up here
+//   'B' swords break blocks from here on
 // What happens:
 //   'C' connect  'D' disconnect  'M' message with the time of arrival (uint64, microseconds) before it
 //   'A' the player gets profile 200, which nobody can ask for in C++
@@ -62,6 +63,18 @@ static void PushAhead(float dx, float dy, float inv, float force[2])
     const float x = dx * inv, y = dy * inv;
     force[0] = x * cosf(r) + y * sinf(r);
     force[1] = -x * sinf(r) + y * cosf(r);
+}
+
+static bool scene_breaks_blocks;
+
+// A server has one world and loads the mesh of the blocks once. Here every scene has a world.
+template <class State> static void ForgetInOtherWorld(const State* state, Mesh*& mesh, bool& tried)
+{
+    static const World* known = 0;
+    if (!state || state->world == known) return;
+    known = state->world;
+    mesh = 0;
+    tried = false;
 }
 
 #define rand scene_rand
@@ -170,6 +183,7 @@ struct Scene
         if (strncmp(name, "map_", 4) == 0) load_map(&terrain, &world);
         entry('H', 0, &height, 4);
         scene_items.clear();
+        scene_breaks_blocks = false;
         enemygen_head = 0;
     }
 
@@ -288,6 +302,12 @@ struct Scene
         const uint8_t disconnect = SVR_SYNTHETIC_DISCONNECT;
         push(player, &disconnect, 1);
         entry('D', player, 0, 0);
+    }
+
+    void break_blocks()
+    {
+        scene_breaks_blocks = true;
+        entry('B', 0, 0, 0);
     }
 
     // As SvrPrepareJoinName does with a chosen skin.

@@ -285,6 +285,7 @@ pub fn replay(name: &str, scene: &[u8], land: Option<Arc<dyn Surroundings>>) {
                     Rng::new(i32_at(data, 0) as u32),
                 ));
             }
+            b'B' => server.as_mut().unwrap().break_blocks = true,
             b'C' => event(ServerEvent::Connected { slot }),
             b'D' => event(ServerEvent::Disconnected { slot }),
             b'M' => {

@@ -39,6 +39,11 @@ fn blocks() {
 }
 
 #[test]
+fn breaking_blocks() {
+    replay("breaking");
+}
+
+#[test]
 fn limits() {
     replay("limits");
 }

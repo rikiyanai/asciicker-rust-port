@@ -381,33 +381,6 @@ fn test_pipeline_budget_240x135() {
 }
 
 // ===========================================================================
-// End-to-end .a3d integration test
-// ===========================================================================
-
-#[test]
-#[ignore] // Requires full Bevy runtime (not available in unit tests)
-fn test_load_a3d_full_pipeline() {
-    // R49 FIX: End-to-end .a3d integration test.
-    // This test validates the FULL pipeline with real data via a Bevy app.
-    // It requires game_map_y8.a3d in engine-port/assets/ (not committed;
-    // each developer must deploy manually).
-    //
-    // To run manually:
-    //   cargo test -- --ignored test_load_a3d_full_pipeline
-    //
-    // The test needs a full Bevy runtime with AssetServer, which is not
-    // available in the unit test harness.  Validate interactively with:
-    //   cargo run   (from engine-port/)
-    let asset_path = std::path::Path::new("assets/game_map_y8.a3d");
-    assert!(
-        asset_path.exists(),
-        "Requires game_map_y8.a3d in engine-port/assets/. \
-         Copy from /Users/r/Downloads/asciicker-Y9-2/a3d/game_map_y8.a3d"
-    );
-    // Full Bevy app test would go here when runtime testing infrastructure is available.
-}
-
-// ===========================================================================
 // Unit tests for compare_ansi_grids (xterm round-trip)
 // ===========================================================================
 

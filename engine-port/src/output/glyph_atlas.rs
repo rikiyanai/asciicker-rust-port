@@ -69,6 +69,7 @@ mod tests {
     use crate::asset_loader::glyph_profile::ExtendedGlyph;
     use crate::render::material::Material;
     use crate::render::sample_buffer::SampleBuffer;
+    use crate::window::FONT_SIZES;
 
     #[test]
     fn the_atlas_follows_the_font() {
@@ -87,16 +88,28 @@ mod tests {
         assert!(places as u16 > place(1879).expect("place"));
         let atlas = atlas.data.expect("pixels");
 
-        let font = [7, 7, 7, 255].repeat(128 * 128);
-        let picture = with_extended_glyphs(&font, 8, &atlas);
-        assert_eq!(&picture[..font.len()], font);
-        assert_eq!(picture.len() - font.len(), atlas.len() / 4);
-        // Every second pixel of the third glyph.
-        for y in 0..8 {
-            for x in 0..8 {
-                let actual = picture[font.len() + 4 * (y * 128 + 16 + x)];
-                let expected = atlas[4 * ((2 * y + 1) * 256 + 32 + 2 * x + 1) + 3];
-                assert_eq!(actual, expected);
+        for size in FONT_SIZES.map(|size| size as usize) {
+            let width = COLUMNS * size;
+            let font = [7, 7, 7, 255].repeat(width * width);
+            let picture = with_extended_glyphs(&font, size, &atlas);
+            assert_eq!(&picture[..font.len()], font);
+            assert_eq!(
+                (picture.len() - font.len()) * ATLAS_CELL_PX * ATLAS_CELL_PX,
+                atlas.len() * size * size
+            );
+            // The middle of each pixel, as the shader of C++ takes it.
+            let middle =
+                |pixel: usize| ((pixel as f32 + 0.5) / size as f32 * ATLAS_CELL_PX as f32) as usize;
+            for glyph in 0..places {
+                let [column, row] = [glyph % COLUMNS, glyph / COLUMNS];
+                for (x, y) in (0..size * size).map(|i| (i % size, i / size)) {
+                    let at = (row * size + y) * width + column * size + x;
+                    let of = (row * ATLAS_CELL_PX + middle(y)) * COLUMNS * ATLAS_CELL_PX
+                        + column * ATLAS_CELL_PX
+                        + middle(x);
+                    let [actual, expected] = [picture[font.len() + 4 * at], atlas[4 * of + 3]];
+                    assert_eq!(actual, expected, "glyph {glyph}, {size} pixels, {x} {y}");
+                }
             }
         }
     }

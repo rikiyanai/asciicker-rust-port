@@ -209,6 +209,64 @@ static void blocks()
     s.tick(5);
 }
 
+// A sword against blocks from many distances, and a weapon that breaks none.
+static void breaking()
+{
+    Scene s("breaking");
+    s.item(SWORD, 11, 20, 1);
+    s.item(CROSSBOW, 9, 20, 2);
+    for (int i = 0; i < 6; i++) s.item(i % 3 == 2 ? TALL_BLOCK : BLOCK, 24 + i, 21, 10 + i);
+    s.start(10, 20, 6);
+    s.join(0, "one", "wallace");
+    s.join(1, "two", "grandma");
+    s.tick(2);
+    s.arm(0);
+    s.act(0, PICKUP, 1);
+    s.act(0, PICKUP, 2);
+    s.act(0, USE, 1);
+    for (int i = 0; i < 40; i++)
+    {
+        s.move(1, 0, 1, s.yaw_to(1, 30, 21));
+        s.tick();
+    }
+    for (int i = 0; i < 6; i++) s.act(1, PICKUP, 10 + i);
+    s.move(1, 0, 0, 0);
+    s.tick(20);
+    const auto standing = [&]() -> const SvrItemState*
+    {
+        for (const SvrItemState& it : s.state->items)
+            if (it.active && it.owner_id == 0xFFFF && (it.placed_flags & SVR_PLACED_ITEM_COLLIDABLE)) return &it;
+        return 0;
+    };
+    int next = 10;
+    for (int round = 0; round < 14; round++)
+    {
+        if (!standing() && next < 16)
+        {
+            s.act(1, USE, next);
+            s.tick(2);
+            s.act(1, PLACE, next++);
+            s.tick(2);
+        }
+        if (round == 1) s.break_blocks();
+        const SvrItemState* block = standing();
+        const float x = block ? block->pos[0] : 30, y = block ? block->pos[1] : 21;
+        if (round == 5) s.act(0, USE, 2);
+        if (round == 6) s.act(0, USE, 1);
+        for (int i = 0; i < 150; i++)
+        {
+            const SvrPlayerState& p = s.player(0);
+            const float dx = x - p.pos[0], dy = y - p.pos[1], d = sqrtf(dx * dx + dy * dy);
+            // First away, then nearer in small steps.
+            const float goal = i < 30 ? 14 : 8.8f - (i - 30) / 13 * 0.25f - round * 0.02f;
+            const bool is_away = i < 30 && d < goal;
+            s.move(0, 0, is_away || d > goal ? 0.6f : 0, s.yaw_to(0, x, y) + (is_away ? 180.0f : 0));
+            if (i % 13 == 12) s.swing(0);
+            s.tick();
+        }
+    }
+}
+
 // Lost, repeated and too many messages.
 static void limits()
 {
@@ -395,6 +453,7 @@ static void play_scenes()
     crossbow();
     mounts();
     blocks();
+    breaking();
     limits();
     anything("anything_1", 11, 1500);
     anything("anything_2", 12, 1500);

@@ -74,7 +74,8 @@ impl Game {
     }
 }
 
-fn walks(mut data: MapData, land: Arc<dyn Surroundings>) {
+/// Returns the heights at which she rested.
+fn walks((mut data, land): (MapData, Arc<dyn Surroundings>)) -> Vec<f32> {
     // They would shoot at her.
     data.enemy_generators.clear();
     let start = data.player_start.unwrap().pos;
@@ -100,7 +101,7 @@ fn walks(mut data: MapData, land: Arc<dyn Surroundings>) {
     // A rock can be in her way, depending on when exactly she jumps.
     assert!(blocked.len() <= 1, "she is stuck: {blocked:?}");
     heights.sort_by(f32::total_cmp);
-    assert!(heights[4] - heights[0] > 20.0, "level ground: {heights:?}");
+    heights
 }
 
 /// Enemies of the map, and the place 10 units from them with the least difference in height, both
@@ -199,9 +200,13 @@ fn fights(data: MapData, land: Arc<dyn Surroundings>) {
     play_until(&mut game.host, clients, bob, 30, "coming back", is_back);
 }
 
-/// The map of the port, also as a file for the C++ game.
-fn load() -> (MapData, Arc<dyn Surroundings>) {
-    let loaded = load_map(&MapChoice::default(), &Progress::default()).expect("map");
+/// A map, by default that of the port, also as a file for the C++ game.
+fn load(map: Option<&str>) -> (MapData, Arc<dyn Surroundings>) {
+    let choice = MapChoice {
+        map: map.map(str::to_string),
+        ..MapChoice::default()
+    };
+    let loaded = load_map(&choice, &Progress::default()).expect("map");
     // The C++ game refuses the items of old maps. It gets all items from the server.
     let mut file = Map::read(&std::fs::read(&loaded.map.path).unwrap()).unwrap();
     file.instances
@@ -246,13 +251,20 @@ fn with_one_enemy(data: &MapData, land: &dyn Surroundings) -> MapData {
 #[test]
 #[ignore = "needs the C++ client"]
 fn a_cpp_player_walks_on_the_map_of_the_port() {
-    let (data, land) = load();
-    walks(data, land);
+    let heights = walks(load(None));
+    assert!(heights[4] - heights[0] > 20.0, "level ground: {heights:?}");
+}
+
+/// `scripts/fetch_assets.sh` gets this map.
+#[test]
+#[ignore = "needs the C++ client"]
+fn a_cpp_player_walks_on_the_fresh_map() {
+    walks(load(Some("a3d/numabe/fresh_map.a3d")));
 }
 
 #[test]
 #[ignore = "needs the C++ client"]
 fn a_cpp_player_fights_on_the_map_of_the_port() {
-    let (data, land) = load();
+    let (data, land) = load(None);
     fights(with_one_enemy(&data, &*land), land);
 }
