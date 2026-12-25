@@ -1,0 +1,7 @@
+{
+    "generated_cliff_church": [["stone", 1802], ["roof", 6], ["stone", 812], ["roof", 4], ["stone", 36], ["roof", 6], ["stone", 432], ["wood", 432], ["stone", 24], ["wood", 24]],
+    "generated_cathedral": [["stone", 4498], ["roof", 10], ["stone", 1272], ["wood", 624], ["stone", 24], ["wood", 154], ["floor light", 20]],
+    "generated_rock_island": [["stone", 70], ["moss", 16], ["stone", 16], ["moss", 16], ["stone", 16], ["moss", 16], ["stone", 16], ["moss", 16], ["stone", 16], ["moss", 16], ["stone", 16], ["moss", 6]],
+    "generated_chapel_cliff": [["stone", 13], ["moss", 10], ["stone", 10], ["moss", 3], ["stone", 13], ["moss", 10], ["stone", 10], ["moss", 3], ["stone", 13], ["moss", 10], ["stone", 10], ["moss", 3], ["stone", 13], ["moss", 10], ["stone", 10], ["moss", 3], ["stone", 13], ["moss", 10], ["stone", 10], ["moss", 3], ["stone", 13], ["moss", 10], ["stone", 10], ["moss", 3]],
+    "native_chapel_garden": [["wall", 94], ["glass", 64], ["wall", 1950], ["wood", 336], ["stone", 21], ["wall", 299], ["stone", 35], ["mary", 898], ["wall", 10], ["rock", 9], ["trunk", 160], ["pieta", 10922], ["hand", 8082], ["plinth", 20], ["rock", 3], ["water", 1], ["pool", 15], ["laocoon", 24000], ["plinth", 5], ["nike", 18000], ["plinth", 5], ["trunk", 200], ["wall", 2]]
+}

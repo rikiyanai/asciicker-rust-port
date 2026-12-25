@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 """Fetches the maps that only the Y92 repository has, from a checkout of it.
 
-    python scripts/import_y92_maps.py ../../asciicker-Y9-2 [REVISION]
+    python scripts/import_y92_maps.py ../../asciicker-Y9-2 [--revision REVISION] [--shallot CHECKOUT]
 
 - CASTLE ISLAND: the original map with an island in the north. Y92 keeps the castle, its bridge,
-  the lighthouse and two statues beside the map; here they become meshes of the map.
+  the lighthouse and two statues beside the map; here they become meshes of the map. So do the
+  church, the cathedral, the rocks and the chapel with its garden, of which Y92 has the shapes
+  without their materials: those are in y92_materials.json, in the order of the faces. They and
+  the crowns of the trees come from trueff-shallot, where all of that is drawn; with a checkout of
+  it the trees get their crowns.
 - SCULPTURE GARDEN, if it was built in the checkout (Y92 does not have it in git).
 
 Both go to assets/a3d, which is not in git. Some statues are for non-commercial use only and need
 their authors named: see the folders *.licenses before showing the maps to others.
-Only reads the checkout. Needs git and nothing but Python.
+Only reads the checkouts. Needs git and nothing but Python.
 """
 
+import argparse
 import json
+import math
 import shutil
 import struct
 import subprocess
-import sys
 from pathlib import Path
 
 ASSETS = "godot_project/assets"
@@ -26,8 +31,69 @@ CELLS = 8  # width of a patch
 HEIGHT_SCALE = 16
 # Drawn, in the tree of the map, no story.
 FLAGS, NO_STORY = 3, -1
-# Rock and moss, for meshes that only name them.
-MATERIALS = {210: (0.4, 0.385, 0.365), 211: (0.33, 0.44, 0.22)}
+
+
+def srgb(*linear: float) -> tuple:
+    curve = lambda v: 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+    return tuple(round(255 * curve(v)) for v in linear)
+
+
+# How Y92 and trueff-shallot paint them.
+COLORS = {
+    # product_material_table and TFF_BOULDER of Y92.
+    "stone": (204, 189, 168),
+    "rock": (158, 158, 143),
+    "moss": (117, 120, 56),
+    # true_ff_surface_paint.glslinc of Y92: fixtures, and what lies in the place of leaves.
+    "wood": (107, 92, 71),
+    "roof": (118, 101, 79),
+    "floor light": (204, 189, 168),
+    # build_sculpture_garden.py of Y92, which has the same chapel and statues.
+    "wall": srgb(0.42, 0.4, 0.37),
+    "statue": srgb(0.74, 0.72, 0.68),
+    "plinth": srgb(0.4, 0.39, 0.38),
+    "trunk": srgb(0.2, 0.14, 0.09),
+    "pool": srgb(0.34, 0.34, 0.33),
+    "water": srgb(0.05, 0.16, 0.3),
+    "leaves": srgb(0.06, 0.34, 0.04),
+    "lawn": srgb(0.12, 0.3, 0.11),
+    # Its window over the door is part of the wall there.
+    "glass": srgb(0.42, 0.4, 0.37),
+}
+IN_STATUES = ("mary", "pieta", "hand", "laocoon", "nike")
+MATERIALS = {210: COLORS["rock"], 211: COLORS["moss"]}
+# Wood, leaves in the light, in between and in the shadow, moss and flowers: _tree_paint in
+# WebAsciiProductBackend.gd and true_ff_surface_paint.glslinc.
+TREE = {
+    240: (36, 29, 19),
+    241: (46, 77, 36),
+    242: (31, 59, 28),
+    243: (19, 37, 37),
+    244: (77, 140, 33),
+    245: (219, 199, 158),
+}
+# Turn and size of the plants around the church, and the file of their faces.
+FIR = "d438a0204ac51ddc04f862d09f6a81b2e8f04ead2b62da31d59fc13893e0b518"
+PINE = "29aaba4dfb130ef60ec7b3718e009f4520b59968c9898a17bb483896d39137f2"
+SHRUB = "3263da8dd997b0b5174455bed44ea7b83d702f756577c5197c6440b7801a9d2d"
+TREES = {
+    "companion_t4_tree_w": (0.8, 1.7, FIR),
+    "companion_t4_tree_n1": (2.2, 2.0, PINE),
+    "companion_t4_tree_n2": (5.1, 1.9, FIR),
+    "companion_t4_tree_e1": (3.6, 1.9, PINE),
+    "companion_t4_tree_e2": (1.2, 2.0, FIR),
+    "companion_t4_tree_e3": (4.4, 1.6, SHRUB),
+    "companion_t4_tree_nave": (2.9, 1.6, PINE),
+}
+# These are bushes of the map itself.
+BUSH, BUSH_SIZE = "bush-1.akm", (1.3524, 1.1952, 1.2294)
+BUSHES = {
+    "companion_t4_bush_w1": (0.3, 1.2),
+    "companion_t4_bush_w2": (1.9, 1.35),
+    "companion_t4_bush_w3": (4.1, 1.05),
+    "companion_t4_bush_w4": (2.7, 1.3),
+    "companion_t4_bush_e": (0.6, 1.2),
+}
 
 STATUES = """Pieta (pieta_statue.akm): "Pieta" by re1monsen, CC BY 4.0, reduced and colored anew,
 https://sketchfab.com/3d-models/pieta-1c7dfd9f5f68492a80700c30ea124d2c
@@ -35,6 +101,14 @@ https://sketchfab.com/3d-models/pieta-1c7dfd9f5f68492a80700c30ea124d2c
 Hand (female_hand.akm): "Female hand" by deep3dstudio, CC BY-NC 4.0, not for commercial use,
 reduced and colored anew,
 https://sketchfab.com/3d-models/female-hand-3e9b8ad1942048e3a267d92fb1124d46
+
+In the garden of the chapel: both again (chapel_pieta.akm, chapel_hand.akm), and
+
+Laocoon (chapel_laocoon.akm): "Laocoon and His Sons" by Scan the World, CC BY-NC-SA 4.0, not for
+commercial use, reduced, https://zenodo.org/records/21165416
+
+Nike (chapel_nike.akm): "Winged Victory of Samothrace" by Cosmo Wenman, CC BY 4.0, reduced,
+https://sketchfab.com/3d-models/4edd6459f2834e7ab0b395e71cee2513
 """
 
 
@@ -75,25 +149,43 @@ def akm(points: list, faces: list) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def mesh_of(product: dict) -> bytes:
-    """Four corners for a face, x, height, y and a number each: the first is the material."""
-    mats = product["mats"]
-    colors = MATERIALS if isinstance(mats, dict) else {mat["id"]: mat["color"] for mat in mats}
-    points, faces = [], []
-    index = {}
-    rows = product["rows"]
-    for face in range(0, len(rows), 16):
-        color = colors[round(rows[face + 3])]
-        color = tuple(round(255 * v) for v in color)
+def outside_out(points: list, faces: list) -> list:
+    """The game shows only faces that turn counterclockwise, and Y92 has some the other way."""
+    middle = [sum(place[i] for place, _ in points) / len(points) for i in range(3)]
+    volume = 0
+    for face in faces:
+        a, b, c = ([points[i][0][k] - middle[k] for k in range(3)] for i in face)
+        volume += a[0] * (b[1] * c[2] - b[2] * c[1])
+        volume += a[1] * (b[2] * c[0] - b[0] * c[2])
+        volume += a[2] * (b[0] * c[1] - b[1] * c[0])
+    return faces if volume >= 0 else [face[::-1] for face in faces]
+
+
+def mesh_of(rows: list, colors: list, both_sides: bool = False) -> bytes:
+    """Four corners for a face, x, height, y and a number each, and one color for a face."""
+    faces, index = [], {}
+    for face, color in enumerate(colors):
         corners = []
-        for corner in range(face, face + 16, 4):
-            x, z, y, _ = rows[corner : corner + 4]
+        for corner in range(16 * face, 16 * face + 16, 4):
+            x, z, y = rows[corner : corner + 3]
             point = ((round(x, 4), round(y, 4), round(z, 4)), color)
             corners.append(index.setdefault(point, len(index)))
         for triangle in (corners[:3], [corners[0], *corners[2:]]):
             if len(set(triangle)) == 3:
                 faces.append(triangle)
-    return akm(list(index), faces)
+    points = list(index)
+    if both_sides:
+        return akm(points, faces + [face[::-1] for face in faces])
+    return akm(points, outside_out(points, faces))
+
+
+def landmark(product: dict) -> bytes:
+    """The first number of a face is its material."""
+    mats, rows = product["mats"], product["rows"]
+    colors = MATERIALS
+    if not isinstance(mats, dict):
+        colors = {mat["id"]: tuple(round(255 * v) for v in mat["color"]) for mat in mats}
+    return mesh_of(rows, [colors[round(rows[face + 3])] for face in range(0, len(rows), 16)])
 
 
 def boxes(parts: list) -> bytes:
@@ -110,32 +202,148 @@ def boxes(parts: list) -> bytes:
         # Bits of a corner: x, height, y.
         for a, b, c, d in ((0, 1, 5, 4), (2, 6, 7, 3), (0, 2, 3, 1), (4, 5, 7, 6), (0, 4, 6, 2), (1, 3, 7, 5)):
             faces += [[first + a, first + b, first + c], [first + a, first + c, first + d]]
-    return akm(points, faces)
+    return akm(points, outside_out(points, faces))
 
 
-def instance(mesh: str, name: str, x: float, y: float, height: float) -> bytes:
+def instance(mesh: str, name: str, place: tuple, turn: float = 0, size: tuple = (1, 1, 1)) -> bytes:
     """As it stands in a map: the matrix is column by column."""
-    matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, HEIGHT_SCALE, 0, x, y, height * HEIGHT_SCALE, 1]
+    x, y, height = place
+    cos, sin = math.cos(turn), math.sin(turn)
+    matrix = [size[0] * cos, -size[0] * sin, 0, 0, size[1] * sin, size[1] * cos, 0, 0]
+    matrix += [0, 0, size[2] * HEIGHT_SCALE, 0, x, y, height * HEIGHT_SCALE, 1]
     texts = [struct.pack("<i", len(text)) + text.encode() for text in (mesh, name)]
     return b"".join(texts) + struct.pack("<16dii", *matrix, FLAGS, NO_STORY)
 
 
-def castle_island(read) -> None:
+def tree(shallot: Path, file: str) -> tuple:
+    """Its wood and its crown. Three corners, a number, nothing and the material for a face."""
+    data = (shallot / f"assets/p0/{file}.triangles.v1.bin").read_bytes()
+    parts = ([], []), ([], [])
+    for x0, z0, y0, x1, z1, y1, x2, z2, y2, _, _, material in struct.iter_unpack("<9f3I", data):
+        rows, colors = parts[material != 240]
+        rows += [x0, z0, y0, 0, x1, z1, y1, 0, x2, z2, y2, 0, x2, z2, y2, 0]
+        colors.append(TREE[material])
+    return tuple(mesh_of(*part, both_sides=True) for part in parts)
+
+
+def buildings(placement: dict, materials: list) -> dict:
+    """The meshes of a building: each statue of its own, so that few are drawn at a time."""
+    names = [name for name, count in materials for _ in range(count)]
+    rows = placement["rows"]
+    if not len(names) == placement["face_count"] == len(rows) // 16:
+        raise SystemExit(f"{placement['id']} has changed: y92_materials.json does not fit")
+    parts = {}
+    for face, name in enumerate(names):
+        part, color = (name, "statue") if name in IN_STATUES else ("", name)
+        of_part = parts.setdefault(part, ([], []))
+        of_part[0].extend(rows[16 * face : 16 * face + 16])
+        of_part[1].append(COLORS[color])
+    # The faces of the chapel turn either way.
+    is_mixed = "mary" in parts
+    return {part: mesh_of(*of_part, is_mixed and not part) for part, of_part in parts.items()}
+
+
+def ground_of_chapel(read, origin: list) -> bytes:
+    """Lawn, floor, stairs and ramp: Y92 has only what one can walk on, in stripes."""
+    slabs = json.loads(read("world_mesh/bridge_deck_slabs.v1.json"))["slabs"]
+    rows, colors = [], []
+    for slab in slabs:
+        owner, _, number = slab["id"].rpartition("/walkable/s")
+        if owner != "native_chapel_garden":
+            continue
+        a, b, c, d = [[p[i] - origin[i] for i in range(3)] for p in slab["top"]]
+        rows += [*a, 0, *b, 0, *d, 0, *c, 0]
+        # The floor and three stairs, the lawn, the landing and the ramp.
+        kind = "stone" if int(number) < 4 else "lawn" if int(number) < 14 else "wall"
+        colors.append(COLORS[kind])
+    if len(colors) != 16:
+        raise SystemExit("the ground of the chapel has changed")
+    return mesh_of(rows, colors, both_sides=True)
+
+
+def leaves_of_chapel(shallot: Path) -> bytes:
+    """The crowns of the trees in its garden: ellipsoids, each with a middle and radii."""
+    scene = json.loads((shallot / "apps/chapel/dist/scene.json").read_text("utf-8"))
+    around, rings = 10, 6
+    points, faces = [], []
+    for crown in scene["crowns"]:
+        first = len(points)
+        (x, z, y), (rx, rz, ry) = crown["c"], crown["r"]
+        for ring in range(rings + 1):
+            up, out = -math.cos(math.pi * ring / rings), math.sin(math.pi * ring / rings)
+            for i in range(around):
+                turn = 2 * math.pi * i / around
+                at = x + rx * out * math.cos(turn), y + ry * out * math.sin(turn), z + rz * up
+                points.append((at, COLORS["leaves"]))
+        for ring in range(rings):
+            for i in range(around):
+                a, b = (first + ring * around + (i + k) % around for k in (0, 1))
+                faces += [[a, b, b + around]] if ring else []
+                faces += [[a, b + around, a + around]] if ring < rings - 1 else []
+    return akm(points, outside_out(points, faces))
+
+
+def generated(read, middle: list, folder: Path, shallot: Path | None) -> tuple:
+    """What stands on the map, and which meshes block no way."""
+    materials = json.loads(Path(__file__).with_name("y92_materials.json").read_text("utf-8"))
+    placements = json.loads(read("world_mesh/generated_structures.v1.json"))["placements"]
+    added, crowns = [], []
+    trees = {}
+    for placement in placements:
+        name = placement["id"]
+        x, z, y = placement["origin"]
+        place = (x + middle[0], y + middle[1], z)
+        if name in BUSHES:
+            turn, size = BUSHES[name]
+            added.append(instance(BUSH, name, place, turn, tuple(size * v for v in BUSH_SIZE)))
+        elif name in TREES and shallot:
+            turn, size, file = TREES[name]
+            if file not in trees:
+                trees[file] = f"tree_{file[:8]}.akm", f"crown_{file[:8]}.akm"
+                crowns.append(trees[file][1])
+                for mesh, data in zip(trees[file], tree(shallot, file)):
+                    (folder / mesh).write_bytes(data)
+            for mesh in trees[file]:
+                added.append(instance(mesh, name, place, turn, (size,) * 3))
+        elif name in TREES:
+            wood = [TREE[240]] * placement["face_count"]
+            mesh = mesh_of(placement["rows"], wood, both_sides=True)
+            (folder / f"{name}.akm").write_bytes(mesh)
+            added.append(instance(f"{name}.akm", name, place))
+        else:
+            short = name.removeprefix("generated_").removeprefix("native_").removesuffix("_garden")
+            parts = buildings(placement, materials[name])
+            if name == "native_chapel_garden":
+                parts["ground"] = ground_of_chapel(read, placement["origin"])
+                if shallot:
+                    parts["leaves"] = leaves_of_chapel(shallot)
+                    crowns.append(f"{short}_leaves.akm")
+            for part, data in parts.items():
+                mesh = f"{short}_{part}.akm" if part else f"{short}.akm"
+                (folder / mesh).write_bytes(data)
+                added.append(instance(mesh, mesh.removesuffix(".akm"), place))
+        print(f"  {name} at {place[0]:.1f}, {place[1]:.1f}")
+    return added, crowns
+
+
+def castle_island(read, shallot: Path | None) -> None:
     data = read("maps/game_map_y8.a3d")
     terrain = Terrain(data)
     landmarks = json.loads(read("world_mesh/authored_landmarks.json"))
     folder = TARGET / "castle_island.meshes"
     folder.mkdir(parents=True, exist_ok=True)
-    added = []
+    for old in folder.glob("*.akm"):
+        old.unlink()
+    added, crowns = generated(read, terrain.middle, folder, shallot)
     for name, entry in landmarks["placements"].items():
         x, y = [v + middle for v, middle in zip(entry["xz"], terrain.middle)]
         base = entry["base_y"] if "base_y" in entry else terrain.height(x, y) - entry["sink"]
         if "mesh" in entry:
-            mesh = mesh_of(json.loads(read(entry["mesh"].removeprefix("assets/"))))
+            mesh = landmark(json.loads(read(entry["mesh"].removeprefix("assets/"))))
         else:
             mesh = boxes(entry["boxes"])
         (folder / f"{name}.akm").write_bytes(mesh)
-        added.append(instance(f"{name}.akm", name, x, y, base))
+        added.append(instance(f"{name}.akm", name, (x, y, base)))
         print(f"  {name} at {x:.1f}, {y:.1f}")
     world = terrain.end + MATERIAL_BYTES
     version, count = struct.unpack_from("<ii", data, world)
@@ -143,6 +351,8 @@ def castle_island(read) -> None:
         raise SystemExit(f"game_map_y8.a3d has version {version}, not -4")
     head = data[:world] + struct.pack("<ii", version, count + len(added))
     (TARGET / "castle_island.a3d").write_bytes(head + b"".join(added) + data[world + 8 :])
+    walk_through = TARGET / "castle_island.collision_passthrough.v1.json"
+    walk_through.write_text(json.dumps({"map_id": "castle_island", "meshes": crowns}, indent=2))
     licenses = TARGET / "castle_island.licenses"
     licenses.mkdir(exist_ok=True)
     (licenses / "STATUES.txt").write_text(STATUES, encoding="utf-8")
@@ -159,23 +369,39 @@ def sculpture_garden(assets: Path) -> bool:
         target.mkdir(exist_ok=True)
         for file in (assets / f"world_mesh/{name}.{folder}").glob(files):
             shutil.copy(file, target)
+    # These turn clockwise as the game sees them.
+    for file in (TARGET / f"{name}.meshes").glob("*.akm"):
+        lines = file.read_text("ascii").splitlines()
+        if "comment winding outward" in lines:
+            start = lines.index("comment winding outward")
+            lines[start] = "comment turned by engine-port/scripts/import_y92_maps.py"
+            for i in range(lines.index("end_header"), len(lines)):
+                if lines[i].startswith("3 ") and lines[i].count(" ") == 3:
+                    lines[i] = " ".join(["3", *lines[i].split()[:0:-1]])
+            file.write_text("\n".join(lines) + "\n", "ascii", newline="\n")
     return True
 
 
 def main() -> None:
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit(__doc__)
-    checkout = Path(sys.argv[1])
-    revision = sys.argv[2] if len(sys.argv) == 3 else "HEAD"
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("checkout", type=Path, help="the Y92 repository")
+    parser.add_argument("--revision", default="HEAD", help="which state of it")
+    parser.add_argument("--shallot", type=Path, help="the trueff-shallot repository, for trees")
+    options = parser.parse_args()
 
     def read(file: str) -> bytes:
-        command = ["git", "-C", str(checkout), "show", f"{revision}:{ASSETS}/{file}"]
+        what = f"{options.revision}:{ASSETS}/{file}"
+        command = ["git", "-C", str(options.checkout), "show", what]
         return subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout
 
     TARGET.mkdir(parents=True, exist_ok=True)
     print("CASTLE ISLAND")
-    castle_island(read)
-    has_garden = sculpture_garden(checkout / ASSETS)
+    castle_island(read, options.shallot)
+    if not options.shallot:
+        print("  Without --shallot the trees around church and chapel have no crowns.")
+    has_garden = sculpture_garden(options.checkout / ASSETS)
     print("SCULPTURE GARDEN" if has_garden else "SCULPTURE GARDEN: not built in that checkout")
 
 
