@@ -12,6 +12,8 @@
 // output marks these maps with "outdated".
 //
 // Usage: record shadows MAP OUT_FILE PART PARTS SECONDS, see record_shadows.sh
+//        record shadows_without_items MAP OUT_FILE PART PARTS SECONDS, for maps whose items are
+//        too old for the engines, which refuse them
 //
 // Adds the shadows of patches to OUT_FILE, as in <view>.shadows, until those of this part are
 // done or the time is over. The next run goes on from there. The patches come in an order that
@@ -96,6 +98,8 @@ static bool load_glyphs(const std::string& map, int* count)
     std::filesystem::remove(copy + ".glyph_profile.json");
     return false;
 }
+
+#include "copy_without_items.h"
 
 // What LoadGame (mainmenu.cpp) does.
 static void load_map(const std::string& path, bool shade)
@@ -253,7 +257,8 @@ static std::vector<Inst*> add_trains(const std::string& path, float clock)
 
 int main(int argc, char** argv)
 {
-    const bool is_shadows = argc == 7 && std::string(argv[1]) == "shadows";
+    const bool has_no_items = argc == 7 && std::string(argv[1]) == "shadows_without_items";
+    const bool is_shadows = has_no_items || argc == 7 && std::string(argv[1]) == "shadows";
     if (argc != 4 && !is_shadows) fail("usage: record VIEWS TRAINS OUT_DIR");
     for (const auto& file : std::filesystem::directory_iterator("assets/sprites"))
         if (file.path().extension() == ".xp")
@@ -265,7 +270,13 @@ int main(int argc, char** argv)
     if (is_shadows)
     {
         scratch = std::filesystem::temp_directory_path().string();
-        add_shadows(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]), atof(argv[6]));
+        std::string map = argv[2];
+        if (has_no_items)
+        {
+            map = std::string(argv[3]) + ".a3d";
+            copy_without_items(argv[2], map);
+        }
+        add_shadows(map, argv[3], atoi(argv[4]), atoi(argv[5]), atof(argv[6]));
         return 0;
     }
     scratch = argv[3];
