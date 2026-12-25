@@ -244,28 +244,6 @@ impl SphereView {
         [cos_up * sin * dx, cos_up * sin * dy, cos_up * cos, sin_up]
     }
 
-    /// Whether a point is on the same sample, at the same depth, if it is a bit elsewhere: as far
-    /// as rounding its position and those of the points it is between can move it.
-    fn is_certain(&self, point: Vec4, seen: &Seen) -> bool {
-        const HALF_STEP: f64 = 0.5 * f32::EPSILON as f64;
-        let [x, y, z] = self.anchor.map(f64::abs);
-        let highest = 0.5 * PI * point[3].abs() * self.radius;
-        let across = 2.0 * (PI * self.radius + x.max(y)) * HALF_STEP;
-        let up = (highest + z / HEIGHT_SCALE as f64) * HALF_STEP;
-        let moved = 3.0 * (across + up) / self.radius;
-        let forward = dot4(point, self.forward).abs();
-        let is_same = |value: f32, slack: f64| {
-            let slack = slack + value.abs() as f64 * f32::EPSILON as f64;
-            let [low, high] = [-slack, slack].map(|by| (value as f64 + by + 0.5).floor());
-            low == high
-        };
-        let is_same_sample = (0..2).all(|axis| {
-            let off = (seen.at[axis] as f64 - self.center[axis]).abs();
-            is_same(seen.at[axis], moved * (self.focal[axis] + off) / forward)
-        });
-        is_same_sample && is_same(seen.key, moved * DEPTH_PER_RADIAN)
-    }
-
     /// The point as C++ keeps it: as a position on the map, which has less precision. That can
     /// move it to the next sample.
     fn as_on_map(&self, point: Vec4) -> Vec4 {
