@@ -75,7 +75,8 @@ async function findOwnServer() {
 async function mapOn(server) {
   try {
     const url = `${originOf(server, location.protocol)}/health`;
-    const answer = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    // A busy server may take a while, and without its answer the wrong map would be drawn.
+    const answer = await fetch(url, { signal: AbortSignal.timeout(15000) });
     return (await answer.json()).map;
   } catch {
     // Joining will tell what is wrong.

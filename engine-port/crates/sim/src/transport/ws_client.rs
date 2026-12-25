@@ -19,6 +19,9 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 /// For the question which map is played.
 const QUESTION_LIMIT: Duration = Duration::from_secs(4);
+/// How long a server that can be reached may take to answer it. Without the answer the wrong map
+/// would be drawn.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 const LONGEST_ANSWER: u64 = 65_536;
 
 /// Connects to C++ and Rust servers.
@@ -111,7 +114,7 @@ fn run(address: &ServerAddress, state: &Mutex<State>, events: &Sender<ClientEven
 pub fn announced_map(address: &ServerAddress) -> Option<String> {
     let stream = reach(address, QUESTION_LIMIT).ok()?;
     let ask = || -> io::Result<String> {
-        stream.set_read_timeout(Some(QUESTION_LIMIT))?;
+        stream.set_read_timeout(Some(ANSWER_LIMIT))?;
         stream.set_write_timeout(Some(QUESTION_LIMIT))?;
         let request = format!(
             "GET /health HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: asciicker-rust\r\n\

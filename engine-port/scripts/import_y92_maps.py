@@ -64,9 +64,9 @@ COLORS = {
 # Players are three times as wide here as in Y92 and do not fit through these doors. Within these
 # bounds, west and east, south and north, below and above, the walls block no way.
 DOORS = {
-    "generated_cliff_church": ((-1.7, 1.7), (-5, 1), (0.41, 6.2)),
-    "generated_cathedral": ((-1.7, 1.7), (-1.5, 1), (1.1, 6.6)),
-    "native_chapel_garden": ((-1.7, 1.7), (26.5, 28), (0.46, 6)),
+    "generated_cliff_church": ((-2.2, 2.2), (-5, 1), (0.41, 6.2)),
+    "generated_cathedral": ((-2.5, 2.5), (-1.5, 1), (1.1, 6.6)),
+    "native_chapel_garden": ((-2.5, 2.5), (26.5, 28), (0.46, 6)),
 }
 # Y92 leaves out all loose rocks of this map. This one closes the ramp to the chapel, the others
 # stay.
