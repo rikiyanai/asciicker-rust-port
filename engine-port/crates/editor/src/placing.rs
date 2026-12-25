@@ -44,11 +44,10 @@ impl MeshPlacing {
         let turn = f64::from(self.turn) + f64::from(360.0 * self.turn_random) * spread(random);
         let turn = rotation([0.0, 0.0, 1.0], turn * PI / 180.0);
 
-        let mut axis = [0.0; 3];
-        for i in 0..2 {
-            axis[i] = f64::from(self.lean[i]) / 180.0
-                + f64::from(2.0 * self.lean_random[i]) * spread(random);
-        }
+        let mut lean = |i: usize| {
+            f64::from(self.lean[i]) / 180.0 + f64::from(2.0 * self.lean_random[i]) * spread(random)
+        };
+        let mut axis = [lean(0), lean(1), 0.0];
         let half_turns = (axis[0] * axis[0] + axis[1] * axis[1]).sqrt();
         if half_turns != 0.0 {
             axis = axis.map(|v| v / half_turns);

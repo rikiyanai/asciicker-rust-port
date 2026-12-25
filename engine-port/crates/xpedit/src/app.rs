@@ -519,10 +519,7 @@ impl App {
         // The scroll bars are beside a gap of a cell and below.
         let view = [ui.room() - 2, ui.rows_left() - 1].map(|size| size.max(1) * glyph);
         let full = sheet_size.map(|size| size * self.zoom);
-        let farthest = [0, 1].map(|i| (full[i] - view[i]).max(0));
-        for i in 0..2 {
-            self.scroll[i] = self.scroll[i].clamp(0, farthest[i]);
-        }
+        self.scroll = [0, 1].map(|i| self.scroll[i].clamp(0, (full[i] - view[i]).max(0)));
 
         let picture = self.sheet_part(sheet, view.map(|size| size as usize));
         let response = self.pictures.show(ui, picture);

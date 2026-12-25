@@ -373,10 +373,9 @@ pub(super) fn blit_cell(
 
     // Swooshes in the foreground do not hide what comes later.
     let is_fg_swoosh = src.fg == SPRITE_SWOOSH_INDEX;
-    let is_half_block = !is_fg_swoosh
-        && src.bk != SPRITE_SWOOSH_INDEX
+    let has_swoosh = is_fg_swoosh || src.bk == SPRITE_SWOOSH_INDEX;
+    let is_half_block = !has_swoosh
         && (src.fg == CLEAR || src.bk == CLEAR)
-        && !(is_blank && src.bk != CLEAR)
         && (LOWER_HALF..=UPPER_HALF).contains(&src.gl);
     let drawn_quadrants = match (is_half_block, src.gl, src.bk == CLEAR) {
         (false, ..) => SPRITE_MASK_FULL,
