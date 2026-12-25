@@ -72,6 +72,9 @@ pub struct Pose {
     /// Whether the second animation shows while the actor moves.
     #[serde(default)]
     pub walks: bool,
+    /// The mount of the family is not drawn, because what they ride is drawn in another way.
+    #[serde(default)]
+    pub hides_mount: bool,
     pub swoosh: Option<Swoosh>,
 }
 

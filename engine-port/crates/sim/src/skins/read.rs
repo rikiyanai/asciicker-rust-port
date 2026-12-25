@@ -117,6 +117,7 @@ pub fn gear(file: &files::Gear) -> Result<Skins> {
                 files::Playback::ReverseClamp => Playback::ReverseClamp,
             },
             walks: pose.walks,
+            hides_mount: pose.hides_mount,
             swoosh,
         };
         skins.poses.push(pose);

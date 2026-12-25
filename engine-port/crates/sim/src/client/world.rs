@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::smoothing::{LocalTrack, Pose, RemoteTrack, distance_squared};
 use crate::catalog::profile_id;
+use crate::creatures::{self, Creature};
 use crate::protocol::{
     Appearance, ItemChange, NOBODY, PlayerJoined, Snapshot, SnapshotEntity, appearance_type,
     combat, item_change, life, locomotion, mount, presentation, snapshot_state, snapshot_type,
@@ -67,10 +68,30 @@ impl WorldView {
         id < self.max_players
     }
 
-    /// Whether the id belongs to somebody's companion, whom nobody can hit.
-    pub fn is_companion(&self, id: u16) -> bool {
+    /// Whether the id belongs to somebody's companion or to a creature to ride, whom nobody can
+    /// hit.
+    pub fn is_tame(&self, id: u16) -> bool {
         let look = self.appearance(id);
-        !self.is_player(id) && look.is_some_and(|look| look.profile == profile_id::GROMIT)
+        let is_companion = look.is_some_and(|look| look.profile == profile_id::GROMIT);
+        !self.is_player(id) && is_companion || self.creature(id).is_some()
+    }
+
+    /// What roams under this id, if it is a creature that nobody rides.
+    pub fn creature(&self, id: u16) -> Option<&'static Creature> {
+        let look = self.appearance(id).filter(|_| !self.is_player(id))?;
+        creatures::with_skin(look.skin)
+    }
+
+    /// Items that players can pick up, with their places. The item of a creature that nobody rides
+    /// is where the creature is.
+    pub fn free_items(&self) -> impl Iterator<Item = (&ItemChange, [f32; 3])> {
+        self.items.values().filter_map(|item| {
+            if item.owner == NOBODY {
+                return Some((item, item.pos));
+            }
+            self.creature(item.owner)?;
+            Some((item, self.actor(item.owner)?.state.pos))
+        })
     }
 
     /// Players have names, creatures have none.

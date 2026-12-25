@@ -18,6 +18,8 @@ pub use ground::{material_below, standing_height};
 pub use soup::{Area, Face, Soup, TerrainPatch};
 pub use step::{MAX_STEP_UP, step};
 
+use serde::Deserialize;
+
 use crate::catalog::Part;
 use spherical::{Sphere, SpherePose};
 
@@ -31,6 +33,8 @@ const STEP_FRAMES: f32 = 15_000.0 * (60.0 / 1_000_000.0);
 const XY_SPEED: f32 = 0.1495;
 /// What friction leaves of a speed after one frame.
 const DAMPING: f32 = 0.9;
+/// The speed that a character on foot gets to on level ground.
+pub const FULL_SPEED: f32 = 7.95;
 /// Contact from which a character counts as standing on something.
 const GROUNDED: f32 = 1.0;
 
@@ -52,6 +56,11 @@ impl Mount {
             _ => Self::None,
         }
     }
+}
+
+/// Degrees from one direction to the other, the short way round.
+pub fn turn_between(from: f32, to: f32) -> f32 {
+    facing::wrap_degrees(to - from)
 }
 
 /// Radius of a character in world units.
@@ -124,8 +133,18 @@ impl MoveState {
     }
 }
 
+/// How an animal walks that turns its body before it goes somewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gait {
+    /// How fast, compared with a character on foot.
+    pub pace: f32,
+    /// Degrees by which it can turn in a tick.
+    pub turn: f32,
+}
+
 /// What a character wants to do (C++ `MpStepInput`). All numbers must be finite.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MoveInput {
     /// Where to: right, ahead (both relative to `yaw`) and, for those who `fly`, up. The
     /// length of the first two up to 1 is the speed.
@@ -134,6 +153,20 @@ pub struct MoveInput {
     pub jump: bool,
     /// Move through the air as in the debug mode of the server.
     pub fly: bool,
+    /// How fast compared with everybody else.
+    pub pace: f32,
+}
+
+impl Default for MoveInput {
+    fn default() -> Self {
+        Self {
+            force: [0.0; 3],
+            yaw: 0.0,
+            jump: false,
+            fly: false,
+            pace: 1.0,
+        }
+    }
 }
 
 /// A block placed by a player.

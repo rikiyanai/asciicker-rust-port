@@ -1,8 +1,9 @@
 //! Items and mounts, and the ids of what the rules know by name. The skins are in [`crate::skins`],
-//! and what players build with is in `structures.json`.
+//! what players build with is in `structures.json`, and animals to ride are in `creatures.json`.
 
 use std::sync::LazyLock;
 
+use crate::creatures::CREATURES;
 pub use crate::structures::{
     CUBE, Drawing, Material, Part, STRUCTURES, Side, Structure, structure,
 };
@@ -117,10 +118,12 @@ pub struct Block {
 
 pub const DEFAULT_SWING_TICKS: u32 = 8;
 
-/// Gear, mounts and then the structures, by id.
+/// Gear, mounts, the structures and then the creatures, by id.
 pub static ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| {
     let structures = STRUCTURES.iter().map(|structure| structure.item.clone());
-    GEAR.iter().cloned().chain(structures).collect()
+    let creatures = CREATURES.iter().map(|creature| creature.item.clone());
+    let gear = GEAR.iter().cloned();
+    gear.chain(structures).chain(creatures).collect()
 });
 
 static GEAR: [Item; 7] = [
@@ -158,7 +161,7 @@ static GEAR: [Item; 7] = [
     },
 ];
 
-const fn wearable(id: u16, slot: u16, slug: &'static str, sprite: &'static str) -> Item {
+pub(crate) const fn wearable(id: u16, slot: u16, slug: &'static str, sprite: &'static str) -> Item {
     Item {
         id,
         slot,
@@ -182,23 +185,22 @@ pub fn item(id: u16) -> Option<&'static Item> {
 #[derive(Debug)]
 pub struct Mount {
     pub id: u16,
-    /// Value of the mount field in snapshots and in the movement step: 1 wolf, 2 bee.
+    /// Value of the mount field in snapshots and in the movement step: 1 for those that walk, such
+    /// as the wolf, and 2 for the bee.
     pub state: u8,
     pub rig: u16,
 }
 
-pub static MOUNTS: [Mount; 2] = [
-    Mount {
-        id: mount_id::WOLF,
-        state: 1,
+pub static MOUNTS: LazyLock<Vec<Mount>> = LazyLock::new(|| {
+    let mount = |id, state| Mount {
+        id,
+        state,
         rig: RIG_RIDER,
-    },
-    Mount {
-        id: mount_id::BEE,
-        state: 2,
-        rig: RIG_RIDER,
-    },
-];
+    };
+    let creatures = CREATURES.iter().map(|creature| mount(creature.item.mount, 1));
+    let own = [mount(mount_id::WOLF, 1), mount(mount_id::BEE, 2)];
+    own.into_iter().chain(creatures).collect()
+});
 
 pub fn mount(id: u16) -> Option<&'static Mount> {
     MOUNTS.iter().find(|m| m.id == id)

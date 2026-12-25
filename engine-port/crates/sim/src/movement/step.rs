@@ -208,8 +208,8 @@ pub(super) fn accelerate(state: &mut MoveState, input: &MoveInput) -> Option<[f3
     } else {
         state.slope.cos()
     };
-    state.vel[0] += STEP_FRAMES * dx * uphill;
-    state.vel[1] += STEP_FRAMES * dy * uphill;
+    state.vel[0] += STEP_FRAMES * dx * uphill * input.pace;
+    state.vel[1] += STEP_FRAMES * dy * uphill * input.pace;
     Some([dx, dy])
 }
 

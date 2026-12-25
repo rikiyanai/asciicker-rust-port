@@ -1,6 +1,6 @@
 //! How to come by the picture of a look.
 
-use super::files::Crown;
+use super::files::{Crown, Mount};
 use super::{Adjustment, Family, Items, Pose, Skin, Skins};
 
 /// The sheet of a look. It is drawn, or has to be put together.
@@ -78,8 +78,16 @@ impl<'a> Sheet<'a> {
         self.skin.bodies[self.pose.family].as_ref()
     }
 
+    fn mount(&self) -> Option<&'a Mount> {
+        let mount = self.family().mount.as_ref();
+        mount.filter(|_| !self.pose.hides_mount)
+    }
+
     /// The file that shows all of it, if there is one.
     pub(super) fn drawn(&self, family: usize) -> Option<String> {
+        if self.pose.hides_mount {
+            return None;
+        }
         self.skin.drawn.as_ref()?.sheet(family, self.worn)
     }
 
@@ -92,6 +100,9 @@ impl<'a> Sheet<'a> {
             }
             name
         });
+        if self.pose.hides_mount {
+            name += "+alone";
+        }
         if self.pose.swoosh.is_some() {
             name += "+swoosh";
         }
@@ -146,7 +157,7 @@ impl<'a> Sheet<'a> {
                 adjustments: all.filter(|a| fits(a) && a.item & items != 0).collect(),
             }
         };
-        let mount = family.mount.as_ref();
+        let mount = self.mount();
         let animation = mount.and_then(|mount| mount.animation);
         let of_mount = |sheet: &'a String| part(sheet, Role::Mount { animation }, 0);
         let mut parts = Vec::new();

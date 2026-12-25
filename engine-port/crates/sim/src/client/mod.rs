@@ -295,7 +295,7 @@ impl ClientSession {
         if self
             .world
             .item(item_id)
-            .is_some_and(|item| item.owner == NOBODY)
+            .is_some_and(|item| item.owner == NOBODY || self.world.creature(item.owner).is_some())
         {
             self.act_on_item(item_action::PICKUP, item_id);
         }

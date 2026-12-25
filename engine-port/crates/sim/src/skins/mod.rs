@@ -64,6 +64,8 @@ struct Pose {
     family: usize,
     playback: Playback,
     walks: bool,
+    /// Shows the rider alone.
+    hides_mount: bool,
     /// Family and animation.
     swoosh: Option<(usize, usize)>,
 }

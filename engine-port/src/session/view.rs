@@ -396,7 +396,7 @@ pub(super) fn show_vitals(
         }
         let kind = if client.world().is_player(actor.id) {
             ActorKind::Player
-        } else if client.world().is_companion(actor.id) {
+        } else if client.world().is_tame(actor.id) {
             ActorKind::Creature
         } else {
             ActorKind::Enemy

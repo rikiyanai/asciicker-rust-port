@@ -1,0 +1,57 @@
+[
+    {
+        "name": "beetle",
+        "item": 430,
+        "mount": 952,
+        "skin": 110,
+        "profile": 210,
+        "ridden": {"pace": 1.23, "turn": 9.17},
+        "roaming": {"pace": 0.173, "turn": 2.29},
+        "rider_fights": false,
+        "lives_on": ["game_map_y8"],
+        "from_start": [-78, 0],
+        "figure": {
+            "size": 3.2,
+            "body": "beetle",
+            "segments": 1, "spacing": 0.0, "seat": 0, "body_height": 0.86,
+            "radii": [1.04, 0.66, 1.32], "saddle": 0.66,
+            "reach": 0.0, "upper_leg": 1.12, "lower_leg": 1.28, "knee_out": 0.75,
+            "stride": [0.55, 1.25], "step_height": 0.36,
+            "legs": [
+                [-1.0, 0.74, 1.70, 1.52, 0], [1.0, 0.74, 1.70, 1.52, 1],
+                [-1.0, 0.05, 2.02, 0.00, 1], [1.0, 0.05, 2.02, 0.00, 0],
+                [-1.0, -0.66, 1.75, -1.52, 0], [1.0, -0.66, 1.75, -1.52, 1]
+            ],
+            "inks": {
+                "shell": "a6fff0", "mark": "63d2dc", "leg": "f4ffd8", "far_leg": "b8dbca", "head": "d2ffe6",
+                "horn": "ffdc60", "eye": "fffde8", "feeler": "f4ffd8"
+            },
+            "papers": {"shell": "0d3547", "mark": "0d3547", "head": "155560", "horn": "5a3a08"}
+        }
+    },
+    {
+        "name": "centipede",
+        "item": 431,
+        "mount": 953,
+        "skin": 111,
+        "profile": 211,
+        "ridden": {"pace": 1.46, "turn": 7.45},
+        "roaming": {"pace": 0.231, "turn": 1.72},
+        "rider_fights": false,
+        "lives_on": ["game_map_y8"],
+        "from_start": [-62, 0],
+        "figure": {
+            "size": 2.8,
+            "body": "centipede",
+            "segments": 8, "spacing": 0.80, "seat": 3, "body_height": 0.70,
+            "radii": [0.64, 0.42, 0.56], "saddle": 0.42,
+            "reach": 1.45, "upper_leg": 0.80, "lower_leg": 1.12, "knee_out": 0.55,
+            "stride": [0.62, 1.35], "step_height": 0.30,
+            "inks": {
+                "shell": "ffcf7d", "mark": "ff9e52", "leg": "ffe88a", "far_leg": "d9b660", "head": "ffd9a0",
+                "horn": "ff7a5c", "eye": "fffde8", "feeler": "fff0c0"
+            },
+            "papers": {"shell": "6b2416", "mark": "431410", "head": "8a2a14", "horn": "8a2a14"}
+        }
+    }
+]

@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+use crate::creatures::{self, Creature};
 use crate::map_data::MapData;
 use crate::movement::spherical::Sphere;
 use crate::movement::{self, Block, STEP_US, STEPS_PER_TICK, StepWorld, Surroundings};
@@ -86,6 +87,8 @@ pub struct Server {
 
     players: Vec<Option<Box<Player>>>,
     npcs: Vec<Npc>,
+    /// The creatures that live here, whatever the map says.
+    settled: Vec<&'static Creature>,
     items: Vec<WorldItem>,
     /// Placed blocks as characters feel them. A new one takes the first gap.
     blocks: Vec<Option<Block>>,
@@ -122,6 +125,7 @@ impl Server {
             waiting: (0..MAX_PLAYERS).map(|_| VecDeque::new()).collect(),
             players: (0..MAX_PLAYERS).map(|_| None).collect(),
             npcs: Vec::new(),
+            settled: Vec::new(),
             items: Vec::new(),
             blocks: Vec::new(),
             swings: Vec::new(),
@@ -136,6 +140,13 @@ impl Server {
         server.create_npcs();
         server.create_items();
         server
+    }
+
+    /// Finds a place near the start for each of these creatures, now and whenever the world starts
+    /// anew. To be called once, before the first tick.
+    pub fn settle(&mut self, creatures: Vec<&'static Creature>) {
+        self.settled = creatures;
+        self.create_settled();
     }
 
     /// Runs the ticks that are due after `elapsed` more time.
@@ -276,7 +287,16 @@ impl Server {
         for player in self.players.iter_mut().flatten() {
             if player.phase == Phase::Alive {
                 let body = &mut player.body;
-                body.actor.step_player(&player.intent, body.mount, &world);
+                let (input, mount) = (&player.intent, body.mount);
+                match creatures::mounted(body.look.mount) {
+                    Some(creature) => {
+                        let gait = creature.ridden;
+                        body.actor.step_creature(input, gait, mount, &world);
+                    }
+                    None => {
+                        body.actor.step_player(input, mount, &world);
+                    }
+                }
                 let [x, y, z] = body.actor.state.pos;
                 player.terrain_z = terrain_height(&*surroundings, x, y, z);
             }
@@ -287,7 +307,9 @@ impl Server {
         }
         let is_anybody_there = players.any(|p| p.phase == Phase::Alive || p.is_in_rapture());
         for npc in self.npcs.iter_mut().filter(|npc| npc.is_alive()) {
-            if is_anybody_there {
+            if npc.roaming.is_some() {
+                npc.roam_step(is_anybody_there, &world);
+            } else if is_anybody_there {
                 let body = &mut npc.body;
                 body.actor
                     .step_npc(npc.force, npc.facing, false, body.mount, &world);
@@ -350,6 +372,7 @@ impl Server {
         self.snapshot_seq = 0;
         self.create_npcs();
         self.create_items();
+        self.create_settled();
     }
 
     fn refresh_presentations(&mut self) {
@@ -417,6 +440,7 @@ impl Player {
                     yaw: input.yaw(),
                     jump: missed_jump || input.flags & move_flags::JUMP != 0,
                     fly: fly && input.flags & move_flags::FLY != 0,
+                    ..Default::default()
                 };
                 self.applied_seq = input.seq;
             }

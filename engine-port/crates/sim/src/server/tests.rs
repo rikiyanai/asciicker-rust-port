@@ -9,6 +9,7 @@ use super::{Rng, Server, ServerConfig, blocks};
 use crate::appearance::{ENTRY_EQUIPPED, Entry};
 use crate::catalog::{self, item_id, kind, mount_id, profile_id, slot};
 use crate::map_data::{EnemyGenerator, MapData, MapItem, PlayerStart};
+use crate::movement;
 use crate::movement::spherical::Sphere;
 use crate::movement::testing::Flat;
 use crate::protocol::{
@@ -979,4 +980,164 @@ fn shutting_down_tells_everybody() {
     let reason = "server_shutdown".to_owned();
     let expected = ClientEvent::Closed(Closed::ByServer { code: 1001, reason });
     assert_eq!(client.events().last(), Some(&expected));
+}
+
+/// A server on level ground with a beetle some way off and a player.
+fn with_beetle(distance: f32) -> (Server, Client, u16) {
+    let [x, y, z] = START;
+    let map = MapData {
+        items: vec![MapItem {
+            definition: 430,
+            style: 0,
+            pos: [x + distance, y, z],
+            story_id: 7,
+        }],
+        ..map()
+    };
+    let (mut server, connector) = start(config(), map);
+    let client = Client::join(&connector, "one", "");
+    server.tick();
+    let index = server.npcs.iter().position(|npc| npc.roaming.is_some());
+    (server, client, NPC_ID_BASE + index.unwrap() as u16)
+}
+
+fn npc(server: &Server, id: u16) -> &super::npc::Npc {
+    &server.npcs[usize::from(id - NPC_ID_BASE)]
+}
+
+#[test]
+fn a_creature_roams_near_its_home_and_waits_for_riders() {
+    let run = || {
+        let (mut server, _client, id) = with_beetle(400.0);
+        let home = npc(&server, id).body.pos();
+        let mut farthest = 0.0f32;
+        let mut turn = 0.0f32;
+        let mut facing = npc(&server, id).body.actor.state.facing;
+        for _ in 0..6000 {
+            server.tick();
+            let state = &npc(&server, id).body.actor.state;
+            let away = (state.pos[0] - home[0]).hypot(state.pos[1] - home[1]);
+            farthest = farthest.max(away);
+            turn = turn.max(movement::turn_between(facing, state.facing).abs());
+            facing = state.facing;
+        }
+        (farthest, turn, npc(&server, id).body.pos())
+    };
+    let (farthest, turn, end) = run();
+    assert!((8.0..60.0).contains(&farthest), "{farthest}");
+    assert!(turn <= 2.3, "it turns bit by bit: {turn}");
+    assert_eq!(run().2, end, "it is the same every time");
+
+    let (mut server, _client, id) = with_beetle(8.0);
+    let before = npc(&server, id).body.pos();
+    for _ in 0..300 {
+        server.tick();
+    }
+    let after = npc(&server, id).body.pos();
+    assert!((after[0] - before[0]).hypot(after[1] - before[1]) < 0.5);
+}
+
+#[test]
+fn creatures_are_ridden_and_stay_where_they_are_left() {
+    let (mut server, mut client, id) = with_beetle(1.0);
+    client.messages();
+    client.act(item_action::PICKUP, 7);
+    server.tick();
+    let look = client.look();
+    assert!(look.is_some());
+    let place = npc(&server, id).body.pos();
+    let player = server.player(0).unwrap();
+    assert_eq!(player.body.look.mount, 952);
+    assert_eq!(player.body.mount, movement::Mount::Wolf);
+    let on = player.body.pos();
+    assert!((on[0] - place[0]).abs() < 0.5, "the rider is where it was");
+    assert!(!npc(&server, id).is_active);
+    assert_eq!(server.items[0].owner, Some(0));
+
+    // It turns before it goes, and is faster than somebody on foot.
+    let mut seq = 0;
+    let mut run = |server: &mut Server, client: &mut Client, most_turn: f32| {
+        let mut facing = server.player(0).unwrap().body.actor.state.facing;
+        let mut speed = 0.0f32;
+        for _ in 0..90 {
+            seq += 1;
+            let input = MoveInput::new([0.0, 1.0, 0.0], 0.0, 0, seq);
+            client.send(ClientMessage::Move(input));
+            server.tick();
+            let state = &server.player(0).unwrap().body.actor.state;
+            let turn = movement::turn_between(facing, state.facing).abs();
+            assert!(turn <= most_turn, "{turn}");
+            facing = state.facing;
+            speed = state.vel[0].hypot(state.vel[1]);
+        }
+        speed
+    };
+    let riding = run(&mut server, &mut client, 9.2);
+    let far = server.player(0).unwrap().body.pos();
+    assert!((far[0] - on[0]).hypot(far[1] - on[1]) > 20.0);
+
+    client.act(item_action::USE, 7);
+    server.tick();
+    assert_eq!(server.player(0).unwrap().body.look.mount, 0);
+    let left = npc(&server, id);
+    assert!(left.is_active);
+    let (pos, me) = (left.body.pos(), server.player(0).unwrap().body.pos());
+    let apart = (pos[0] - me[0]).hypot(pos[1] - me[1]);
+    assert!(apart < 4.0, "the rider slides on for a moment: {apart}");
+    assert_eq!(server.items[0].owner, Some(id));
+
+    let walking = run(&mut server, &mut client, 360.0);
+    assert!((walking - movement::FULL_SPEED).abs() < 0.1, "{walking}");
+    assert!((riding / walking - 1.23).abs() < 0.05, "{riding}");
+}
+
+#[test]
+fn riders_who_die_or_leave_let_their_creature_go() {
+    for leaves in [false, true] {
+        let (mut server, mut client, id) = with_beetle(1.0);
+        client.act(item_action::PICKUP, 7);
+        server.tick();
+        assert!(!npc(&server, id).is_active);
+        if leaves {
+            server.release_items(0);
+        } else {
+            server.drop_everything(0);
+        }
+        assert!(npc(&server, id).is_active, "leaves: {leaves}");
+        assert_eq!(server.items[0].owner, Some(id));
+    }
+}
+
+#[test]
+fn nobody_hits_a_creature() {
+    let (server, _client, id) = with_beetle(3.0);
+    let npc = npc(&server, id);
+    assert!(!npc.is_enemy() && npc.is_alive());
+}
+
+#[test]
+fn creatures_live_only_where_they_are_settled() {
+    let (server, _) = start(config(), map());
+    assert!(server.npcs.iter().all(|npc| npc.roaming.is_none()));
+
+    assert!(crate::creatures::of_map("sandbox_20x20").is_empty());
+    let (mut server, connector) = start(config(), map());
+    server.settle(crate::creatures::of_map("game_map_y8"));
+    let places = |server: &Server| -> Vec<_> {
+        let tame = server.npcs.iter().filter(|npc| npc.roaming.is_some());
+        tame.map(|npc| npc.body.pos()).collect()
+    };
+    let before = places(&server);
+    assert_eq!(before.len(), 2);
+    let apart = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    assert!(apart(before[0], before[1]) >= 16.0, "{before:?}");
+    assert!(before.iter().all(|&pos| apart(pos, START) >= 20.0));
+
+    let client = Client::join(&connector, "one", "");
+    server.tick();
+    drop(client);
+    for _ in 0..5 {
+        server.tick();
+    }
+    assert_eq!(places(&server).len(), 2, "also after the world starts anew");
 }

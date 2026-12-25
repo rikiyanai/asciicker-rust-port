@@ -1,11 +1,12 @@
-//! Enemies and Gromit.
+//! Enemies, Gromit and the creatures that nobody rides.
 
 use super::combat::{REACH_UP, SwingOrder};
 use super::player::{Body, LookOrigin, Phase, Player};
-use super::{MAX_NPCS, Server, TICKS_PER_SECOND, distance_squared, is_level_with};
+use super::{MAX_NPCS, Server, TICKS_PER_SECOND, WATER, distance_squared, is_level_with};
 use crate::appearance::Entry;
 use crate::catalog::{self, item_id, profile_id};
-use crate::movement::{self, Block, MAX_STEP_UP, Mount};
+use crate::creatures::{Creature, Roaming, WAIT_RADIUS};
+use crate::movement::{self, Actor, Block, MAX_STEP_UP, Mount, MoveInput, StepWorld};
 use crate::protocol::NPC_ID_BASE;
 use crate::rapture::standoff::{self, facing_degrees};
 
@@ -31,13 +32,24 @@ const FOLLOW_LOST: f32 = 60.0;
 /// Place of the companion beside its owner.
 const BESIDE: [f32; 2] = [-4.0, -3.0];
 
+/// Creatures do not climb steeper slopes, in radians.
+const STEEPEST: f32 = 0.87;
+const PATIENCE: u32 = 30;
+/// Places for a creature are tried in squares with these steps up to this distance.
+const PLACE_STEP: i32 = 8;
+const PLACE_STEPS: i32 = 8;
+/// So far from the start and from each other.
+const ROOM: f32 = 20.0;
+
 /// The generators give the chances for gear in elevenths.
 const GEAR_CHANCES: i32 = 11;
 
 pub struct Npc {
     pub is_active: bool,
-    /// Whom a companion belongs to. Enemies have nobody.
+    /// Whom a companion belongs to. Others have nobody.
     pub owner: Option<u16>,
+    /// Set for creatures. While somebody rides one it is not active.
+    pub roaming: Option<(&'static Creature, Roaming)>,
     pub body: Body,
     /// In world directions.
     pub force: [f32; 2],
@@ -45,6 +57,8 @@ pub struct Npc {
     is_following: bool,
     spawn: [f32; 3],
     respawn_ticks: u32,
+    /// For so many steps a creature has hardly moved although it walks.
+    stuck_steps: u32,
 }
 
 impl Npc {
@@ -52,12 +66,14 @@ impl Npc {
         Self {
             is_active: true,
             owner,
+            roaming: None,
             body: Body::new(pos, MAX_HP),
             force: [0.0; 2],
             facing: 0.0,
             is_following: false,
             spawn,
             respawn_ticks,
+            stuck_steps: 0,
         }
     }
 
@@ -66,7 +82,7 @@ impl Npc {
     }
 
     pub fn is_enemy(&self) -> bool {
-        self.owner.is_none()
+        self.owner.is_none() && self.roaming.is_none()
     }
 
     /// Whether the next step moves it. Clients are told, but do not need it.
@@ -75,6 +91,38 @@ impl Npc {
         self.force.iter().any(|f| f.abs() > 0.001)
             || state.vel.iter().any(|v| v.abs() > 0.01)
             || !state.is_grounded()
+    }
+
+    /// Moves a creature by one step. It turns away from what is in its way.
+    pub fn roam_step(&mut self, is_anybody_there: bool, world: &StepWorld) {
+        let Some((creature, roaming)) = &mut self.roaming else {
+            return;
+        };
+        let actor = &mut self.body.actor;
+        let is_walking = is_anybody_there && self.force != [0.0; 2];
+        let [x, y] = if is_walking { self.force } else { [0.0; 2] };
+        let input = MoveInput {
+            force: [x, y, 0.0],
+            ..MoveInput::default()
+        };
+        let is_free = actor.step_creature(&input, creature.roaming, self.body.mount, world);
+        let state = &actor.state;
+        if !is_walking {
+            self.stuck_steps = 0;
+            return;
+        }
+        let speed = state.vel[0].hypot(state.vel[1]);
+        // Slopes and turns make it slow, but not that slow.
+        let is_slow = speed < movement::FULL_SPEED * creature.roaming.pace * 0.3;
+        self.stuck_steps = if is_slow { self.stuck_steps + 1 } else { 0 };
+        if !is_free || state.slope > STEEPEST || self.stuck_steps > PATIENCE {
+            let turn = movement::turn_between(state.facing, roaming.heading);
+            // It finishes turning away before it judges the next thing in its way.
+            if turn.abs() < 6.0 {
+                roaming.turn_away(creature.name, [state.pos[0], state.pos[1]]);
+                self.stuck_steps = 0;
+            }
+        }
     }
 
     fn stand(&mut self) {
@@ -231,6 +279,99 @@ impl Server {
         }
     }
 
+    /// Adds a creature without a rider. Returns its place among the NPCs, or `None` if there are too
+    /// many.
+    pub(super) fn add_creature(
+        &mut self,
+        creature: &'static Creature,
+        pos: [f32; 3],
+    ) -> Option<usize> {
+        if self.npcs.len() == MAX_NPCS {
+            return None;
+        }
+        let mut npc = Npc::new(pos, pos, None, 0);
+        npc.body.look.contract_version = catalog::CONTRACT_VERSION;
+        npc.body.look.profile = creature.profile;
+        npc.body.look.skin = creature.skin;
+        npc.body.look.revision = 1;
+        npc.body.mount = Mount::Wolf;
+        npc.roaming = Some((creature, Roaming::around([pos[0], pos[1]], 0.0)));
+        self.npcs.push(npc);
+        let index = self.npcs.len() - 1;
+        self.free_creature(index, pos, 0.0);
+        Some(index)
+    }
+
+    /// Leaves a creature at `pos`, where it roams from now on.
+    pub(super) fn free_creature(&mut self, index: usize, pos: [f32; 3], facing: f32) {
+        let npc = &mut self.npcs[index];
+        npc.is_active = true;
+        npc.body.actor = Actor::standing(pos);
+        npc.body.actor.state.facing = facing;
+        npc.facing = facing;
+        npc.stand();
+        npc.stuck_steps = 0;
+        if let Some((_, roaming)) = &mut npc.roaming {
+            *roaming = Roaming::around([pos[0], pos[1]], facing);
+        }
+        npc.body.refresh_presentation(self.tick, false);
+    }
+
+    /// Dry and open ground for a creature near the start.
+    pub(super) fn place_for(&self, creature: &Creature) -> Option<[f32; 3]> {
+        let [x, y, _] = self.map.player_start?.pos;
+        let middle = [x + creature.from_start[0], y + creature.from_start[1]];
+        let others = self.npcs.iter().filter(|npc| npc.roaming.is_some());
+        let others: Vec<_> = others.map(|npc| npc.body.pos()).collect();
+        let is_apart = |pos: [f32; 3]| {
+            let mut near = others.iter().copied().chain([[x, y, 0.0]]);
+            near.all(|other| distance_squared(other, pos) >= ROOM * ROOM)
+        };
+        (0..=PLACE_STEPS).find_map(|ring| {
+            let square = (-ring..=ring).flat_map(|dy| (-ring..=ring).map(move |dx| [dx, dy]));
+            let mut edge = square.filter(|[dx, dy]| dx.abs().max(dy.abs()) == ring);
+            edge.find_map(|offset| {
+                let [x, y] = [0, 1].map(|i| middle[i] + (offset[i] * PLACE_STEP) as f32);
+                let pos = [x, y, self.surroundings.terrain_height(x, y)?];
+                (is_apart(pos) && self.is_open(pos)).then_some(pos)
+            })
+        })
+    }
+
+    /// Whether somebody can walk from here to all sides, on dry ground that is about level.
+    fn is_open(&self, pos: [f32; 3]) -> bool {
+        const REACH: f32 = 8.0;
+        const LEVEL: f32 = 77.0;
+        let [x, y, z] = pos;
+        let world = StepWorld {
+            map: &*self.surroundings,
+            blocks: &[],
+            sphere: self.config.sphere.as_ref(),
+            water: WATER,
+            time_us: 0,
+        };
+        z > WATER
+            && [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+                .into_iter()
+                .all(|[dx, dy]: [f32; 2]| {
+                    let goal = [x + dx * REACH, y + dy * REACH];
+                    let ground = self.surroundings.terrain_height(goal[0], goal[1]);
+                    if ground.is_none_or(|g| g <= WATER || (g - z).abs() > LEVEL) {
+                        return false;
+                    }
+                    let mut actor = Actor::standing(pos);
+                    let input = MoveInput {
+                        force: [dx, dy, 0.0],
+                        ..MoveInput::default()
+                    };
+                    (0..60).any(|_| {
+                        actor.step_player(&input, Mount::Wolf, &world);
+                        let [x, y, _] = actor.state.pos;
+                        (x - goal[0]) * dx + (y - goal[1]) * dy >= 0.0
+                    })
+                })
+    }
+
     pub(super) fn respawn_npcs(&mut self) {
         for index in 0..self.npcs.len() {
             let npc = &self.npcs[index];
@@ -257,11 +398,36 @@ impl Server {
         for index in 0..self.npcs.len() {
             if self.npcs[index].is_alive() {
                 match self.npcs[index].owner {
+                    _ if self.npcs[index].roaming.is_some() => self.roam(index),
                     Some(owner) => self.follow(index, owner),
                     None => self.hunt(index),
                 }
             }
         }
+    }
+
+    /// A creature waits for those who could mount it, and goes about otherwise.
+    fn roam(&mut self, index: usize) {
+        let pos = self.npcs[index].body.pos();
+        let mut players = self.players.iter().flatten();
+        let is_awaited = players.any(|player| {
+            player.phase == Phase::Alive
+                && player.body.mount == Mount::None
+                && distance_squared(player.body.pos(), pos) <= WAIT_RADIUS * WAIT_RADIUS
+        });
+        let npc = &mut self.npcs[index];
+        let Some((creature, roaming)) = &mut npc.roaming else {
+            return;
+        };
+        if !is_awaited {
+            roaming.go_on(creature.name, [pos[0], pos[1]]);
+        }
+        npc.force = if roaming.is_walking && !is_awaited {
+            let (sin, cos) = roaming.heading.to_radians().sin_cos();
+            [sin, -cos]
+        } else {
+            [0.0; 2]
+        };
     }
 
     fn follow(&mut self, index: usize, owner: u16) {

@@ -6,6 +6,7 @@ pub mod a3d;
 pub mod appearance;
 pub mod catalog;
 pub mod client;
+pub mod creatures;
 pub mod map_data;
 pub mod movement;
 pub mod protocol;

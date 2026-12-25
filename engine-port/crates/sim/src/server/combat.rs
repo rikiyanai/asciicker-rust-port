@@ -7,6 +7,7 @@ use super::npc::is_target;
 use super::player::{Body, Phase};
 use super::{Server, WATER, distance_squared, is_level_with};
 use crate::catalog::Item;
+use crate::creatures;
 use crate::movement::HEIGHT_SCALE;
 use crate::protocol::{Damage, MAX_PLAYERS, NOBODY, NPC_ID_BASE, ServerMessage, Swing};
 
@@ -71,6 +72,10 @@ impl Server {
         let Some(player) = self.player_mut(slot).filter(|p| is_target(p)) else {
             return;
         };
+        let mount = player.body.look.mount;
+        if creatures::mounted(mount).is_some_and(|creature| !creature.rider_fights) {
+            return;
+        }
         let since = player
             .last_swing_at
             .and_then(|last| stamp.checked_sub(last));

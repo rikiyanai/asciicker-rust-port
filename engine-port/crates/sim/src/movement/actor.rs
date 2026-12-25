@@ -1,10 +1,13 @@
 //! A player or NPC between the steps. Port of the physics part of C++ `ServerTick`.
 
-use super::facing::local_force;
-use super::{Mount, MoveInput, MoveState, StepWorld, Support, step};
+use super::facing::{facing_towards, local_force, world_direction, wrap_degrees};
+use super::{Gait, Mount, MoveInput, MoveState, STEPS_PER_TICK, StepWorld, Support, SupportSource};
+use super::{height, radius, step};
 
 /// Forces and knockback up to this do nothing.
 const NO_FORCE: f32 = 0.001;
+/// The part of its height that an animal goes into the water.
+const WADING: f32 = 0.15;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Actor {
@@ -63,10 +66,68 @@ impl Actor {
             force: [x, y, 0.0],
             yaw: facing,
             jump,
-            fly: false,
+            ..MoveInput::default()
         };
         self.advance(&input, mount, world);
         true
+    }
+
+    /// Move an animal by one step to where `input` wants it, or its rider. It turns only so fast
+    /// and walks where its head points, does not jump, and does not go where it could not stand in
+    /// the water. Returns false if something keeps it from walking.
+    pub fn step_creature(
+        &mut self,
+        input: &MoveInput,
+        gait: Gait,
+        mount: Mount,
+        world: &StepWorld,
+    ) -> bool {
+        let [x, y, up] = input.force;
+        let strength = x.hypot(y);
+        if strength <= NO_FORCE {
+            let input = MoveInput {
+                jump: false,
+                ..*input
+            };
+            self.step_player(&input, mount, world);
+            return true;
+        }
+        let [dx, dy] = world_direction([x, y], input.yaw);
+        let turn = wrap_degrees(facing_towards(dx, dy) - self.state.facing);
+        let most = gait.turn / STEPS_PER_TICK as f32;
+        let facing = wrap_degrees(self.state.facing + turn.clamp(-most, most));
+        // Slow while the head is still on its way round.
+        let slowdown = turn.to_radians().cos().max(0.35);
+        self.state.facing = facing;
+        let (sin, cos) = facing.to_radians().sin_cos();
+        let ahead = [sin, -cos];
+        let is_free = input.fly || !self.is_shore(ahead, mount, world);
+        let [x, y] = if is_free {
+            local_force(ahead.map(|d| d * strength), input.yaw)
+        } else {
+            [0.0; 2]
+        };
+        let input = MoveInput {
+            force: [x, y, up],
+            jump: false,
+            pace: gait.pace * slowdown,
+            ..*input
+        };
+        self.advance(&input, mount, world);
+        is_free
+    }
+
+    /// Whether somebody on the ground would be in deep water a step ahead. Those who are in it
+    /// already may walk out.
+    fn is_shore(&self, [dx, dy]: [f32; 2], mount: Mount, world: &StepWorld) -> bool {
+        let [x, y, z] = self.state.pos;
+        let is_on_ground = |s: Support| s.source == SupportSource::Terrain;
+        let deepest = world.water - height(mount) * WADING;
+        let reach = radius(mount);
+        let ahead = world.map.terrain_height(x + dx * reach, y + dy * reach);
+        z > deepest
+            && self.support.is_some_and(is_on_ground)
+            && ahead.is_none_or(|ground| ground < deepest)
     }
 
     fn advance(&mut self, input: &MoveInput, mount: Mount, world: &StepWorld) {

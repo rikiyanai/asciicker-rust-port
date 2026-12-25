@@ -5,9 +5,10 @@ use super::player::{Phase, Player};
 use super::{MAX_ITEMS, Server, distance_squared};
 use crate::appearance::Entry;
 use crate::catalog::{self, Item, ItemUse, slot as gear_slot};
+use crate::creatures;
 use crate::movement::{Block, HEIGHT_SCALE, Mount};
 use crate::protocol::{
-    ItemAction, ItemChange, NOBODY, ServerMessage, item_action, item_change, item_state,
+    ItemAction, ItemChange, NOBODY, NPC_ID_BASE, ServerMessage, item_action, item_change, item_state,
 };
 
 pub const PICKUP_RADIUS: f32 = 6.0;
@@ -26,7 +27,8 @@ pub struct WorldItem {
     pub kind: &'static Item,
     pub style: u16,
     pub pos: [f32; 3],
-    /// `None` if the item is in the world.
+    /// `None` if the item is in the world. Creatures without a rider have the item that stands for
+    /// them.
     pub owner: Option<u16>,
     /// What it occupies on its owner, or 0. Untouched map items name their slot too.
     pub slot: u16,
@@ -37,6 +39,9 @@ pub struct WorldItem {
     durability: u16,
     /// Who dropped it and when.
     dropped: Option<(u16, u32)>,
+    /// The creature that it stands for, by its place among the NPCs. It waits there while somebody
+    /// rides it.
+    creature: Option<usize>,
 }
 
 impl WorldItem {
@@ -88,7 +93,7 @@ impl WorldItem {
 
 impl Server {
     pub(super) fn create_items(&mut self) {
-        for (index, item) in self.map.items.iter().enumerate() {
+        for (index, item) in self.map.items.clone().into_iter().enumerate() {
             let Some(kind) = catalog::item(item.definition).filter(|kind| kind.slot != 0) else {
                 continue;
             };
@@ -120,9 +125,94 @@ impl Server {
                 turn: 0,
                 durability: 0,
                 dropped: None,
+                creature: None,
             };
             self.items.push(item);
+            self.free_if_creature(self.items.len() - 1);
         }
+    }
+
+    /// Adds the creatures that live on this map.
+    pub(super) fn create_settled(&mut self) {
+        for creature in self.settled.clone() {
+            let Some(pos) = self.place_for(creature) else {
+                continue;
+            };
+            if self.items.len() == MAX_ITEMS {
+                return;
+            }
+            let is_used = |id: &u16| self.items.iter().any(|item| item.id == *id);
+            let Some(id) = (FIRST_ITEM_ID..NOBODY).find(|id| !is_used(id)) else {
+                return;
+            };
+            self.items.push(WorldItem {
+                id,
+                kind: catalog::item(creature.item.id).unwrap_or(&creature.item),
+                style: catalog::STYLE_DEFAULT,
+                pos,
+                owner: None,
+                slot: 0,
+                is_from_map: false,
+                is_placed: false,
+                turn: 0,
+                durability: 0,
+                dropped: None,
+                creature: None,
+            });
+            self.free_if_creature(self.items.len() - 1);
+        }
+    }
+
+    /// A creature that lies in the world gets up. Without room for it, its item is gone.
+    fn free_if_creature(&mut self, index: usize) {
+        let item = &self.items[index];
+        let Some(creature) = creatures::of_item(item.kind.id) else {
+            return;
+        };
+        let Some(npc) = self.add_creature(creature, item.pos) else {
+            self.items.remove(index);
+            return;
+        };
+        let item = &mut self.items[index];
+        item.creature = Some(npc);
+        item.owner = Some(NPC_ID_BASE + npc as u16);
+        item.slot = 0;
+    }
+
+    /// Where an item is that players can pick up.
+    fn free_place(&self, item: &WorldItem) -> Option<[f32; 3]> {
+        match item.creature {
+            Some(index) => {
+                let npc = self.npcs.get(index)?;
+                npc.is_active.then(|| npc.body.pos())
+            }
+            None => item.owner.is_none().then_some(item.pos),
+        }
+    }
+
+    /// An item after somebody has let go of it, with the kind of the change. Creatures keep the
+    /// item that stands for them.
+    fn let_go(item: &WorldItem, pos: [f32; 3]) -> (WorldItem, u8) {
+        let owner = item.creature.map(|index| NPC_ID_BASE + index as u16);
+        let kind = match owner {
+            Some(_) => item_change::OWNER_SET,
+            None => item_change::DROP,
+        };
+        let item = WorldItem {
+            owner,
+            ..item.in_world(pos)
+        };
+        (item, kind)
+    }
+
+    /// The creature that somebody has let go of roams where they are.
+    fn free_from(&mut self, slot: u16, item: &WorldItem) {
+        let (Some(index), Some(player)) = (item.creature, self.player(slot)) else {
+            return;
+        };
+        let state = &player.body.actor.state;
+        let (pos, facing) = (state.pos, state.facing);
+        self.free_creature(index, pos, facing);
     }
 
     pub(super) fn item_change(&self, item: &WorldItem, kind: u8) -> ItemChange {
@@ -202,10 +292,12 @@ impl Server {
             let is_regrabbed = item
                 .dropped
                 .is_some_and(|(by, at)| by == slot && tick - at < REGRAB_TICKS);
+            let place = self.free_place(item);
             item.id == id
-                && item.owner.is_none()
                 && !is_regrabbed
-                && distance_squared(item.pos, pos) <= PICKUP_RADIUS * PICKUP_RADIUS
+                && place.is_some_and(|place| {
+                    distance_squared(place, pos) <= PICKUP_RADIUS * PICKUP_RADIUS
+                })
         };
         let Some(index) = self.items.iter().position(is_near) else {
             return;
@@ -293,7 +385,7 @@ impl Server {
             .iter()
             .position(|other| other.owner == Some(slot) && Some(other.id) == worn);
 
-        let is_full = item.owner.is_none() && self.items_of(slot) >= CAPACITY;
+        let is_full = item.owner != Some(slot) && self.items_of(slot) >= CAPACITY;
         if is_full && worn.is_none() {
             return;
         }
@@ -304,15 +396,24 @@ impl Server {
             return;
         }
         if let Some(worn) = worn {
-            let old = &self.items[worn];
-            if is_full {
-                self.change(worn, old.in_world(pos), item_change::DROP);
+            let old = self.items[worn].clone();
+            if is_full || old.creature.is_some() {
+                let (mut free, kind) = Self::let_go(&old, pos);
+                free.dropped = Some((slot, self.tick));
+                self.change(worn, free, kind);
+                self.free_from(slot, &old);
             } else {
                 self.change(worn, old.in_slot(0), item_change::EQUIP_CLEAR);
             }
         }
         self.change(index, item.carried_by(slot, gear), item_change::EQUIP_SET);
 
+        let creature = item.creature.map(|index| {
+            let npc = &mut self.npcs[index];
+            npc.is_active = false;
+            let state = &npc.body.actor.state;
+            (state.pos, state.facing)
+        });
         let tick = self.tick;
         let Some(player) = self.player_mut(slot) else {
             return;
@@ -323,6 +424,12 @@ impl Server {
             body.mount = Mount::from_wire(mount.state);
             body.look.set_mount(mount.id);
         }
+        if let Some((pos, facing)) = creature {
+            // It is too large to appear where its rider stands.
+            body.teleport(pos);
+            body.actor.state.contact = 1.0;
+            body.actor.state.facing = facing;
+        }
         body.refresh_after_gear(tick);
     }
 
@@ -332,14 +439,14 @@ impl Server {
         let Some(player) = self.player(slot) else {
             return false;
         };
-        let item = WorldItem {
-            dropped: Some((slot, tick)),
-            ..self.items[index].in_world(player.body.pos())
-        };
+        let old = self.items[index].clone();
+        let (mut item, kind) = Self::let_go(&old, player.body.pos());
+        item.dropped = Some((slot, tick));
         let id = item.id;
-        if !self.change(index, item, item_change::DROP) {
+        if !self.change(index, item, kind) {
             return false;
         }
+        self.free_from(slot, &old);
         if let Some(player) = self.player_mut(slot) {
             let entries = &player.body.look.entries;
             if let Some(entry) = entries.iter().find(|entry| entry.instance == id) {
@@ -373,9 +480,11 @@ impl Server {
         let pos = player.body.pos();
         for index in 0..self.items.len() {
             if self.items[index].owner == Some(slot) {
-                let item = self.items[index].in_world(pos);
-                self.announce(&item, item_change::DROP);
+                let old = self.items[index].clone();
+                let (item, kind) = Self::let_go(&old, pos);
+                self.announce(&item, kind);
                 self.items[index] = item;
+                self.free_from(slot, &old);
             }
         }
         if let Some(player) = self.player_mut(slot) {
