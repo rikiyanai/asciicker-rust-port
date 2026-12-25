@@ -3,6 +3,7 @@
 *.akm
 # Fetched by scripts/fetch_assets.sh and scripts/fetch_numabe.sh
 /assets/a3d/
+/assets/more_sprites/
 /assets/meshes/tokyu/
 # Written by scripts/build-web.sh
 /.web/

@@ -1,0 +1,215 @@
+# The sheets that no map and no character uses, see scripts/fetch_assets.sh.
+LOAD_SPRITE attack-armor-regular.xp
+!sprite attack-armor-regular.xp 10 10 41000 1 1 1 1.5
+!sprite attack-armor-regular.xp 16 10 41000 1 1 1 2.5
+LOAD_SPRITE attack-body.xp
+!sprite attack-body.xp 22 10 41000 1 1 1 1.5
+!sprite attack-body.xp 28 10 41000 1 1 1 2.5
+LOAD_SPRITE attack-helmet-regular.xp
+!sprite attack-helmet-regular.xp 34 10 41000 1 1 1 1.5
+!sprite attack-helmet-regular.xp 40 10 41000 1 1 1 2.5
+LOAD_SPRITE attack-weapon-sword.xp
+!sprite attack-weapon-sword.xp 46 10 41000 1 1 1 1.5
+!sprite attack-weapon-sword.xp 52 10 41000 1 1 1 2.5
+LOAD_SPRITE desert_plants.xp
+!sprite desert_plants.xp 58 10 41000 1 1 1 1.5
+!sprite desert_plants.xp 64 10 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x10-house.xp
+!sprite legacy-x10-house.xp 70 10 41000 1 1 1 1.5
+!sprite legacy-x10-house.xp 76 10 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x10-map.xp
+!sprite legacy-x10-map.xp 10 16 41000 1 1 1 1.5
+!sprite legacy-x10-map.xp 16 16 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x10-player.xp
+!sprite legacy-x10-player.xp 22 16 41000 1 1 1 1.5
+!sprite legacy-x10-player.xp 28 16 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x10-tree.xp
+!sprite legacy-x10-tree.xp 34 16 41000 1 1 1 1.5
+!sprite legacy-x10-tree.xp 40 16 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x11-house.xp
+!sprite legacy-x11-house.xp 46 16 41000 1 1 1 1.5
+!sprite legacy-x11-house.xp 52 16 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x11-map.xp
+!sprite legacy-x11-map.xp 58 16 41000 1 1 1 1.5
+!sprite legacy-x11-map.xp 64 16 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x11-player.xp
+!sprite legacy-x11-player.xp 70 16 41000 1 1 1 1.5
+!sprite legacy-x11-player.xp 76 16 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x11-tree.xp
+!sprite legacy-x11-tree.xp 10 22 41000 1 1 1 1.5
+!sprite legacy-x11-tree.xp 16 22 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x12-house.xp
+!sprite legacy-x12-house.xp 22 22 41000 1 1 1 1.5
+!sprite legacy-x12-house.xp 28 22 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x12-map.xp
+!sprite legacy-x12-map.xp 34 22 41000 1 1 1 1.5
+!sprite legacy-x12-map.xp 40 22 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x12-player.xp
+!sprite legacy-x12-player.xp 46 22 41000 1 1 1 1.5
+!sprite legacy-x12-player.xp 52 22 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x12-sky.xp
+!sprite legacy-x12-sky.xp 58 22 41000 1 1 1 1.5
+!sprite legacy-x12-sky.xp 64 22 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x12-tree.xp
+!sprite legacy-x12-tree.xp 70 22 41000 1 1 1 1.5
+!sprite legacy-x12-tree.xp 76 22 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x13-house.xp
+!sprite legacy-x13-house.xp 10 28 41000 1 1 1 1.5
+!sprite legacy-x13-house.xp 16 28 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x13-map2.xp
+!sprite legacy-x13-map2.xp 22 28 41000 1 1 1 1.5
+!sprite legacy-x13-map2.xp 28 28 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x13-player.xp
+!sprite legacy-x13-player.xp 34 28 41000 1 1 1 1.5
+!sprite legacy-x13-player.xp 40 28 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x13-sky.xp
+!sprite legacy-x13-sky.xp 46 28 41000 1 1 1 1.5
+!sprite legacy-x13-sky.xp 52 28 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x13-tree.xp
+!sprite legacy-x13-tree.xp 58 28 41000 1 1 1 1.5
+!sprite legacy-x13-tree.xp 64 28 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x3-house.xp
+!sprite legacy-x3-house.xp 70 28 41000 1 1 1 1.5
+!sprite legacy-x3-house.xp 76 28 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x4-house.xp
+!sprite legacy-x4-house.xp 10 34 41000 1 1 1 1.5
+!sprite legacy-x4-house.xp 16 34 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x5-house.xp
+!sprite legacy-x5-house.xp 22 34 41000 1 1 1 1.5
+!sprite legacy-x5-house.xp 28 34 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x5-map.xp
+!sprite legacy-x5-map.xp 34 34 41000 1 1 1 1.5
+!sprite legacy-x5-map.xp 40 34 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x6-house.xp
+!sprite legacy-x6-house.xp 46 34 41000 1 1 1 1.5
+!sprite legacy-x6-house.xp 52 34 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x6-map.xp
+!sprite legacy-x6-map.xp 58 34 41000 1 1 1 1.5
+!sprite legacy-x6-map.xp 64 34 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x7-house.xp
+!sprite legacy-x7-house.xp 70 34 41000 1 1 1 1.5
+!sprite legacy-x7-house.xp 76 34 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x7-map.xp
+!sprite legacy-x7-map.xp 10 40 41000 1 1 1 1.5
+!sprite legacy-x7-map.xp 16 40 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x7-temp.xp
+!sprite legacy-x7-temp.xp 22 40 41000 1 1 1 1.5
+!sprite legacy-x7-temp.xp 28 40 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x8-house.xp
+!sprite legacy-x8-house.xp 34 40 41000 1 1 1 1.5
+!sprite legacy-x8-house.xp 40 40 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x8-map.xp
+!sprite legacy-x8-map.xp 46 40 41000 1 1 1 1.5
+!sprite legacy-x8-map.xp 52 40 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x8-player.xp
+!sprite legacy-x8-player.xp 58 40 41000 1 1 1 1.5
+!sprite legacy-x8-player.xp 64 40 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x9-house.xp
+!sprite legacy-x9-house.xp 70 40 41000 1 1 1 1.5
+!sprite legacy-x9-house.xp 76 40 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x9-map.xp
+!sprite legacy-x9-map.xp 10 46 41000 1 1 1 1.5
+!sprite legacy-x9-map.xp 16 46 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x9-player.xp
+!sprite legacy-x9-player.xp 22 46 41000 1 1 1 1.5
+!sprite legacy-x9-player.xp 28 46 41000 1 1 1 2.5
+LOAD_SPRITE legacy-x9-tree.xp
+!sprite legacy-x9-tree.xp 34 46 41000 1 1 1 1.5
+!sprite legacy-x9-tree.xp 40 46 41000 1 1 1 2.5
+LOAD_SPRITE legacy-xx-house.xp
+!sprite legacy-xx-house.xp 46 46 41000 1 1 1 1.5
+!sprite legacy-xx-house.xp 52 46 41000 1 1 1 2.5
+LOAD_SPRITE legacy-xx-map.xp
+!sprite legacy-xx-map.xp 58 46 41000 1 1 1 1.5
+!sprite legacy-xx-map.xp 64 46 41000 1 1 1 2.5
+LOAD_SPRITE legacy-xx-player.xp
+!sprite legacy-xx-player.xp 70 46 41000 1 1 1 1.5
+!sprite legacy-xx-player.xp 76 46 41000 1 1 1 2.5
+LOAD_SPRITE legacy-xx-tree.xp
+!sprite legacy-xx-tree.xp 10 52 41000 1 1 1 1.5
+!sprite legacy-xx-tree.xp 16 52 41000 1 1 1 2.5
+LOAD_SPRITE legacy-yy-block.xp
+!sprite legacy-yy-block.xp 22 52 41000 1 1 1 1.5
+!sprite legacy-yy-block.xp 28 52 41000 1 1 1 2.5
+LOAD_SPRITE legacy-yy-house.xp
+!sprite legacy-yy-house.xp 34 52 41000 1 1 1 1.5
+!sprite legacy-yy-house.xp 40 52 41000 1 1 1 2.5
+LOAD_SPRITE legacy-yy-map2.xp
+!sprite legacy-yy-map2.xp 46 52 41000 1 1 1 1.5
+!sprite legacy-yy-map2.xp 52 52 41000 1 1 1 2.5
+LOAD_SPRITE legacy-yy-player.xp
+!sprite legacy-yy-player.xp 58 52 41000 1 1 1 1.5
+!sprite legacy-yy-player.xp 64 52 41000 1 1 1 2.5
+LOAD_SPRITE legacy-yy-sky.xp
+!sprite legacy-yy-sky.xp 70 52 41000 1 1 1 1.5
+!sprite legacy-yy-sky.xp 76 52 41000 1 1 1 2.5
+LOAD_SPRITE legacy-yy-tree.xp
+!sprite legacy-yy-tree.xp 10 58 41000 1 1 1 1.5
+!sprite legacy-yy-tree.xp 16 58 41000 1 1 1 2.5
+LOAD_SPRITE player-armor-regular.xp
+!sprite player-armor-regular.xp 22 58 41000 1 1 1 1.5
+!sprite player-armor-regular.xp 28 58 41000 1 1 1 2.5
+LOAD_SPRITE player-body.xp
+!sprite player-body.xp 34 58 41000 1 1 1 1.5
+!sprite player-body.xp 40 58 41000 1 1 1 2.5
+LOAD_SPRITE player-helmet-regular.xp
+!sprite player-helmet-regular.xp 46 58 41000 1 1 1 1.5
+!sprite player-helmet-regular.xp 52 58 41000 1 1 1 2.5
+LOAD_SPRITE player-shield-regular.xp
+!sprite player-shield-regular.xp 58 58 41000 1 1 1 1.5
+!sprite player-shield-regular.xp 64 58 41000 1 1 1 2.5
+LOAD_SPRITE player-weapon-crossbow.xp
+!sprite player-weapon-crossbow.xp 70 58 41000 1 1 1 1.5
+!sprite player-weapon-crossbow.xp 76 58 41000 1 1 1 2.5
+LOAD_SPRITE player-weapon-sword.xp
+!sprite player-weapon-sword.xp 10 64 41000 1 1 1 1.5
+!sprite player-weapon-sword.xp 16 64 41000 1 1 1 2.5
+LOAD_SPRITE plydie-armor-regular.xp
+!sprite plydie-armor-regular.xp 22 64 41000 1 1 1 1.5
+!sprite plydie-armor-regular.xp 28 64 41000 1 1 1 2.5
+LOAD_SPRITE plydie-body.xp
+!sprite plydie-body.xp 34 64 41000 1 1 1 1.5
+!sprite plydie-body.xp 40 64 41000 1 1 1 2.5
+LOAD_SPRITE plydie-helmet-regular.xp
+!sprite plydie-helmet-regular.xp 46 64 41000 1 1 1 1.5
+!sprite plydie-helmet-regular.xp 52 64 41000 1 1 1 2.5
+LOAD_SPRITE plydie-weapon-crossbow.xp
+!sprite plydie-weapon-crossbow.xp 58 64 41000 1 1 1 1.5
+!sprite plydie-weapon-crossbow.xp 64 64 41000 1 1 1 2.5
+LOAD_SPRITE plydie-weapon-sword.xp
+!sprite plydie-weapon-sword.xp 70 64 41000 1 1 1 1.5
+!sprite plydie-weapon-sword.xp 76 64 41000 1 1 1 2.5
+LOAD_SPRITE wolack-armor-regular.xp
+!sprite wolack-armor-regular.xp 10 70 41000 1 1 1 1.5
+!sprite wolack-armor-regular.xp 16 70 41000 1 1 1 2.5
+LOAD_SPRITE wolack-helmet-regular.xp
+!sprite wolack-helmet-regular.xp 22 70 41000 1 1 1 1.5
+!sprite wolack-helmet-regular.xp 28 70 41000 1 1 1 2.5
+LOAD_SPRITE wolack-weapon-sword.xp
+!sprite wolack-weapon-sword.xp 34 70 41000 1 1 1 1.5
+!sprite wolack-weapon-sword.xp 40 70 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-armor-regular.xp
+!sprite wolfie-armor-regular.xp 46 70 41000 1 1 1 1.5
+!sprite wolfie-armor-regular.xp 52 70 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-body-front.xp
+!sprite wolfie-body-front.xp 58 70 41000 1 1 1 1.5
+!sprite wolfie-body-front.xp 64 70 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-body-rear.xp
+!sprite wolfie-body-rear.xp 70 70 41000 1 1 1 1.5
+!sprite wolfie-body-rear.xp 76 70 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-helmet-regular.xp
+!sprite wolfie-helmet-regular.xp 10 76 41000 1 1 1 1.5
+!sprite wolfie-helmet-regular.xp 16 76 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-mount-base-padded.xp
+!sprite wolfie-mount-base-padded.xp 22 76 41000 1 1 1 1.5
+!sprite wolfie-mount-base-padded.xp 28 76 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-mounted-idle-rider-body.xp
+!sprite wolfie-mounted-idle-rider-body.xp 34 76 41000 1 1 1 1.5
+!sprite wolfie-mounted-idle-rider-body.xp 40 76 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-weapon-crossbow.xp
+!sprite wolfie-weapon-crossbow.xp 46 76 41000 1 1 1 1.5
+!sprite wolfie-weapon-crossbow.xp 52 76 41000 1 1 1 2.5
+LOAD_SPRITE wolfie-weapon-sword.xp
+!sprite wolfie-weapon-sword.xp 58 76 41000 1 1 1 1.5
+!sprite wolfie-weapon-sword.xp 64 76 41000 1 1 1 2.5
+SAVE $OUT/placed.a3d

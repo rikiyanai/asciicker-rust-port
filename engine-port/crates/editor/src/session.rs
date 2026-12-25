@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use asciicker_sim::a3d::{Geometry, Instance, Map, TerrainPatch, VISUAL_CELLS};
+use asciicker_sim::a3d::{Geometry, Instance, Map, SPRITE_FOLDERS, TerrainPatch, VISUAL_CELLS};
 use asciicker_sim::map_data::{EnemyGenerator, PlayerStart};
 use asciicker_sim::skins::Skins;
 
@@ -260,14 +260,14 @@ impl Editor {
                 names.push(mesh_id.clone());
             }
         }
-        let library = self.document.library.files("meshes", ".akm").into_iter();
+        let library = self.document.library.files(&["meshes"], ".akm").into_iter();
         let is_small = |name: &String| !LEFT_OUT.iter().any(|part| name.contains(part));
         names.extend(library.filter(is_small).filter(|name| !seen.contains(name)));
         names
     }
 
     pub fn sprite_names(&self) -> Vec<String> {
-        self.document.library.files("sprites", ".xp")
+        self.document.library.files(&SPRITE_FOLDERS, ".xp")
     }
 
     pub fn set_sprite(&mut self, name: Option<String>) {

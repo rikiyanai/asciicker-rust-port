@@ -64,7 +64,7 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn load(library: &Library) -> Self {
-        let names = library.files("fonts", ".png").into_iter();
+        let names = library.files(&["fonts"], ".png").into_iter();
         let fonts = names.filter_map(|name| {
             let path = library.root()?.join("fonts").join(&name);
             let image = image::open(path).ok()?.to_luma8();

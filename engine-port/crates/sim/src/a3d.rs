@@ -13,6 +13,10 @@ use thiserror::Error;
 
 use crate::map_data::{EnemyGenerator, PlayerStart};
 
+/// Where the sprites that maps name are, in the folder `assets`. `scripts/fetch_assets.sh` fills the
+/// second one with those that neither the maps nor the game use.
+pub const SPRITE_FOLDERS: [&str; 2] = ["sprites", "more_sprites"];
+
 pub const VISUAL_CELLS: usize = 8;
 pub const HEIGHT_CELLS: usize = 4;
 /// Newest version of the world section.

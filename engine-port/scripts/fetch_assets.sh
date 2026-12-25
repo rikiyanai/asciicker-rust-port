@@ -2,11 +2,12 @@
 # Copies the meshes and maps of the C++ runtime into assets/meshes and assets/a3d. The
 # repository does not track them (*.akm and *.a3d are ignored); without them the game leaves
 # out most buildings and rocks and offers only its own map, and the tests that compare it
-# with the C++ runtime check nothing.
+# with the C++ runtime check nothing. The sprites that no map and no character uses, among them
+# those of the first versions of Asciicker, go to assets/more_sprites: the map editor offers them.
 #
 # Usage: fetch_assets.sh [RUNTIME_DIR]
 #   RUNTIME_DIR  checkout of https://github.com/rikiyanai/AsciickerY92-CP437-runtime.
-#                Without it the files are downloaded (about 140 MB).
+#                Without it the files are downloaded (about 150 MB).
 #
 # Files that already exist are kept. fetch_numabe.sh gets the map of Numabe.
 set -euo pipefail
@@ -25,6 +26,7 @@ else
     '/assets/meshes/*.akm' '/assets/meshes/fixtures/*.akm' \
     '/numabe/assets/meshes/fl4131_*.akm' '/numabe/assets/meshes/pieta*.akm' \
     '/numabe/assets/meshes/osm-tree-pole.akm' \
+    '/assets/sprites/*.xp' '/numabe/assets/sprites/*.xp' \
     '/assets/a3d/*.a3d' '/numabe/assets/a3d/*.a3d' '/numabe/assets/a3d/*.glyph_profile.json'
   git -C "$scratch" checkout --quiet "$commit"
   source=$scratch
@@ -41,7 +43,7 @@ add() {
   fi
 }
 
-mkdir -p "$assets/a3d/numabe"
+mkdir -p "$assets/a3d/numabe" "$assets/more_sprites"
 for file in "$source"/assets/meshes/*.akm "$source"/assets/meshes/fixtures/*.akm \
   "$source"/numabe/assets/meshes/{fl4131_*,pieta*,osm-tree-pole}.akm; do
   # Some meshes are links to those in fixtures. Git on Windows writes a link as a file with the name.
@@ -56,4 +58,9 @@ done
 for file in "$source"/numabe/assets/a3d/*.a3d "$source"/numabe/assets/a3d/*.glyph_profile.json; do
   add "$file" "$assets/a3d/numabe"
 done
-echo "$count meshes and maps added to $assets"
+for file in "$source"/assets/sprites/*.xp "$source"/numabe/assets/sprites/*.xp; do
+  if [ ! -e "$assets/sprites/$(basename "$file")" ]; then
+    add "$file" "$assets/more_sprites"
+  fi
+done
+echo "$count meshes, maps and sprites added to $assets"

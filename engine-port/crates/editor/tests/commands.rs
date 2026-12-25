@@ -234,7 +234,8 @@ fn hash(data: &[u8]) -> String {
 
 fn check(name: &str) {
     let assets = folder("../../assets");
-    if !assets.join("a3d/game_map_y8.a3d").exists() {
+    let needed = ["a3d/game_map_y8.a3d", "more_sprites/desert_plants.xp"];
+    if !needed.iter().all(|file| assets.join(file).exists()) {
         eprintln!("skipped: run scripts/fetch_assets.sh first");
         return;
     }
@@ -314,4 +315,4 @@ macro_rules! scripts {
     ($($name:ident)*) => { $(#[test] fn $name() { check(stringify!($name)); })* };
 }
 
-scripts! { bake game_map game_map_objects generators instances materials merge paint patches sculpt sprites test_script undo view }
+scripts! { bake game_map game_map_objects generators instances materials merge more_sprites paint patches sculpt sprites test_script undo view }

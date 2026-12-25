@@ -26,7 +26,7 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 | XP sprite editor | the Tk editor `xp_tool.py` | done: 8560 scripted steps on 214 sheets (`crates/xpedit`) |
 | Spherical world | drawing, first person | done: compared cell by cell with the CPU renderer of `numabe/engine`, corrected as `scripts/cp437_reference/record_sphere_frames.sh` says (`tests/sphere_parity.rs`); not compared: terrain drawn by the graphics card |
 | Player scripts (`ak.*`) | | done: 53 recorded steps are equal; scripts typed by others never run |
-| Native map editor (`asciiid`) | terrain, materials, meshes, sprites, items, undo, scripts, the game in a panel | done: 14 scripts of commands give the same answers and maps as in C++ (`engine-port/crates/editor/tests/commands.rs`). Its window was looked at on Windows. The game in its panel has no sound |
+| Native map editor (`asciiid`) | terrain, materials, meshes, sprites, items, undo, scripts, the game in a panel | done: 15 scripts of commands give the same answers and maps as in C++ (`engine-port/crates/editor/tests/commands.rs`), one of them with the 71 sprites that no map and no character uses, among them those of the first versions of Asciicker. `scripts/fetch_assets.sh` puts these into `assets/more_sprites`. Its window was looked at on Windows. The game in its panel has no sound |
 | Asset generator | console wizard of `scripts/pipeline` | done: 27 recorded runs are equal (`crates/assetgen`). Its Blender steps are not tried with a real Blender |
 | Browser client | page, WebGL2, WebSocket, single player in the page, `ClassicLoadMap` and its companions for the HTML map editor | done: single player, multiplayer, reconnecting, chat and scripts tried in Chrome on Windows. The answers for the editor are equal to those of C++, its pictures differ by the cells described below; its page starts, picks and turns with this renderer. Notes, drawings, bookmarks, deleting, undoing, colors and signs on walls, tried on copies of the town, save the same files as with the renderer of C++, apart from times and the pictures in notes; they are there again after reloading, and so is a change of the map by the command line tool. Touch and gamepad only simulated; not tried: a phone, other browsers |
 
@@ -64,7 +64,9 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 
 ## From the Y92 repository
 
-What `asciicker-Y9-2` got after the Classic runtime was split off, looked through up to its commit `8fb60e8a6` (2026-12-25). The two commits after `34200d529` change only its own web renderer and documents.
+What `asciicker-Y9-2` got after the Classic runtime was split off, looked through up to its commit `0f80348a1` (2026-12-25). All 609 commits since 2026-10-01 were compared by content: every sheet, mesh, map and sound of the Classic game and every file of its server in them is in the Classic runtime or here. After `d74d96718` nothing below has changed: `9dbab49aa` draws the bugs faster with the same colors, `294a24e6c` gives the script of the sculpture garden a second way to reduce statues, and the four commits after `34200d529` change only the renderers of Y92 and documents.
+
+The Classic runtime has nothing newer than `9d404893` either. Its pull requests 1 and 2 have older versions of files on its main branch. Its tags of 2026-12-07 and 08 add a fix of the installer for WSL (`1549c35`), which the port does not use, and six sounds, which are here (`660695d`, `d9e2988`).
 
 | Commit | What | Here |
 |---|---|---|
@@ -80,9 +82,25 @@ What `asciicker-Y9-2` got after the Classic runtime was split off, looked throug
 
 Y92 shows its maps mirrored: what is north on a map is toward the viewer there. The two gardens were made there, so the script turns them back as a whole, and one enters them as in Y92. The castle island has the ground of the original map, so everything on it keeps its place, and only the statues are turned back: otherwise David would raise the wrong hand.
 
+How it got here, and what checks it:
+
+| What | Commits of the port | Tests |
+|---|---|---|
+| Creatures | `8f12361`, `cf7033c`, `da77a0c`, `0f6da61` | `crates/sim/src/server/tests.rs`, `tests/creature_pictures.rs`, `tests/map_starts.rs` |
+| Waterfalls, maps with their own meshes | `1a1da5c` | `tests/waterfalls.rs` |
+| Castle island | `da77a0c`, `03ef213`, `25c3d75`, `a126506` | `tests/castle_island.rs`, `tests/whole_game.rs` |
+| Gardens | `da77a0c`, `25c3d75`, `b47686b` | `benches/game_bench.rs` draws them; no test, as they are not in the repository |
+| Items on low floors | `a126506` | `tests/map_starts.rs` |
+| Actions, gear and mounts of Wallace, Dracula, Witch and Grandma | `6d2fb63`, `5328da0`, `4827633`, `a1585fc`, `22167b5`, `ece966c`, `48e3147` | `tests/looks_parity.rs`, `tests/new_skin.rs`, `tests/gear_layers.rs`, `crates/sim/src/skins/tests.rs` |
+| Steps, pillars, walls, doorways, slabs | `84b354c`, `3144157`, `9fcdb3a`, `738bee8`, `9d159e3`, `550ca59`, `13ffe57` | `crates/sim/src/server/tests.rs`, `tests/structure_pictures.rs` |
+
 Not taken: the thin streams from the eyes of the statue, the race circuits and flat grounds of the other games, and Y92's town and campus maps, of which the Classic runtime has its own versions.
 
-Not taken, because it belongs to the other renderer or to other games: the renderer for WebGPU and everything about its speed, battle royale with bots and storm, races with cars, the boss arena, and the 3D character of the shooter with its dash, crouch and heavy weapons.
+Not taken, because it belongs to the other renderer or to other games: the renderer for WebGPU and everything about its speed, battle royale with bots and storm, races with cars, the boss arena, and the 3D character of the shooter with its dash, crouch and heavy weapons. Nor:
+
+- its ridable spider and horse, which are older than the split and which the Classic runtime does not have,
+- its glyph pictures of the 3D character, the horse, the wolf and effects (`ba45811`, `9712653`, `bf1193f`),
+- its rules for enemies: they notice players within 20 m and walk home otherwise, strike at a slower pace, and all kinds of weapons lie around on `game_map_y8` (`a57ce5f5f`, `a3963c7b4`). Here the rules are those of the Classic server.
 
 ## The same in both, though it may surprise
 

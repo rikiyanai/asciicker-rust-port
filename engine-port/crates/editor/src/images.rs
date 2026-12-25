@@ -16,7 +16,7 @@ const MOST_PALETTES: usize = 256;
 /// The palettes of the library, or one of a theme if there are none.
 pub fn palettes(library: &Library) -> Vec<Palette> {
     let mut palettes: Vec<Palette> = library
-        .files("palettes", ".png")
+        .files(&["palettes"], ".png")
         .into_iter()
         .filter_map(|name| {
             let path = library.root()?.join("palettes").join(&name);

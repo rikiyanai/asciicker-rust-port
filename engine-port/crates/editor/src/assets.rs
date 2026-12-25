@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use asciicker_sim::a3d::SPRITE_FOLDERS;
 use flate2::read::GzDecoder;
 
 use crate::math::{HEIGHT_SCALE, Matrix, Ray, dot, next_revision, transform};
@@ -304,11 +305,20 @@ impl Library {
         mesh.clone()
     }
 
+    /// Where the file of a sprite is.
+    pub fn sprite_path(&self, name: &str) -> Option<PathBuf> {
+        let root = self.root.as_ref()?;
+        let file = format!("{}.xp", name.trim_end_matches(".xp"));
+        let mut paths = SPRITE_FOLDERS
+            .iter()
+            .map(|folder| root.join(folder).join(&file));
+        paths.find(|path| path.is_file())
+    }
+
     pub fn sprite(&self, name: &str) -> Option<Arc<Sprite>> {
         let mut sprites = self.sprites.borrow_mut();
         let sprite = sprites.entry(name.to_string()).or_insert_with(|| {
-            let file = format!("{}.xp", name.trim_end_matches(".xp"));
-            let bytes = std::fs::read(self.root.as_ref()?.join("sprites").join(file)).ok()?;
+            let bytes = std::fs::read(self.sprite_path(name)?).ok()?;
             Sprite::parse(&bytes).map(Arc::new)
         });
         sprite.clone()
@@ -330,12 +340,13 @@ impl Library {
         self.revision = next_revision();
     }
 
-    /// Names of the files of a kind, sorted.
-    pub fn files(&self, folder: &str, extension: &str) -> Vec<String> {
-        let entries = self
+    /// Names of the files of a kind in some folders, sorted.
+    pub fn files(&self, folders: &[&str], extension: &str) -> Vec<String> {
+        let folders = self
             .root
             .iter()
-            .flat_map(|root| std::fs::read_dir(root.join(folder)));
+            .flat_map(|root| folders.iter().map(|folder| root.join(folder)));
+        let entries = folders.flat_map(std::fs::read_dir);
         let mut names: Vec<String> = entries
             .flatten()
             .flatten()
@@ -343,6 +354,7 @@ impl Library {
             .filter(|name| name.ends_with(extension))
             .collect();
         names.sort();
+        names.dedup();
         names
     }
 }

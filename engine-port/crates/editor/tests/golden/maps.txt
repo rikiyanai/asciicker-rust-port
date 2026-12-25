@@ -36,6 +36,7 @@ merge/merged_new.a3d: 59ea780d8af0bc63 179563
 merge/new.a3d: a96b4965101064cc 131128
 merge/part.a3d: e78dede2276f14f0 179579
 merge/undone.a3d: 15a007412ec7155c 179579
+more_sprites/placed.a3d: dcf75248bb045935 189978
 paint/cells.a3d: 7b84db9f3712c0d1 179256
 paint/cleared.a3d: e8ba97afb02bf760 179256
 paint/height.a3d: 56a0d68a11ea92a0 179256

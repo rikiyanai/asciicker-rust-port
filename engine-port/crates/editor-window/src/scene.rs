@@ -1,7 +1,6 @@
 //! The map of the editor and the pictures of its panels, drawn by the renderer of the game.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use asciicker_editor::assets::Library;
 use asciicker_editor::canvas::Cell;
@@ -818,8 +817,7 @@ fn update(node: &mut QuadNode, change: &mut impl FnMut(&mut RuntimePatch)) -> (u
 
 fn read_sprite(library: &Library, name: &str) -> Option<SpriteAtlas> {
     let root = library.root()?;
-    let file = format!("{}.xp", name.trim_end_matches(".xp"));
-    let path: PathBuf = root.join("sprites").join(file);
+    let path = library.sprite_path(name)?;
     let mut sprite = parse_xp(&std::fs::read(&path).ok()?).ok()?;
     admit_sprite_glyphs(&mut sprite, &path, root.parent()?).ok()?;
     SpriteAtlas::from_xp(&sprite).ok()

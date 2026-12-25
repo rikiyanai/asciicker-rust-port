@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use asciicker_sim::a3d::{A3dError, Geometry, ItemId, Map, MaterialCells};
+use asciicker_sim::a3d::{A3dError, Geometry, ItemId, Map, MaterialCells, SPRITE_FOLDERS};
 use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use asciicker_sim::movement::{Mount, height, standing_height};
@@ -170,7 +170,10 @@ pub fn load_without_shadows(
 
     let mesh_folders = mesh_folders(&base, &path, choice.mesh_root.as_deref());
     let mut meshes = load_files("mesh", mesh_names, &mesh_folders, progress, read_mesh);
-    let sprite_folders = [base.join("assets/sprites"), path.with_extension("sprites")];
+    let mut sprite_folders = SPRITE_FOLDERS
+        .map(|folder| base.join("assets").join(folder))
+        .to_vec();
+    sprite_folders.push(path.with_extension("sprites"));
     let sprites = load_files(
         "sprite",
         sprite_names,

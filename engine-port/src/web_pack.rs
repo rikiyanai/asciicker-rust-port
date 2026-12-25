@@ -63,6 +63,7 @@ mod writer {
     use std::io::Write;
     use std::path::{Path, PathBuf};
 
+    use asciicker_sim::a3d::SPRITE_FOLDERS;
     use asciicker_sim::skins::Skins;
     use flate2::Compression;
     use flate2::write::GzEncoder;
@@ -151,9 +152,9 @@ mod writer {
 
     pub fn write_editor_pack(folder: &Path) -> Result<(), String> {
         let assets = files::base_path().join("assets");
-        let files = read_all(files_in(
-            ["glyphs", "sprites"].map(|name| assets.join(name)),
-        ))?;
+        let folders = ["glyphs"].into_iter().chain(SPRITE_FOLDERS);
+        let folders: Vec<_> = folders.map(|name| assets.join(name)).collect();
+        let files = read_all(files_in(folders))?;
         fs::create_dir_all(folder)
             .and_then(|()| fs::write(folder.join(EDITOR_PACK), pack(&files)))
             .map_err(|error| format!("{}: {error}", folder.display()))
