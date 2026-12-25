@@ -85,7 +85,7 @@ server moves everybody; they play on (tried with 422 and 423). Ids from 424 on a
 | 422 | steps | four treads of 8 x 2: 0-10, 0-20, 0-30, 0-40 | in the game |
 | 423 | pillar | shaft 2 x 2, 0-112; top 4 x 4, 112-128 | in the game |
 | 424 | wall | 8 x 2, 0-128 | candidate |
-| 425 | doorway | posts 1.6 x 2, 0-112, 4.8 apart; beam 8 x 2, 112-128 | candidate |
+| 425 | doorway | posts 0.8 x 2, 0-112, 6.4 apart, which leaves riders 1.2 on each side; beam 8 x 2, 112-128 | candidate |
 | 426 | slab | 8 x 8, 0-16, a deck with a reach of 160 | candidate |
 
 With the first four players build stairs, towers and solid heaps. They cannot enclose a room without filling it, and

@@ -542,9 +542,11 @@ mod tests {
                 (3.2, false, Mount::None, false),
                 (-3.2, false, Mount::None, false),
                 (0.0, false, Mount::Wolf, true),
-                (0.3, false, Mount::Wolf, true),
+                (1.0, false, Mount::Wolf, true),
+                (-1.0, false, Mount::Wolf, true),
                 (0.0, true, Mount::Wolf, true),
                 (0.0, false, Mount::Bee, true),
+                (1.0, false, Mount::Bee, true),
                 (3.2, false, Mount::Wolf, false),
             ] {
                 for (start, ahead) in [(0.0, ahead), (20.0, ahead.map(|v| -v))] {
