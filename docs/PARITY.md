@@ -33,6 +33,7 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 ## Deliberate differences
 
 - Steps (item 422) and pillars (423) are additions, and so are walls, doorways and slabs (424 to 426), which nobody has approved yet and which only lie on maps with `--new-structures` (`docs/STRUCTURES.md`). C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see these, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).
+- Two creatures that players ride, the beetle and the centipede (items 430 and 431), and six waterfalls on the cliffs of the original map come from the Y92 repository, see "From the Y92 repository". A C++ client shows the red marker for a creature and for its rider.
 - Six blocks of each kind lie in piles around the start of every known map. C++ has a few on some maps only.
 - Before a block is placed, its mesh shows how it will stand. C++ shows the small picture, turned by the number of the item.
 - Who asks for a jump in every step beside a block jumps as high as others. By the rules of C++ every touch of the block adds the speed of a jump to the one before, up to 226 raw heights instead of 76. The keys ask once per press; only a changed client can do that.
@@ -60,6 +61,21 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 - A C++ client does not see all items of a map with more than about 30: while it loads the map, it keeps only 32 messages and forgets the rest, and items are sent once, on joining. The C++ server sends them the same way.
 - A C++ client crashes if the server ends the connection while the client sends: it frees the connection and goes on using it. This happens to one that starts slowly, too, if the server allows less silence than it needs for its sprites. The server of the port allows 60 seconds.
 - Code that cannot be reached in C++ is not ported.
+
+## From the Y92 repository
+
+What `asciicker-Y9-2` got after the Classic runtime was split off, looked through up to its commit `431f9721f` (2026-12-24).
+
+| Commit | What | Here |
+|---|---|---|
+| `9bd452de6`, `d74d96718` | Bugs that players ride, drawn as lines of characters | `docs/CREATURES.md` |
+| `9bd452de6` | Waterfalls on six cliffs of the original map | `engine-port/src/render/waterfalls.rs` with `waterfalls.json`. Same places, sizes and motion; painted on the cells of this renderer. They appear on every map whose cliffs are at the same places and heights |
+| `cae8d2434`, `9bd452de6`, `d74d96718` | The map `sculpture_garden` | Can be played, but is not in this repository: three of its sculptures are for non-commercial use only, and Y92 keeps the built map out of git, too. Copy `sculpture_garden.a3d`, the folder `sculpture_garden.meshes` and `sculpture_garden.collision_passthrough.v1.json` into `engine-port/assets/a3d`; then it is in the menu. Any map can bring its own meshes and name those that block no way like this |
+| `9bd452de6` | Classic sprites as PNG files | Nothing to do: they are made from sheets that are here already, some with a file for each layer |
+| `9bd452de6` | Look of enemies, how Gromit follows, dead riders | Already as in the Classic runtime |
+| `9bd452de6` | Sounds as WAV files | Nothing to do: the same samples, unpacked for Godot |
+
+Not taken, because it belongs to the other renderer or to other games: the renderer for WebGPU and everything about its speed, battle royale with bots and storm, races with cars, the boss arena, and the 3D character of the shooter with its dash, crouch and heavy weapons.
 
 ## The same in both, though it may surprise
 

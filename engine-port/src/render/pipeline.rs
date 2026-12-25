@@ -32,6 +32,7 @@ use crate::render::sprite_blit::{
 };
 use crate::render::types::AnsiCell;
 use crate::render::water::Ripples;
+use crate::render::waterfalls::Waterfalls;
 use crate::render::{cell_pass, scene_pass, spherical};
 use crate::terrain::RuntimeTerrain;
 use crate::ui::UiCells;
@@ -490,6 +491,9 @@ pub fn render_pipeline_system(
             samples: &mut sample_buffer,
             drawn: Vec::new(),
         };
+        if let Some(waterfalls) = &sprites.waterfalls {
+            waterfalls.paint(&mut canvas, &camera, water_level, water_config.ripple_time);
+        }
         for bolt in bolts {
             effects::draw_bolt(&mut canvas, &camera, bolt);
         }
@@ -555,6 +559,7 @@ pub struct OutputParams<'w> {
 /// The sprites to draw and the data they need.
 #[derive(SystemParam)]
 pub struct SpriteParams<'w> {
+    waterfalls: Option<Res<'w, Waterfalls>>,
     queue: ResMut<'w, SpriteQueue>,
     registry: Res<'w, SpriteRegistry>,
     time: Option<Res<'w, Time>>,
@@ -817,7 +822,10 @@ mod tests {
         // Create a MeshRegistry with the mesh loaded under key "test_mesh"
         let mut loaded = HashMap::new();
         loaded.insert("test_mesh".to_string(), mesh);
-        let registry = MeshRegistry { loaded };
+        let registry = MeshRegistry {
+            loaded,
+            ..default()
+        };
 
         // Larger buffer so the perspective-projected mesh fits comfortably.
         let ascii_w: u32 = 200;

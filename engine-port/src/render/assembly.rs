@@ -1,6 +1,6 @@
 //! What a map brings for drawing beside its terrain and its instances.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
@@ -13,6 +13,8 @@ use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 #[derive(Resource, Default)]
 pub struct MeshRegistry {
     pub loaded: HashMap<String, AkmMesh>,
+    /// File names of those that block no way, as leaves.
+    pub walk_through: HashSet<String>,
 }
 
 /// The 256 materials of the terrain.

@@ -1,7 +1,7 @@
 //! Loading a map with everything it needs.
 
 use std::cell::LazyCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,6 +10,7 @@ use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use asciicker_sim::movement::{Mount, height, standing_height};
 use bevy::log::warn;
+use serde::Deserialize;
 use thiserror::Error;
 
 use super::known::{self, map_file};
@@ -48,6 +49,11 @@ pub enum LoadError {
     Read { path: String, error: std::io::Error },
     #[error("{path} is not a map this game knows: {error}")]
     Map { path: String, error: A3dError },
+    #[error("cannot read {path}: {error}")]
+    WalkThrough {
+        path: String,
+        error: serde_json::Error,
+    },
     #[error(transparent)]
     GlyphProfile(#[from] GlyphProfileError),
     #[cfg(target_arch = "wasm32")]
@@ -181,7 +187,10 @@ pub fn load_without_shadows(
     let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
 
     let known = known::find(&path);
-    let meshes = MeshRegistry { loaded: meshes };
+    let meshes = MeshRegistry {
+        loaded: meshes,
+        walk_through: walk_through(&path)?,
+    };
     let surroundings = LazyCell::new(|| MapSurroundings::new(&terrain, &world, &meshes));
     let highest = |at, height| standing_height(&*surroundings, at, height);
     let ground = |at| highest(at, height(Mount::None));
@@ -229,7 +238,31 @@ pub fn load_without_shadows(
     Ok((loaded, shadows))
 }
 
-/// Where C++ `ResolveMeshAssetPath` looks, and the folder `meshes` beside the map.
+/// File names of the meshes that nobody bumps into. A map can name them in the file
+/// `<map>.collision_passthrough.v1.json` beside it, as those of the Y92 repository.
+fn walk_through(map: &Path) -> Result<HashSet<String>, LoadError> {
+    #[derive(Deserialize)]
+    struct List {
+        meshes: HashSet<String>,
+    }
+    let path = map.with_extension("collision_passthrough.v1.json");
+    if !files::is_file(&path) {
+        return Ok(HashSet::new());
+    }
+    let name = || path.display().to_string();
+    let bytes = files::read(&path).map_err(|error| LoadError::Read {
+        path: name(),
+        error,
+    })?;
+    let list = serde_json::from_slice(&bytes).map_err(|error| LoadError::WalkThrough {
+        path: name(),
+        error,
+    });
+    list.map(|list: List| list.meshes)
+}
+
+/// Where C++ `ResolveMeshAssetPath` looks, and the folders `<map>.meshes` and `meshes` beside the
+/// map.
 fn mesh_folders(base: &Path, map: &Path, active: Option<&Path>) -> Vec<PathBuf> {
     let meshes = base.join("assets/meshes");
     let active = active.map(Path::to_path_buf).or_else(|| {
@@ -240,7 +273,8 @@ fn mesh_folders(base: &Path, map: &Path, active: Option<&Path>) -> Vec<PathBuf> 
     let active = active.map(|folder| base.join(folder));
     let beside = map.with_file_name("meshes");
     let mut folders: Vec<_> = active.into_iter().collect();
-    folders.extend([beside, meshes.join("fixtures"), meshes]);
+    let own = map.with_extension("meshes");
+    folders.extend([own, beside, meshes.join("fixtures"), meshes]);
     folders
 }
 
@@ -389,6 +423,7 @@ fn from_middle(terrain: &RuntimeTerrain) -> Vec<[f32; 2]> {
 mod tests {
     use super::*;
     use crate::asset_loader::a3d_terrain::TerrainPatch as A3dPatch;
+    use crate::world::instance::RuntimeInstance;
 
     fn load(map: Option<&str>, start: StartOptions) -> LoadedMap {
         load_choice(MapChoice {
@@ -438,6 +473,51 @@ mod tests {
                 assert!(item.pos[2] > map.water, "{item:?} is in the water");
             }
         }
+    }
+
+    #[test]
+    fn a_map_can_bring_its_own_meshes_and_say_what_blocks_no_way() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let place = |name: &str| folder.path().join(name);
+        let base = base_path();
+        std::fs::copy(map_file(&base, None), place("own.a3d")).expect("the map");
+        std::fs::create_dir(place("own.meshes")).expect("a folder");
+        let block = "legacy_yy_block_mesh.akm";
+        let tree = "tree-1.akm";
+        std::fs::copy(
+            base.join("assets/meshes").join(tree),
+            place("own.meshes").join(block),
+        )
+        .expect("a mesh");
+        let load = |list: &str| {
+            std::fs::write(place("own.collision_passthrough.v1.json"), list).expect("a list");
+            let choice = MapChoice {
+                map: Some(place("own.a3d").to_string_lossy().into_owned()),
+                ..Default::default()
+            };
+            load_map(&choice, &Progress::default())
+        };
+        let trees = load(&format!(r#"{{"map_id": "own", "meshes": ["{tree}"]}}"#)).expect("a map");
+        let solid = load(r#"{"map_id": "own", "meshes": []}"#).expect("a map");
+        let vertices = |mesh: &str| trees.meshes.loaded[mesh].vertices.len();
+        assert_eq!(vertices(block), vertices(tree), "not the mesh of the map");
+
+        let is_tree = |instance: &&RuntimeInstance| matches!(instance, RuntimeInstance::Mesh { mesh_id, .. } if mesh_id == tree);
+        let highest = |map: &LoadedMap| {
+            let trees = map.world.instances.iter().filter(is_tree);
+            let surroundings = MapSurroundings::new(&map.terrain, &map.world, &map.meshes);
+            let above = trees.map(|instance| {
+                let b = instance.bbox();
+                let middle = [(b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0].map(|v| v as f32);
+                standing_height(&surroundings, middle, 400.0).unwrap_or(0.0)
+            });
+            above.sum::<f32>()
+        };
+        assert!(
+            highest(&trees) < highest(&solid),
+            "trees still block the way"
+        );
+        assert!(matches!(load("[]"), Err(LoadError::WalkThrough { .. })));
     }
 
     #[test]

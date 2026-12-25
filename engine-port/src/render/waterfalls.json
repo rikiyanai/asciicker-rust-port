@@ -1,0 +1,8 @@
+[
+    {"name": "lighthouse_cliff", "lip": [14.5, 221.0], "downhill": 0, "top": 319.8, "run": 5.0, "lead": 3.0, "half_width": [3.2, 4.0], "seed": 11, "foam_reach": 4.0},
+    {"name": "hill_steps", "lip": [7.5, 201.0], "downhill": 0, "top": 290.0, "run": 8.85, "lead": 4.0, "half_width": [2.2, 2.8], "seed": 23, "foam_reach": 3.0},
+    {"name": "north_cove", "lip": [-17.5, 174.87], "downhill": 300, "top": 378.6, "run": 4.95, "lead": 2.0, "half_width": [2.6, 3.2], "seed": 37, "foam_reach": 3.2},
+    {"name": "south_cove", "lip": [-28.0, 244.0], "downhill": 50, "top": 354.0, "run": 3.95, "lead": 2.5, "half_width": [3.4, 4.2], "seed": 41, "foam_reach": 4.5},
+    {"name": "headland", "lip": [78.5, -98.0], "downhill": 110, "top": 137.8, "run": 4.5, "lead": 6.0, "half_width": [3.6, 4.5], "seed": 53, "foam_reach": 3.0},
+    {"name": "sea_stack", "lip": [-216.5, 316.0], "downhill": 0, "top": 365.5, "run": 4.5, "lead": 4.0, "half_width": [2.6, 3.4], "seed": 67, "foam_reach": 4.0}
+]

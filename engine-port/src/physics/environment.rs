@@ -176,6 +176,9 @@ impl Solids {
         let mut outside = Vec::new();
         for instance in &world.instances {
             let faces = match instance {
+                RuntimeInstance::Mesh { mesh_id, .. } if meshes.walk_through.contains(mesh_id) => {
+                    continue;
+                }
                 RuntimeInstance::Mesh { mesh_id, tm, .. } => match meshes.loaded.get(mesh_id) {
                     Some(mesh) => placed_faces(mesh, tm),
                     None => continue,

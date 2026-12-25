@@ -294,6 +294,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.18",
  "wasm-bindgen",
  "wasm-bindgen-futures",
