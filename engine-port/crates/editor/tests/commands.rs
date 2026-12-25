@@ -17,6 +17,7 @@ use asciicker_editor::scan::Scan;
 use asciicker_editor::session::Editor;
 use asciicker_editor::themes::Themes;
 use asciicker_editor::window::NoWindow;
+use asciicker_sim::a3d::{Instance, Map};
 
 const SHAPES: [Shape; 3] = [Shape::Gaussian, Shape::Square, Shape::Noise];
 
@@ -232,6 +233,56 @@ fn hash(data: &[u8]) -> String {
     format!("{hash:016x} {}", data.len())
 }
 
+/// The map with the matrices of its meshes as C++ wrote them (`places`, one in each line), where
+/// they differ by less than what sines leave of a zero. Every system rounds these differently.
+/// The numbers are from the map with the hash in maps.txt; everything else has to give that hash.
+fn with_places_of_cpp(map: &[u8], places: &str) -> Vec<u8> {
+    const ROUNDING: f64 = 1e-12;
+    let mut map = Map::read(map).unwrap();
+    let matrices = map
+        .instances
+        .iter_mut()
+        .filter_map(|instance| match instance {
+            Instance::Mesh { tm, .. } => Some(tm),
+            _ => None,
+        });
+    for (matrix, line) in matrices.zip(places.lines()) {
+        for (value, expected) in matrix.iter_mut().zip(line.split(' ')) {
+            let expected: f64 = expected.parse().unwrap();
+            if (*value - expected).abs() < ROUNDING {
+                *value = expected;
+            }
+        }
+    }
+    map.write().unwrap()
+}
+
+#[test]
+fn only_rounding_is_forgiven() {
+    let assets = folder("../../assets/a3d/game_map_y8.a3d");
+    let Ok(file) = std::fs::read(assets) else {
+        return;
+    };
+    let mut map = Map::read(&file).unwrap();
+    let is_mesh = |instance: &Instance| matches!(instance, Instance::Mesh { .. });
+    let first = map.instances.iter().position(is_mesh).unwrap();
+    let Instance::Mesh { tm, .. } = &map.instances[first] else {
+        unreachable!();
+    };
+    let original = *tm;
+    let places = original.map(|value| value.to_string()).join(" ");
+    for (moved, is_forgiven) in [(1e-15, true), (1e-6, false)] {
+        let Instance::Mesh { tm, .. } = &mut map.instances[first] else {
+            unreachable!();
+        };
+        *tm = original;
+        tm[4] += moved;
+        assert_ne!(tm[4], original[4]);
+        let compared = with_places_of_cpp(&map.write().unwrap(), &places);
+        assert_eq!(compared == file, is_forgiven, "{moved}");
+    }
+}
+
 fn check(name: &str) {
     let assets = folder("../../assets");
     let needed = ["a3d/game_map_y8.a3d", "more_sprites/desert_plants.xp"];
@@ -287,7 +338,14 @@ fn check(name: &str) {
         .collect();
     for (map, expected) in maps {
         if let Some(map) = map.strip_prefix(&format!("{name}/")) {
-            let found = hash(&std::fs::read(out.join(map)).unwrap());
+            let file = std::fs::read(out.join(map)).unwrap();
+            let mut found = hash(&file);
+            let places = golden.join(format!("{name}_{map}.places.txt"));
+            if found != expected
+                && let Ok(places) = std::fs::read_to_string(places)
+            {
+                found = hash(&with_places_of_cpp(&file, &places));
+            }
             if found != expected {
                 wrong.push(format!("{map}: {found} instead of {expected}"));
             }
