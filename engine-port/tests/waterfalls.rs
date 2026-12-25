@@ -3,6 +3,9 @@
 //! `WATERFALL_PICTURES=<folder> cargo test --test waterfalls -- --ignored write_pictures` writes
 //! what they look like.
 
+#[path = "common/golden.rs"]
+#[allow(dead_code)]
+mod golden;
 #[path = "common/pictures.rs"]
 #[allow(dead_code)]
 mod pictures;
@@ -16,6 +19,7 @@ use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::render_pipeline_system;
+use asciicker_engine::render::shape_vector::{ShapeVectorConfig, ShapeVectorMode};
 use asciicker_engine::render::waterfalls::{Fall, Waterfalls};
 use asciicker_engine::terrain::RuntimeTerrain;
 use bevy::prelude::*;
@@ -71,6 +75,43 @@ fn every_waterfall_is_seen() {
             assert!(covered < 3000, "{name}: {covered} cells of water");
         }
     }
+}
+
+/// The cliffs show in which order patches are drawn: at the north cove one covers the grid line of
+/// its neighbor in a single cell. `scripts/cp437_reference/record_views.sh` records C++, which has
+/// no waterfalls.
+#[test]
+fn the_ground_around_them_is_that_of_cpp() {
+    let mut world = load();
+    if scene::lacks_meshes(&world) {
+        return;
+    }
+    scene::remove_items(&mut world);
+    world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
+    let views = golden::read_table("waterfalls/views.txt");
+    let recorded = golden::read_gz("waterfalls/views.cells.gz");
+    let mut wrong = Vec::new();
+    // Like C++, the camera of a view depends on the one before.
+    for (view, expected) in views
+        .iter()
+        .zip(recorded.chunks((3 * SIZE[0] * SIZE[1]) as usize))
+    {
+        let [x, y, yaw] = [1, 2, 4].map(|i| golden::number::<f32>(&view[i]));
+        scene::set_view(&mut world, [x, y], yaw, false, 0);
+        world.insert_resource(Time::<()>::default());
+        draw(&mut world, &[], 0.0);
+        let cells = golden::differing_cells(world.resource::<AsciiCellGrid>(), expected);
+        wrong.extend(
+            cells
+                .iter()
+                .map(|cell| format!("{}: {cell}", view[1..5].join(" "))),
+        );
+    }
+    assert_eq!(
+        recorded.len(),
+        views.len() * (3 * SIZE[0] * SIZE[1]) as usize
+    );
+    assert!(wrong.is_empty(), "other cells than C++: {wrong:#?}");
 }
 
 #[test]

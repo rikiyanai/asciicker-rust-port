@@ -1,10 +1,10 @@
-// Draws the views of tests/golden/classic_views/views.txt with the engine in engine/, for
-// tests/classic_view.rs. Built by record_views.sh.
+// Draws the views of tests/golden/{classic_views,waterfalls}/views.txt with the engine in engine/,
+// for tests/classic_view.rs and tests/waterfalls.rs. Built by record_views.sh.
 //
-// Usage: record VIEWS SPRITE_MAP OUT_FILE (from the root of the runtime's repository)
+// Usage: record VIEWS MAP OUT_FILE (from the root of the runtime's repository)
 //
 // Writes glyph, foreground and background of every cell of all views, one after the other.
-// SPRITE_MAP is the map that the views call "sprites". Everything is set as in ClassicRender of
+// MAP is the one that the views call "sprites", or "original" to draw it without its items. Everything is set as in ClassicRender of
 // numabe/apps/game-classic/web_classic_main.cpp, but there is no minimap and the clock stands.
 
 #define main record_map_frames_main
@@ -26,7 +26,7 @@ static void load_sprites(const std::string& folder)
 
 int main(int argc, char** argv)
 {
-    if (argc != 4) fail("usage: record VIEWS SPRITE_MAP OUT_FILE");
+    if (argc != 4) fail("usage: record VIEWS MAP OUT_FILE");
     load_sprites("assets/sprites");
     // The editor offers these too.
     load_sprites("numabe/assets/sprites");
@@ -50,7 +50,9 @@ int main(int argc, char** argv)
         if (map != loaded)
         {
             if (renderer) DeleteRenderer(renderer);
-            load_map(map == "sprites" ? argv[2] : map, true);
+            std::string file = map == "sprites" ? argv[2] : map;
+            if (map == "original") copy_without_items(argv[2], file = std::string(argv[3]) + ".a3d");
+            load_map(file, true);
             renderer = CreateRenderer(now);
             loaded = map;
         }

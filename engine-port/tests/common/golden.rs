@@ -36,7 +36,7 @@ pub fn number<T: std::str::FromStr>(field: &str) -> T {
 }
 
 /// Descriptions of the cells that look different.
-fn differing_cells(grid: &AsciiCellGrid, expected: &[u8]) -> Vec<String> {
+pub fn differing_cells(grid: &AsciiCellGrid, expected: &[u8]) -> Vec<String> {
     let rgb = |index: u8| XTERM_256_PALETTE[index as usize];
     let width = grid.width as usize;
     let mut differing = Vec::new();

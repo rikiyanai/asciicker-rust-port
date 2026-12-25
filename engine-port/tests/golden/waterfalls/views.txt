@@ -1,0 +1,14 @@
+# The ground at the waterfalls of the original map: map x y z yaw zoom perspective columns rows
+# "original" is ORIGINALGAMEgame_map_y8.a3d without its items, which C++ refuses.
+original 14.5 221 319.75 90 1 0 110 70
+original 14.5 221 319.75 135 1 0 110 70
+original 7.5 201 290 90 1 0 110 70
+original 7.5 201 290 135 1 0 110 70
+original -17.5 174.87 378.56006 390 1 0 110 70
+original -17.5 174.87 378.56006 435 1 0 110 70
+original -28 244 354 140 1 0 110 70
+original -28 244 354 185 1 0 110 70
+original 78.5 -98 137.75 200 1 0 110 70
+original 78.5 -98 137.75 245 1 0 110 70
+original -216.5 316 365.5 90 1 0 110 70
+original -216.5 316 365.5 135 1 0 110 70
