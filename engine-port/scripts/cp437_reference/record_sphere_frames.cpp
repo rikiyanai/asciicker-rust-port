@@ -42,7 +42,8 @@ static const int MINIMAP_WIDTH = 60, MINIMAP_HEIGHT = 30;
     exit(1);
 }
 
-// What LoadGame (mainmenu.cpp) does. It computes no shadows for a sphere.
+// What LoadGame (mainmenu.cpp) does, and what Render (game_render_bridge.cpp) does in the first
+// frames: it computes the shadows, as if the map were flat.
 static void load_map(const std::string& path)
 {
     if (world) DeleteWorld(world);
@@ -68,6 +69,8 @@ static void load_map(const std::string& path)
         if (!UpdateMesh(mesh, mesh_path)) fail(std::string("cannot load mesh ") + mesh_path);
     }
     RebuildWorld(world, true);
+    float light[4] = { 1, 0, 1, .5f };
+    UpdateTerrainDark(terrain, world, light, false);
 }
 
 static float ground_at(float x, float y)

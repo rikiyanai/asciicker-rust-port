@@ -141,9 +141,6 @@ fn frames_match_the_renderer_of_numabe() {
             let Some(copy) = port_map(map) else { continue };
             let mut world = scene::load_map(Some(&copy));
             world.resource_mut::<ShapeVectorConfig>().mode = ShapeVectorMode::OriginalOnly;
-            // One of the maps is flat, and is only drawn as a sphere here. Spheres have no shadows.
-            let mut terrain = world.resource_mut::<RuntimeTerrain>();
-            terrain.for_each_patch_mut(|patch| patch.dark = 0);
             // In numabe the sprites of the map stand still, such as fires. In engine/ they do not.
             for instance in &mut world.resource_mut::<RuntimeWorld>().instances {
                 if let RuntimeInstance::Sprite { reps, .. } = instance {
