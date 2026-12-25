@@ -19,6 +19,7 @@ use asciicker_engine::world::RuntimeWorld;
 use asciicker_sim::appearance::{Appearance, Entry, Life};
 use asciicker_sim::catalog::{self, item_id, kind, mount_id, slot};
 use asciicker_sim::client::ClientSession;
+use asciicker_sim::creatures::mounted;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use asciicker_sim::movement::testing::Flat;
 use asciicker_sim::protocol::Contract;
@@ -209,7 +210,10 @@ fn a_skin_is_added_with_files_alone() {
         };
         looks.iter().filter(is_it).count()
     };
-    assert_eq!([weapons(None), weapons(Some(item_id::SWORD))], [24, 24]);
+    // On foot and on every mount, with every choice of helmet, armour and shield.
+    let choices = (1 + catalog::MOUNTS.len()) * 8;
+    let attacks = [weapons(None), weapons(Some(item_id::SWORD))];
+    assert_eq!(attacks, [choices; 2]);
     for (appearance, kind) in &looks {
         let mut actor = Actor {
             appearance: appearance.clone(),
@@ -246,7 +250,9 @@ fn a_skin_is_added_with_files_alone() {
         let bytes = std::fs::read(folder.0.join(format!("sprites/{name}.xp"))).unwrap();
         parse_xp(&bytes).unwrap()
     };
-    for (appearance, kind) in &looks {
+    // Nobody has drawn riders of creatures.
+    let is_drawn = |look: &&(Appearance, u16)| mounted(look.0.mount).is_none();
+    for (appearance, kind) in looks.iter().filter(is_drawn) {
         let name = |look: &Appearance| skins.look(look, *kind).unwrap().sheet.name();
         let mine = name(appearance);
         let mut adventurer = appearance.clone();

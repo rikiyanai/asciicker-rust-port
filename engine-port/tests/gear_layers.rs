@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use asciicker_engine::actors::compose::{Canvas, KEY, Piece, THROUGH, filled, lay_over, quarters};
 use asciicker_engine::asset_loader::xp_sprite::{XpCell, XpLayer, XpSprite, parse_xp};
 use asciicker_engine::render::sprite_atlas::{MAGENTA, SheetLayout, SpriteAtlas, merge_layers};
+use asciicker_sim::creatures::mounted;
 use asciicker_sim::skins::{Layers, Part, Picture, Role, Skins};
 
 /// Skin, shirt and trousers of the adventurer. Gear has none of these colors.
@@ -306,10 +307,11 @@ fn gear_over_the_bare_adventurer_gives_his_sheets() {
     let skins = adventurer();
     let mut looks: Vec<_> = skins
         .all_looks()
+        .filter(|(appearance, ..)| mounted(appearance.mount).is_none())
         .filter_map(|(appearance, _, look)| {
             let recipe = look.sheet.recipe();
             let Picture::File(file) = recipe.picture else {
-                panic!("the adventurer is drawn");
+                panic!("the adventurer is drawn, except on creatures");
             };
             let is_whole = recipe.swoosh.is_none();
             is_whole.then_some((appearance.entries.len(), file, look.sheet.layers()))
