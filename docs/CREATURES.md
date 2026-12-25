@@ -15,7 +15,7 @@ have.
 | `ridden` | `pace`: times the speed on foot. `turn`: degrees it turns in a tick at most |
 | `roaming` | The same while nobody rides it |
 | `rider_fights` | Whether its rider can strike and shoot |
-| `lives_on`, `from_start` | The maps, by file name, on which one is there from the beginning, and where, counted from the start |
+| `lives_on`, `from_start` | The maps, by file name, on which one is there from the beginning, and where, counted from the start: the original map and CASTLE ISLAND. The original map is what Y92 calls `game_map_y8`; here a file with that name is another map, ROCKET |
 | `figure` | Its body: lengths in parts of `size`, legs with their place, reach and step, and colors of each part |
 
 A map can also have one anywhere as an item with the number `item`.

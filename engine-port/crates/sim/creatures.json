@@ -8,8 +8,8 @@
         "ridden": {"pace": 1.23, "turn": 9.17},
         "roaming": {"pace": 0.173, "turn": 2.29},
         "rider_fights": false,
-        "lives_on": ["game_map_y8"],
-        "from_start": [-78, 0],
+        "lives_on": ["original_game_map_y8", "castle_island"],
+        "from_start": [-24, 0],
         "figure": {
             "size": 3.2,
             "body": "beetle",
@@ -38,8 +38,8 @@
         "ridden": {"pace": 1.46, "turn": 7.45},
         "roaming": {"pace": 0.231, "turn": 1.72},
         "rider_fights": false,
-        "lives_on": ["game_map_y8"],
-        "from_start": [-62, 0],
+        "lives_on": ["original_game_map_y8", "castle_island"],
+        "from_start": [-40, 0],
         "figure": {
             "size": 2.8,
             "body": "centipede",

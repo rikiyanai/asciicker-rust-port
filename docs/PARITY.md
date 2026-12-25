@@ -70,10 +70,13 @@ What `asciicker-Y9-2` got after the Classic runtime was split off, looked throug
 |---|---|---|
 | `9bd452de6`, `d74d96718` | Bugs that players ride, drawn as lines of characters | `docs/CREATURES.md` |
 | `9bd452de6` | Waterfalls on six cliffs of the original map | `engine-port/src/render/waterfalls.rs` with `waterfalls.json`. Same places, sizes and motion; painted on the cells of this renderer. They appear on every map whose cliffs are at the same places and heights |
-| `cae8d2434`, `9bd452de6`, `d74d96718` | The map `sculpture_garden` | Can be played, but is not in this repository: three of its sculptures are for non-commercial use only, and Y92 keeps the built map out of git, too. Copy `sculpture_garden.a3d`, the folder `sculpture_garden.meshes` and `sculpture_garden.collision_passthrough.v1.json` into `engine-port/assets/a3d`; then it is in the menu. Any map can bring its own meshes and name those that block no way like this |
+| `cae8d2434`, `9bd452de6`, `d74d96718` | The map `sculpture_garden` | SCULPTURE GARDEN in the menu, once `python scripts/import_y92_maps.py CHECKOUT` in `engine-port` has fetched it from a checkout of Y92 in which it was built. It is not in this repository: three of its sculptures are for non-commercial use only, and Y92 keeps it out of git, too. Any map can bring its own meshes like this (`NAME.meshes`) and name those that block no way (`NAME.collision_passthrough.v1.json`) |
+| older | Y92's `game_map_y8`: the original map with an island in the north, a castle, bridges, a lighthouse and two statues | CASTLE ISLAND in the menu, from the same script; not in this repository, because one statue is for non-commercial use only |
 | `9bd452de6` | Classic sprites as PNG files | Nothing to do: they are made from sheets that are here already, some with a file for each layer |
 | `9bd452de6` | Look of enemies, how Gromit follows, dead riders | Already as in the Classic runtime |
 | `9bd452de6` | Sounds as WAV files | Nothing to do: the same samples, unpacked for Godot |
+
+Not taken: the church, the cathedral and the garden that Y92 draws on this map with shapes from `trueff-shallot` (it has only their collision boxes, without colors), the thin streams from the eyes of its statue, and its city and campus maps, of which the Classic runtime has its own versions.
 
 Not taken, because it belongs to the other renderer or to other games: the renderer for WebGPU and everything about its speed, battle royale with bots and storm, races with cars, the boss arena, and the 3D character of the shooter with its dash, crouch and heavy weapons.
 

@@ -1,5 +1,6 @@
 //! Servers in this process, whoever can join them.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use asciicker_sim::a3d::Geometry;
@@ -12,7 +13,7 @@ use asciicker_sim::skins::Skins;
 use asciicker_sim::transport::ServerTransport;
 
 use crate::asset_loader::constants::VISUAL_CELLS;
-use crate::maps::CurrentMap;
+use crate::maps::{CurrentMap, shared_name};
 use crate::terrain::RuntimeTerrain;
 
 /// Time to look around after joining and after each return: 5 seconds. On the Numabe map an enemy
@@ -59,8 +60,9 @@ impl Rules {
             Rng::new(seed()),
         );
         server.protection = PROTECTION;
-        let name = map.path.file_stem().unwrap_or_default().to_string_lossy();
-        server.settle(creatures::of_map(&name));
+        let name = shared_name(&map.path);
+        let name = Path::new(&name).file_stem().unwrap_or_default();
+        server.settle(creatures::of_map(&name.to_string_lossy()));
         server
     }
 }

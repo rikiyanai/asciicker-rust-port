@@ -65,6 +65,12 @@ const KNOWN_MAPS: &[KnownMap] = &[
         items: NEW_ITEMS,
         ..known("ORIGINALGAMEgame_map_y8.a3d", "ORIGINAL MAP")
     },
+    KnownMap {
+        // The original map and more, see `scripts/import_y92_maps.py`.
+        start: Some([0.0, 15.0]),
+        items: NEW_ITEMS,
+        ..known("castle_island.a3d", "CASTLE ISLAND")
+    },
     known("game_map_y8.a3d", "ROCKET"),
     KnownMap {
         start: CAMPUS_START,
@@ -81,6 +87,7 @@ const KNOWN_MAPS: &[KnownMap] = &[
     known("big_map.a3d", "BIG MAP"),
     known("game_map_y8_s3_local.a3d", "SPHERE"),
     known("numabe_town/output.a3d", "NUMABE TOWN"),
+    known("sculpture_garden.a3d", "SCULPTURE GARDEN"),
 ];
 
 /// Half of the width that a pile covers.

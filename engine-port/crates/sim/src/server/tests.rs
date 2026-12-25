@@ -1152,7 +1152,7 @@ fn creatures_live_only_where_they_are_settled() {
 
     assert!(crate::creatures::of_map("sandbox_20x20").is_empty());
     let (mut server, connector) = start(config(), map());
-    server.settle(crate::creatures::of_map("game_map_y8"));
+    server.settle(crate::creatures::of_map("original_game_map_y8"));
     let places = |server: &Server| -> Vec<_> {
         let tame = server.npcs.iter().filter(|npc| npc.roaming.is_some());
         tame.map(|npc| npc.body.pos()).collect()
