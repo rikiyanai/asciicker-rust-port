@@ -31,8 +31,6 @@ pub struct Structure {
     pub drawing: Option<Drawing>,
     /// A sheet that is drawn for approval. The game does not use it.
     pub proposed_sheet: Option<String>,
-    /// Nobody has approved it yet.
-    pub is_candidate: bool,
 }
 
 impl Structure {
@@ -91,8 +89,6 @@ struct Entry {
     reach: Option<f32>,
     durability: Option<u16>,
     drawing: Option<Drawing>,
-    #[serde(default)]
-    is_candidate: bool,
 }
 
 impl Entry {
@@ -136,7 +132,6 @@ impl Entry {
             },
             drawing: self.drawing,
             proposed_sheet: self.proposed_sheet,
-            is_candidate: self.is_candidate,
         }
     }
 }
@@ -186,11 +181,11 @@ mod tests {
     }
 
     #[test]
-    fn structures_of_cpp_come_first_and_are_approved() {
+    fn structures_of_cpp_come_first() {
         let originals = ["legacy_yy_block", "tall_yy_block"];
         for (structure, slug) in STRUCTURES.iter().zip(originals) {
             assert_eq!(structure.item.slug, slug);
-            assert!(structure.drawing.is_none() && !structure.is_candidate);
+            assert!(structure.drawing.is_none());
         }
         assert!(STRUCTURES[2..].iter().all(|s| s.drawing.is_some()));
     }

@@ -63,7 +63,7 @@ pub fn run(options: &LaunchOptions) -> Result<(), String> {
         &loaded.terrain,
     );
     let mut server = rules.serve(&loaded.map, Arc::new(surroundings), Box::new(transport));
-    server.break_blocks = options.break_blocks;
+    server.break_blocks = !options.keep_blocks;
     println!("{} on {address}", loaded.map.path.display());
 
     let is_ending = Arc::new(AtomicBool::new(false));

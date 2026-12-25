@@ -6,9 +6,9 @@ use super::items::WorldItem;
 use super::npc::is_target;
 use super::player::{Body, Phase};
 use super::{Server, WATER, distance_squared, is_level_with};
-use crate::catalog::Item;
+use crate::catalog::{self, Item};
 use crate::creatures;
-use crate::movement::HEIGHT_SCALE;
+use crate::movement::{Block, HEIGHT_SCALE, Mount, Surroundings, first_obstacle, height};
 use crate::protocol::{Damage, MAX_PLAYERS, NOBODY, NPC_ID_BASE, ServerMessage, Swing};
 
 const RANGE: f32 = 3.0;
@@ -21,7 +21,8 @@ const DAMAGE: i16 = 15;
 const DAMAGE_SPREAD: i32 = 16;
 const KNOCKBACK: f32 = 15.0;
 
-/// Bolts are shown flying at this height above the feet.
+/// Bolts are shown flying at this height above the feet, and there a wall has to be to stop them
+/// or a sword.
 const BOLT_HEIGHT: f32 = 4.0 * HEIGHT_SCALE;
 const BOLT_TICKS: std::ops::RangeInclusive<u32> = 2..=18;
 
@@ -59,10 +60,35 @@ pub fn range(weapon: Weapon, to_npc: bool) -> f32 {
     }
 }
 
-/// Whether a swing from `from` hits the character `target` at `pos`.
-pub fn is_in_reach(weapon: Weapon, from: [f32; 3], target: u16, pos: [f32; 3]) -> bool {
+/// Whether a swing from `from` hits the character `target` at `pos`: near enough and not behind a
+/// wall. `blocks` are all placed ones.
+pub fn is_in_reach(
+    map: &dyn Surroundings,
+    blocks: impl Iterator<Item = Block>,
+    weapon: Weapon,
+    from: [f32; 3],
+    target: u16,
+    pos: [f32; 3],
+) -> bool {
     let range = range(weapon, target >= NPC_ID_BASE);
-    is_level_with(pos, from, REACH_UP) && distance_squared(pos, from) <= range * range
+    is_level_with(pos, from, REACH_UP)
+        && distance_squared(pos, from) <= range * range
+        && wall_between(map, blocks, from, pos).is_none()
+}
+
+/// The part of the way of a weapon from one character to another after which something stops it,
+/// if anything does. In C++ weapons go through everything.
+pub(super) fn wall_between(
+    map: &dyn Surroundings,
+    blocks: impl Iterator<Item = Block>,
+    from: [f32; 3],
+    to: [f32; 3],
+) -> Option<f32> {
+    if map.has_faults_of_cpp() {
+        return None;
+    }
+    let raise = |[x, y, z]: [f32; 3]| [x, y, z + BOLT_HEIGHT];
+    first_obstacle(map, blocks, raise(from), raise(to))
 }
 
 impl Server {
@@ -117,7 +143,10 @@ impl Server {
             None => {
                 let (sin, cos) = ((facing - 90.0) * std::f32::consts::PI / 180.0).sin_cos();
                 let range = range(order.weapon, false);
-                [from[0] + cos * range, from[1] + sin * range, from[2]]
+                let end = [from[0] + cos * range, from[1] + sin * range, from[2]];
+                let part = wall_between(&*self.surroundings, self.standing_blocks(), from, end);
+                let part = part.unwrap_or(1.0);
+                [0, 1, 2].map(|i| from[i] + (end[i] - from[i]) * part)
             }
         };
         let units_per_tick = order.weapon.map_or(0.0, |w| w.projectile_units_per_tick);
@@ -133,10 +162,14 @@ impl Server {
             target_pos: raise(aim),
         };
         self.events.push(&ServerMessage::Swing(swing), None);
+        // What hits somebody does not hit a wall as well, except in C++. So nobody wears down
+        // their own house while they defend it.
+        let is_miss = hits.is_empty() || self.surroundings.has_faults_of_cpp();
         if self.break_blocks
+            && is_miss
             && let Some(index) = self.block_in_reach(order.weapon, from, facing)
         {
-            self.hit_block(index);
+            self.hit_block(index, from);
         }
 
         for hit in hits {
@@ -156,11 +189,22 @@ impl Server {
         }
     }
 
-    /// The index of the nearest placed block ahead that the weapon can break.
+    /// The index of the nearest placed block ahead that the weapon can break. Of a stack that is
+    /// the highest within reach, so that nothing is left in the air.
     fn block_in_reach(&self, weapon: Weapon, from: [f32; 3], facing: f32) -> Option<usize> {
         let power = weapon?.break_power;
         // As for the place of blocks, C++ takes 0 degrees for east here.
         let (sin, cos) = (facing - 90.0).to_radians().sin_cos();
+        let is_cpp = self.surroundings.has_faults_of_cpp();
+        let is_level = |item: &WorldItem, block: &catalog::Block| {
+            if is_cpp {
+                return is_level_with(item.pos, from, REACH_UP);
+            }
+            // Up to a sword's length above the head, but not what one stands on.
+            let (bottom, top) = (item.pos[2], item.pos[2] + block.height);
+            let highest = from[2] + height(Mount::None) + RANGE * HEIGHT_SCALE;
+            bottom < highest && top > from[2] + REACH_UP
+        };
         let distance = |item: &WorldItem| {
             let block = item.kind.block.as_ref().filter(|_| item.is_placed)?;
             let reach = range(weapon, false) + block.half_width;
@@ -168,22 +212,23 @@ impl Server {
             let distance = squared.sqrt();
             let ahead = (item.pos[0] - from[0]) * cos + (item.pos[1] - from[1]) * sin;
             let is_hit = (1..=power).contains(&item.kind.break_power)
-                && is_level_with(item.pos, from, REACH_UP)
+                && is_level(item, block)
                 && squared <= reach * reach
                 && (distance <= 0.01 || ahead / distance >= 0.25);
             is_hit.then_some(squared)
         };
         let blocks = self.items.iter().enumerate();
         blocks
-            .filter_map(|(index, item)| Some((index, distance(item)?)))
-            .min_by(|(_, a), (_, b)| a.total_cmp(b))
-            .map(|(index, _)| index)
+            .filter_map(|(index, item)| Some((index, distance(item)?, item.pos[2])))
+            .min_by(|(_, a, low), (_, b, high)| a.total_cmp(b).then(high.total_cmp(low)))
+            .map(|(index, ..)| index)
     }
 
     fn hits(&self, order: &SwingOrder, from: [f32; 3]) -> Vec<Hit> {
         let hit = |target: u16| {
             let pos = self.target(target)?.pos();
-            is_in_reach(order.weapon, from, target, pos).then(|| Hit {
+            let (map, blocks) = (&*self.surroundings, self.standing_blocks());
+            is_in_reach(map, blocks, order.weapon, from, target, pos).then(|| Hit {
                 target,
                 pos,
                 distance_squared: distance_squared(pos, from),

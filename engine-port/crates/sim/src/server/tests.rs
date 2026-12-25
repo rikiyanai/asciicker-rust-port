@@ -532,14 +532,17 @@ fn weapons_break_blocks_if_the_server_wants_it() {
         };
         assert!(swing(&mut server).is_empty(), "blocks are safe at first");
         server.break_blocks = true;
-        let kinds: Vec<u8> = (0..4)
-            .flat_map(|_| swing(&mut server))
-            .map(|change| change.kind)
-            .collect();
-        let (damaged, removed) = (item_change::PLACE, item_change::REMOVE);
-        assert_eq!(kinds, [damaged, damaged, removed], "{block}");
-        assert!(server.items.iter().all(|item| item.id != 1));
-        assert!(server.blocks.iter().flatten().next().is_none());
+        let changes: Vec<_> = (0..4).flat_map(|_| swing(&mut server)).collect();
+        let kinds: Vec<u8> = changes.iter().map(|change| change.kind).collect();
+        let (damaged, dropped) = (item_change::PLACE, item_change::DROP);
+        assert_eq!(kinds, [damaged, damaged, dropped], "{block}");
+        // It lies at the feet and can be placed again.
+        assert_eq!(changes[2].pos, server.player(0).unwrap().body.pos());
+        assert!(server.standing_blocks().next().is_none());
+        client.act(item_action::PICKUP, 1);
+        server.tick();
+        watcher.item_changes();
+        place(&mut server, [&mut client, &mut watcher], 1).expect("it is placed again");
     }
 }
 
@@ -563,10 +566,10 @@ fn weapons_break_only_the_nearest_block_ahead() {
         });
         server.tick();
         let hit: Vec<u16> = watcher.item_changes().iter().map(|c| c.item_id).collect();
-        // The upper block is too high.
+        // The upper block, so that it does not hang in the air afterwards.
         assert_eq!(
             hit,
-            if is_hit { vec![1] } else { vec![] },
+            if is_hit { vec![2] } else { vec![] },
             "{facing} {weapon}"
         );
     }
@@ -606,6 +609,140 @@ fn with_npc(is_enemy: bool, offset: [f32; 2], blocks: &[(u16, [f32; 3], u8)]) ->
         })
         .collect();
     (server, client)
+}
+
+/// Whether an enemy who is kept at `offset` hurts a player who is kept at `START` within 5 seconds,
+/// or the player the enemy.
+fn hurts_across(
+    attacker_is_enemy: bool,
+    weapon: u16,
+    offset: [f32; 2],
+    blocks: &[(u16, [f32; 3], u8)],
+) -> bool {
+    let (mut server, mut client) = with_npc(true, offset, blocks);
+    let item = catalog::item(weapon).unwrap();
+    let place = [START[0] + offset[0], START[1] + offset[1], START[2]];
+    let mut is_hurt = false;
+    for tick in 0..150 {
+        if attacker_is_enemy {
+            server.npcs[0].body.look.wear(Entry::worn(item));
+        } else {
+            server.npcs[0].body.look.entries.clear();
+            let player = &mut server.player_mut(0).unwrap().body;
+            player.look.wear(Entry::worn(item));
+            if tick % 30 == 0 {
+                server.player_mut(0).unwrap().last_swing_at = None;
+                client.send(ClientMessage::Swing {
+                    target: 0,
+                    debug: false,
+                });
+            }
+        }
+        server.npcs[0].body.teleport(place);
+        let player = &mut server.player_mut(0).unwrap().body;
+        player.teleport(START);
+        player.hp = player::MAX_HP;
+        server.npcs[0].body.hp = 50;
+        server.tick();
+        let victim = if attacker_is_enemy { 0 } else { NPC_ID_BASE };
+        is_hurt |= client.messages().iter().any(
+            |message| matches!(message, ServerMessage::Damage(damage) if damage.target == victim),
+        );
+    }
+    is_hurt
+}
+
+#[test]
+fn walls_stop_swords_and_bolts() {
+    let wall = |slug, x, turn| (id(slug), [x, 0.0, 0.0], turn);
+    for attacker_is_enemy in [true, false] {
+        for (weapon, offset, blocks, is_hurt) in [
+            (item_id::CROSSBOW, [8.0, 0.0], vec![], true),
+            (
+                item_id::CROSSBOW,
+                [8.0, 0.0],
+                vec![wall("yy_wall", 4.0, 1)],
+                false,
+            ),
+            (
+                item_id::CROSSBOW,
+                [8.0, 0.0],
+                vec![wall("yy_pillar", 4.0, 0)],
+                false,
+            ),
+            // Through the opening, over a low block and past the end of a wall.
+            (
+                item_id::CROSSBOW,
+                [8.0, 0.0],
+                vec![wall("yy_doorway", 4.0, 1)],
+                true,
+            ),
+            (
+                item_id::CROSSBOW,
+                [10.0, 0.0],
+                vec![wall("tall_yy_block", 5.0, 0)],
+                true,
+            ),
+            (
+                item_id::CROSSBOW,
+                [0.0, 8.0],
+                vec![wall("yy_wall", 4.0, 1)],
+                true,
+            ),
+            // As close as nobody can come with a wall in between, so that only the rule counts.
+            (item_id::SWORD, [2.4, 0.0], vec![], true),
+            (
+                item_id::SWORD,
+                [2.4, 0.0],
+                vec![wall("yy_wall", 1.2, 1)],
+                false,
+            ),
+        ] {
+            assert_eq!(
+                hurts_across(attacker_is_enemy, weapon, offset, &blocks),
+                is_hurt,
+                "enemy attacks: {attacker_is_enemy}, {weapon} over {offset:?}, {blocks:?}"
+            );
+        }
+    }
+}
+
+/// With a crossbow it would be near enough to shoot from the other side.
+#[test]
+fn an_archer_behind_a_wall_comes_around_it() {
+    let wall = [(id("yy_wall"), [4.0, 0.0, 0.0], 1)];
+    let (mut server, _client) = with_npc(true, [8.0, 0.0], &wall);
+    let crossbow = Entry::worn(catalog::item(item_id::CROSSBOW).unwrap());
+    server.npcs[0].body.look.wear(crossbow);
+    let is_hurt = (0..600).any(|_| {
+        server.tick();
+        let player = &mut server.player_mut(0).unwrap().body;
+        player.teleport(START);
+        player.hp < player::MAX_HP
+    });
+    assert!(is_hurt, "{:?}", server.npcs[0].body.pos());
+}
+
+/// Whoever defends a house does not wear it down.
+#[test]
+fn a_swing_that_hits_somebody_breaks_no_block() {
+    use item_id::*;
+    let (mut server, mut client, mut watcher) = start_with_items(&[BLOCK, SWORD], 90.0);
+    server.break_blocks = true;
+    place(&mut server, [&mut client, &mut watcher], 1).expect("the block is placed");
+    let mut hits_block = |server: &mut Server, other: [f32; 3]| {
+        server.player_mut(1).unwrap().body.teleport(other);
+        server.player_mut(0).unwrap().last_swing_at = None;
+        client.send(ClientMessage::Swing {
+            target: 0,
+            debug: false,
+        });
+        server.tick();
+        !watcher.item_changes().is_empty()
+    };
+    let [x, y, z] = START;
+    assert!(!hits_block(&mut server, [x, y + 2.0, z]));
+    assert!(hits_block(&mut server, [x, y + 50.0, z]));
 }
 
 /// Runs until the NPC stops for a second, or for half a minute, with the player at `goal`. Returns

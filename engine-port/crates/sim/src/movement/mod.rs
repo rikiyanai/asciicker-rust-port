@@ -6,6 +6,7 @@
 mod actor;
 mod facing;
 mod ground;
+mod obstacle;
 mod soup;
 pub mod spherical;
 mod step;
@@ -15,6 +16,7 @@ pub mod testing;
 pub use actor::Actor;
 pub use facing::{facing_towards, local_force};
 pub use ground::{item_height, material_below, standing_height};
+pub use obstacle::first_obstacle;
 pub use soup::{Area, Face, Soup, TerrainPatch};
 pub use step::{MAX_STEP_UP, step};
 
@@ -214,7 +216,8 @@ pub trait Surroundings: Send + Sync {
     fn ground_below(&self, x: f64, y: f64) -> Option<f32>;
 
     /// Whether steps onto something low throw characters up, some who push get stuck and some fall
-    /// below the ground, as in C++. Only for comparisons with recordings.
+    /// below the ground, and whether weapons go through walls, as in C++. Only for comparisons with
+    /// recordings.
     fn has_faults_of_cpp(&self) -> bool {
         false
     }

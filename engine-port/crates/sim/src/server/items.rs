@@ -537,12 +537,17 @@ impl Server {
         }
     }
 
-    /// Wears a placed block down by a hit. It is gone after the last one.
-    pub(super) fn hit_block(&mut self, index: usize) {
+    /// Wears a placed block down by a hit. After the last one it lies at the feet of who broke it,
+    /// for the next time. In C++ it is gone.
+    pub(super) fn hit_block(&mut self, index: usize, feet: [f32; 3]) {
         let item = self.items[index].clone();
         if item.durability > 1 {
             self.items[index].durability -= 1;
             self.announce(&item, item_change::PLACE);
+        } else if !self.surroundings.has_faults_of_cpp() {
+            if self.change(index, item.in_world(feet), item_change::DROP) {
+                self.remove_block(item.id);
+            }
         } else if self.announce(&item, item_change::REMOVE) {
             self.items.remove(index);
             self.remove_block(item.id);

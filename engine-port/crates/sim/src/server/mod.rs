@@ -98,7 +98,8 @@ pub struct Server {
     next_decal_id: u32,
     last_item_event: u32,
     snapshot_seq: u16,
-    /// Weapons break placed blocks (C++ `ASCIICKER_DEBUG_BLOCK_BREAK`).
+    /// Weapons break placed blocks (C++ `ASCIICKER_DEBUG_BLOCK_BREAK`). Off as in C++; the game
+    /// switches it on.
     pub break_blocks: bool,
     /// For so many ticks after joining and after each return nobody can hurt a player, and enemies
     /// do not come. It ends when the player attacks. 0 as in C++.
@@ -399,6 +400,11 @@ impl Server {
             .enumerate()
             .filter_map(|(slot, player)| Some((slot as u16, player.as_deref()?)))
             .filter(|(_, player)| player.is_in_world())
+    }
+
+    /// All placed blocks.
+    fn standing_blocks(&self) -> impl Iterator<Item = Block> {
+        self.blocks.iter().flatten().copied()
     }
 
     /// Raw height of the ground. Beside the map there is water.

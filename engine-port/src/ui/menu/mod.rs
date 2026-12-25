@@ -418,7 +418,7 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
         Command::Mute => settings.mute = !settings.mute,
         Command::AutoAttack => settings.auto_attack = !settings.auto_attack,
         Command::AutoPickup => settings.auto_pickup = !settings.auto_pickup,
-        Command::BreakBlocks => settings.break_blocks = !settings.break_blocks,
+        Command::BreakBlocks => settings.breakable_blocks = !settings.breakable_blocks,
         Command::GamepadScreen => {
             entries.ui.menu = false;
             entries.ui.gamepad_screen = true;

@@ -526,7 +526,11 @@ impl Server {
         // From the last tread of steps they would only hit the air above the player.
         let is_too_high = is_on_block(&self.blocks, pos) && !is_level_with(goal, pos, REACH_UP);
         let nearest = if is_too_high { 0.1 } else { range * APPROACH };
-        if distance > nearest && distance < SIGHT {
+        // Behind a wall they go on until they see the player.
+        let blocks = self.blocks.iter().flatten().copied();
+        let is_covered = distance <= nearest
+            && super::combat::wall_between(&*self.surroundings, blocks, pos, goal).is_some();
+        if (distance > nearest || is_covered) && distance < SIGHT {
             npc.walk_towards([dx, dy], distance, &self.blocks);
             return;
         }

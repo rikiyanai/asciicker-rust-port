@@ -269,7 +269,7 @@ fn update(
     };
     if let Some(server) = &mut running.server {
         let server = server.get();
-        server.break_blocks = settings.break_blocks || options.break_blocks;
+        server.break_blocks = settings.breakable_blocks && !options.keep_blocks;
         server.update(time.delta());
     }
     running.client.update(time.elapsed().as_micros() as u64);

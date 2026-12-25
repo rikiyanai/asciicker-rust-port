@@ -54,8 +54,8 @@ The bindings are those of the Classic CP437 runtime, except that `R` attacks ins
 - Upper corners: inventory and menu.
 - While a weapon is equipped, it swings by itself at anybody in reach, and items in reach are
   picked up by themselves, except blocks. Both can be turned off in the menu.
-- A sword breaks placed blocks if "BREAK BLOCKS" is on in the menu, which counts for games on this
-  computer. Servers have the option `--break-blocks`.
+- A sword breaks the placed block ahead with the third hit; it then lies at your feet. "BREAK BLOCKS"
+  in the menu turns this off for games on this computer, and servers have the option `--keep-blocks`.
 
 ### Gamepad
 

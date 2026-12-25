@@ -15,7 +15,7 @@ use asciicker_sim::server::blocks;
 use bevy::prelude::*;
 
 use super::Game;
-use super::control::held_block;
+use super::control::{held_block, placed_blocks};
 use crate::actors::items::{HeldPreview, WorldItem, WorldItems};
 use crate::actors::shots::{Decal, Decals, Shots};
 use crate::actors::{Actor, GameTick, LocalPlayer, Sample, sheets};
@@ -314,11 +314,7 @@ fn place_for_held_block(
     let me = client.me()?;
     let (item, block) = held_block(client)?;
     let world = client.world();
-    let blocks: Vec<_> = world
-        .items()
-        .filter(|item| item.owner == NOBODY)
-        .filter_map(blocks::told)
-        .collect();
+    let blocks: Vec<_> = placed_blocks(client).collect();
     let mount = |actor: &client::Actor| Mount::from_wire(actor.state.mount);
     let (feet, facing) = (me.state.pos, me.state.dir);
     let mut pos = blocks::target_position(surroundings, &blocks, block, feet, facing, mount(me));

@@ -3,8 +3,9 @@
 use asciicker_sim::catalog::{self, slot};
 use asciicker_sim::client::{ClientSession, Control};
 use asciicker_sim::creatures;
-use asciicker_sim::protocol::{ItemChange, item_state, mount, snapshot_state};
-use asciicker_sim::server::{PICKUP_RADIUS, is_in_reach};
+use asciicker_sim::movement::Block;
+use asciicker_sim::protocol::{ItemChange, NOBODY, item_state, mount, snapshot_state};
+use asciicker_sim::server::{PICKUP_RADIUS, blocks, is_in_reach};
 use bevy::prelude::*;
 
 use super::Game;
@@ -102,6 +103,14 @@ fn is_block(client: &ClientSession, item_id: u16) -> bool {
         .is_some_and(|kind| kind.block.is_some())
 }
 
+/// All blocks that stand somewhere.
+pub(super) fn placed_blocks(client: &ClientSession) -> impl Iterator<Item = Block> {
+    let items = client.world().items();
+    items
+        .filter(|item| item.owner == NOBODY)
+        .filter_map(blocks::told)
+}
+
 /// The block in the hand of the player.
 pub(super) fn held_block(client: &ClientSession) -> Option<(&ItemChange, &'static catalog::Block)> {
     client
@@ -147,12 +156,16 @@ pub(super) fn describe_situation(
         let mut worn = client.owned_items();
         let weapon = worn.find(|item| item.equip_slot == slot::WEAPON);
         let swung = weapon.and_then(|item| catalog::item(item.definition));
+        let surroundings = game.surroundings();
         let target_in_reach = client.world().actors().any(|actor| {
             let state = &actor.state;
             actor.id != me.id
                 && !client.world().is_tame(actor.id)
                 && state.state_flags & snapshot_state::ALIVE != 0
-                && is_in_reach(swung, me.state.pos, actor.id, state.pos)
+                && surroundings.is_some_and(|map| {
+                    let blocks = placed_blocks(client);
+                    is_in_reach(map, blocks, swung, me.state.pos, actor.id, state.pos)
+                })
         });
         *situation = Situation {
             weapon: weapon.map(|item| item.item_id),

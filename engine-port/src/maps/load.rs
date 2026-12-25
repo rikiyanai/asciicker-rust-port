@@ -198,7 +198,6 @@ pub fn load_without_shadows(
         items.extend(known.items(&terrain));
         let kinds = catalog::STRUCTURES
             .iter()
-            .filter(|structure| choice.has_candidates || !structure.is_candidate)
             .map(|structure| structure.item.id);
         let around = known::Surroundings {
             start: start.pos,
@@ -465,14 +464,14 @@ mod tests {
         assert!(ground > map.water as f64);
         assert!((map.start.pos[2] as f64 - ground).abs() < 0.01, "not on it");
         let count = |id| map.data.items.iter().filter(|i| i.definition == id).count();
-        for id in [402, 409, 410, 411, 412, 413, 417, 420, 421, 422, 423] {
+        for id in [402, 409, 410, 411, 412, 413, 417]
+            .into_iter()
+            .chain(420..=426)
+        {
             assert!(count(id) > 0, "no item {id}");
         }
-        for structure in catalog::STRUCTURES.iter().filter(|s| s.is_candidate) {
-            assert_eq!(count(structure.item.id), 0, "{}", structure.item.slug);
-        }
         for item in &map.data.items {
-            if matches!(item.definition, 412 | 413 | 420..=423) {
+            if matches!(item.definition, 412 | 413 | 420..=426) {
                 assert!((height(item.pos) - item.pos[2] as f64).abs() < 0.01);
                 assert!(item.pos[2] > map.water, "{item:?} is in the water");
             }
@@ -536,7 +535,6 @@ mod tests {
                 scope.spawn(move || {
                     let loaded = load_choice(MapChoice {
                         map: map.map.clone(),
-                        has_candidates: true,
                         ..Default::default()
                     });
                     let start = loaded.map.start.pos;

@@ -646,7 +646,7 @@ fn approach(player: &mut Player, place: [f32; 2], distance: f32) {
 }
 
 #[test]
-fn steps_rise_ahead_of_the_player_and_break_if_that_is_chosen() {
+fn steps_rise_ahead_of_the_player_and_break_unless_that_is_off() {
     let map = meadow(
         vec![item(STEPS, 0.0, 10.0), item(SWORD, 0.0, 2.0)],
         Vec::new(),
@@ -675,13 +675,18 @@ fn steps_rise_ahead_of_the_player_and_break_if_that_is_chosen() {
     assert_eq!(player.get::<PlacedMeshes>().0, shown);
 
     player.face([steps.pos[0], steps.pos[1]]);
-    let is_broken = |player: &Player| player.get::<WorldItems>().0.is_empty();
+    let is_broken = |player: &Player| !player.get::<WorldItems>().0[0].is_placed;
     let swing = |player: &mut Player| {
         press_r(player);
         player.play(16);
         // The server measures the time between two swings with its own clock.
         std::thread::sleep(Duration::from_millis(450));
     };
+    player
+        .0
+        .world_mut()
+        .resource_mut::<Settings>()
+        .breakable_blocks = false;
     (0..4).for_each(|_| swing(&mut player));
     assert!(!is_broken(&player));
 
@@ -702,10 +707,20 @@ fn steps_rise_ahead_of_the_player_and_break_if_that_is_chosen() {
     assert!((player.pos()[2] - GROUND).abs() < 1.0);
 
     approach(&mut player, [x, y], 6.5);
-    player.0.world_mut().resource_mut::<Settings>().break_blocks = true;
+    assert!(Settings::default().breakable_blocks);
+    player
+        .0
+        .world_mut()
+        .resource_mut::<Settings>()
+        .breakable_blocks = true;
     (0..3).for_each(|_| swing(&mut player));
     assert!(is_broken(&player));
     assert!(player.get::<PlacedMeshes>().0.is_empty());
+    // They lie at the feet, to be placed again.
+    let lies = player.get::<WorldItems>().0[0].pos;
+    assert!(player.distance([lies[0], lies[1]]) < 1.0);
+    hold_the_block(&mut player, (KeyCode::KeyP, "p"));
+    assert!(player.get::<HeldPreview>().0.is_some());
 }
 
 #[test]

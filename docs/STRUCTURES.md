@@ -16,11 +16,10 @@ further file.
 | `boxes` | Lowest and highest corner of each part, counted from the middle of the bottom. **These boxes are what is in the way and what is drawn.** They must not overlap |
 | `is_directed` | It turns in quarters with the player who places it. Unturned is for a player who looks south (-y) |
 | `is_deck`, `reach` | See "Placing" |
-| `durability` | Hits of a sword that it takes, 3 if nothing is said. Only matters with "BREAK BLOCKS" |
+| `durability` | Hits of a sword that it takes, 3 if nothing is said. After the last one it lies at the feet of who broke it |
 | `drawing` | Stone or wood, and which sides the mesh shows darker |
 | `proposed_sheet` | A sheet that the tool draws for approval and the game does not use yet. To use it, call the field `sheet` |
 | `looks_like` | Shares sheet and mesh with another one |
-| `is_candidate` | Nobody has approved it yet. It only lies on maps if the game is started with `--new-structures` |
 
 To add one: write the entry, run `cargo run -p asciicker-assetgen --bin structures` in `engine-port`, commit the entry
 with the two files (`git add -f` for the mesh, `*.akm` is ignored). Tests fail if boxes overlap or stick out, if a
@@ -76,6 +75,20 @@ server moves everybody; they play on (tried with 422 and 423). Ids from 424 on a
 - Enemies and Gromit do not jump. They walk up steps, along walls to the nearest corner and through doorways ahead of
   them. They do not plan a way: see "Open".
 
+## What stops weapons
+
+Whatever is in the way between two characters 64 above their feet, at the height of the chest: walls, pillars, the
+posts of doorways, stacks. The same boxes count as for walking, and those of the map as well. A flat or a tall block, steps
+and the opening of a doorway let everything through (`walls_stop_swords_and_bolts`). A bolt ends where it hits.
+
+Enemies who are near enough to attack but behind something walk on until they see the player.
+
+## Breaking
+
+A swing that hits nobody hits the nearest structure ahead, of a stack the highest one, from the feet up to a sword's
+length above the head (134): a slab on a pillar breaks from the ground. What somebody stands on does not break below them.
+The crossbow breaks nothing. The third hit makes it an item again, at the feet of who broke it.
+
 ## What exists
 
 | Id | | Boxes (width x depth, from height to height) | State |
@@ -84,12 +97,12 @@ server moves everybody; they play on (tried with 422 and 423). Ids from 424 on a
 | 421 | tall block | 8 x 8, 0-40 | C++ |
 | 422 | steps | four treads of 8 x 2: 0-10, 0-20, 0-30, 0-40 | in the game |
 | 423 | pillar | shaft 2 x 2, 0-112; top 4 x 4, 112-128 | in the game |
-| 424 | wall | 8 x 2, 0-128 | candidate |
-| 425 | doorway | posts 0.8 x 2, 0-112, 6.4 apart, which leaves riders 1.2 on each side; beam 8 x 2, 112-128 | candidate |
-| 426 | slab | 8 x 8, 0-16, a deck with a reach of 160 | candidate |
+| 424 | wall | 8 x 2, 0-128 | in the game |
+| 425 | doorway | posts 0.8 x 2, 0-112, 6.4 apart, which leaves riders 1.2 on each side; beam 8 x 2, 112-128 | in the game |
+| 426 | slab | 8 x 8, 0-16, a deck with a reach of 160 | in the game |
 
 With the first four players build stairs, towers and solid heaps. They cannot enclose a room without filling it, and
-cannot put anything on a pillar from the ground. The three candidates close that:
+cannot put anything on a pillar from the ground. The other three close that:
 
 - **House**: 4 pillars 12 apart, 3 walls, 1 doorway and 4 slabs. All twelve are placed from the ground, outside
   (`a_house_is_built_from_the_ground_and_taken_back`).
@@ -102,7 +115,7 @@ cannot put anything on a pillar from the ground. The three candidates close that
 |---|---|---|---|
 | 1 | half wall | 8 x 2, 0-40 | Edge of bridges and roofs, cover on a rampart. Enemies stay behind it, players jump over it. The cheapest of all |
 | 2 | roof | four treads of 8 x 2: 0-16, 10-26, 20-36, 30-46, directed, a deck with a reach of 160 | Two of them back to back make a gable over a house. Hollow below, unlike steps, and can be walked on |
-| 3 | wall with a window | 8 x 2, 0-56; posts 1.6 x 2, 56-112; beam 8 x 2, 112-128 | Looks. It only becomes useful if walls stop arrows |
+| 3 | wall with a window | 8 x 2, 0-56; posts 1.6 x 2, 56-112; beam 8 x 2, 112-128 | To shoot out of a house that otherwise stops arrows |
 | 4 | long beam | 6 x 16, 0-16, a deck | A bridge with half of the pillars. It has to rest with its ends on two pillars, which is a new rule for placing, so it comes last |
 
 Riders need no gate of their own, because the doorway lets them through.
@@ -121,8 +134,6 @@ A fence would be a half wall with holes: the same to walk against, more boxes. B
 
 ## Open
 
-- Walls stop bodies, not weapons: swords and arrows hit through them, as in C++. A house protects from being surrounded,
-  not from being shot. To change this is a rule of its own, which recordings of C++ do not have.
 - Enemies do not look for a door. Those in front of it come in, also from an angle; those on the other sides of a house
   stay outside at the wall (`an_enemy_comes_in_through_the_door_only`). Finding the way needs a search over the placed
   boxes. C++ has nothing of the kind.
