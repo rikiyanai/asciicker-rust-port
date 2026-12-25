@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetches the maps that only the Y92 repository has, from a checkout of it.
 
-    python scripts/import_y92_maps.py ../../asciicker-Y9-2 [--revision REVISION] [--shallot CHECKOUT]
+    python scripts/import_y92_maps.py ../../asciicker-Y9-2 [--revision R] [--shallot CHECKOUT]
 
 - CASTLE ISLAND: the original map with an island in the north. Y92 keeps the castle, its bridge,
   the lighthouse and two statues beside the map; here they become meshes of the map. So do the
@@ -40,8 +40,9 @@ def srgb(*linear: float) -> tuple:
 
 # How Y92 and trueff-shallot paint them.
 COLORS = {
-    # product_material_table and TFF_BOULDER of Y92.
+    # Material 203 in the light, in assets/terrain/*.published_matlib.bin of trueff-shallot.
     "stone": (204, 189, 168),
+    # boulder_rock and boulder_moss in DebugPaletteField.gd of Y92.
     "rock": (158, 158, 143),
     "moss": (117, 120, 56),
     # true_ff_surface_paint.glslinc of Y92: fixtures, and what lies in the place of leaves.
@@ -62,8 +63,8 @@ COLORS = {
 }
 IN_STATUES = ("mary", "pieta", "hand", "laocoon", "nike")
 MATERIALS = {210: COLORS["rock"], 211: COLORS["moss"]}
-# Wood, leaves in the light, in between and in the shadow, moss and flowers: _tree_paint in
-# WebAsciiProductBackend.gd and true_ff_surface_paint.glslinc.
+# Wood, leaves in the light, in between and in the shadow, moss: _tree_paint in
+# WebAsciiProductBackend.gd of Y92. Flowers: true_ff_surface_paint.glslinc.
 TREE = {
     240: (36, 29, 19),
     241: (46, 77, 36),
@@ -200,7 +201,8 @@ def boxes(parts: list) -> bytes:
             x, z, y = [(high if i >> axis & 1 else low)[axis] for axis in range(3)]
             points.append(((x, y, z), color))
         # Bits of a corner: x, height, y.
-        for a, b, c, d in ((0, 1, 5, 4), (2, 6, 7, 3), (0, 2, 3, 1), (4, 5, 7, 6), (0, 4, 6, 2), (1, 3, 7, 5)):
+        sides = (0, 1, 5, 4), (2, 6, 7, 3), (0, 2, 3, 1), (4, 5, 7, 6), (0, 4, 6, 2), (1, 3, 7, 5)
+        for a, b, c, d in sides:
             faces += [[first + a, first + b, first + c], [first + a, first + c, first + d]]
     return akm(points, outside_out(points, faces))
 
