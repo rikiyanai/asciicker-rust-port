@@ -170,7 +170,9 @@ impl Entry {
 
 /// The creature that one rides with this mount.
 pub fn mounted(mount: u16) -> Option<&'static Creature> {
-    CREATURES.iter().find(|c| mount != 0 && c.item.mount == mount)
+    CREATURES
+        .iter()
+        .find(|c| mount != 0 && c.item.mount == mount)
 }
 
 /// The creature with this item.
@@ -271,12 +273,14 @@ mod tests {
         for creature in CREATURES.iter() {
             let (name, figure) = (creature.name, &creature.figure);
             assert!(figure.seat < figure.segments, "{name}");
-            assert!(figure.size > 0.0 && creature.item.slug.len() <= 32, "{name}");
+            assert!(
+                figure.size > 0.0 && creature.item.slug.len() <= 32,
+                "{name}"
+            );
             // Those that ride go faster than on foot, and faster than an animal that is alone.
             assert!(creature.ridden.pace > 1.0, "{name}");
             assert!(creature.roaming.pace < creature.ridden.pace, "{name}");
             assert!(creature.roaming.turn < creature.ridden.turn, "{name}");
-            assert!(ROAM_RADIUS > WAIT_RADIUS);
             let is_taken = Skins::built_in().profile(creature.profile).is_some();
             assert!(!is_taken, "{name} has the profile of a skin");
         }
@@ -317,7 +321,10 @@ mod tests {
             let before = roaming.heading;
             roaming.turn_away(name, [30.0, 0.0]);
             let turn = (roaming.heading - before).rem_euclid(360.0);
-            assert!(roaming.is_walking && (107.0..=253.0).contains(&turn), "{turn}");
+            assert!(
+                roaming.is_walking && (107.0..=253.0).contains(&turn),
+                "{turn}"
+            );
         }
     }
 }

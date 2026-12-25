@@ -197,7 +197,9 @@ pub static MOUNTS: LazyLock<Vec<Mount>> = LazyLock::new(|| {
         state,
         rig: RIG_RIDER,
     };
-    let creatures = CREATURES.iter().map(|creature| mount(creature.item.mount, 1));
+    let creatures = CREATURES
+        .iter()
+        .map(|creature| mount(creature.item.mount, 1));
     let own = [mount(mount_id::WOLF, 1), mount(mount_id::BEE, 2)];
     own.into_iter().chain(creatures).collect()
 });

@@ -119,11 +119,7 @@ fn measure_server(choice: &MapChoice, players: u8) {
         })
         .collect();
     let rules = Rules::new(players, false, loaded.map.geometry, &loaded.terrain);
-    let mut server = rules.serve(
-        &loaded.map.data,
-        Arc::new(surroundings),
-        Box::new(transport),
-    );
+    let mut server = rules.serve(&loaded.map, Arc::new(surroundings), Box::new(transport));
     let mut times = Vec::new();
     for tick in 0..TICKS {
         for (i, client) in clients.iter_mut().enumerate() {

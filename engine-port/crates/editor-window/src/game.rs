@@ -266,8 +266,7 @@ pub fn walk(editor: &Editor, scene: &Scene) -> String {
     let input = MoveInput {
         force: [0.0, 1.0, 0.0],
         yaw: start.yaw,
-        jump: false,
-        fly: false,
+        ..Default::default()
     };
     let mut state = MoveState::standing(start.pos);
     state.yaw = start.yaw;

@@ -19,6 +19,7 @@ use crate::render::config::RenderConfig;
 use crate::render::debug_cells::RenderDebugGrid;
 use crate::render::effects::{self, Effects};
 use crate::render::extended_cells::ExtendedCells;
+use crate::render::figure::ProjectedFigure;
 use crate::render::resolve_bridge::XTERM_256_PALETTE;
 use crate::render::sample_buffer::SampleBuffer;
 use crate::render::shape_vector::{
@@ -462,9 +463,17 @@ pub fn render_pipeline_system(
             for (i, entry) in entries.iter().enumerate() {
                 let is_culled = i >= first_world_sprite
                     && !RuntimeWorld::bbox_inside_frustum(bounds[i - first_world_sprite], &planes);
-                if !is_culled && let Some(atlas) = sprites.registry.loaded.get(&entry.sprite_name) {
-                    visible.extend(ProjectedSprite::new(entry, atlas, camera, mirror));
+                if is_culled {
+                    continue;
                 }
+                let atlas = sprites.registry.loaded.get(&entry.sprite_name);
+                let sprite =
+                    atlas.and_then(|atlas| ProjectedSprite::new(entry, atlas, camera, mirror));
+                let rows = config.ascii_height as i32;
+                let creature = entry.creature.as_ref();
+                let creature =
+                    creature.and_then(|pose| ProjectedFigure::new(pose, camera, rows, mirror));
+                visible.extend(Visible::new(creature, sprite, mirror.is_some()));
             }
         }
         // Sprites are as far away as their reflections, which go below them.
@@ -499,7 +508,9 @@ pub fn render_pipeline_system(
             }
         }
         for sprite in &visible {
-            effects::draw_health_bar(&mut canvas, sprite);
+            if let Some(sprite) = &sprite.sprite {
+                effects::draw_health_bar(&mut canvas, sprite);
+            }
         }
         for i in canvas.drawn {
             let cell = memory.cells[i];
@@ -608,6 +619,51 @@ fn queue_world_sprites<'a>(
         bounds.push(bbox);
     }
     bounds
+}
+
+/// What is drawn for a [`SpriteRenderEntry`], or its reflection.
+struct Visible<'a> {
+    creature: Option<ProjectedFigure<'a>>,
+    /// Sits on the creature, if there is one.
+    sprite: Option<ProjectedSprite<'a>>,
+    dist: f32,
+    is_reflection: bool,
+}
+
+impl<'a> Visible<'a> {
+    fn new(
+        creature: Option<ProjectedFigure<'a>>,
+        sprite: Option<ProjectedSprite<'a>>,
+        is_reflection: bool,
+    ) -> Option<Self> {
+        let own = creature.as_ref().map(|creature| creature.dist);
+        let dist = own.or(sprite.as_ref().map(|sprite| sprite.dist))?;
+        Some(Self {
+            creature,
+            sprite,
+            dist,
+            is_reflection,
+        })
+    }
+
+    fn blit(&self, canvas: &mut Canvas, water: f32) {
+        let creature = self.creature.as_ref();
+        let covered = creature.map_or(Vec::new(), |creature| creature.blit(canvas, water));
+        let Some(sprite) = &self.sprite else {
+            return;
+        };
+        // The world may hide the rider, but not the own animal.
+        let samples = |canvas: &Canvas, i: usize| canvas.samples.samples[i].height;
+        let heights: Vec<f32> = covered.iter().map(|&(i, _)| samples(canvas, i)).collect();
+        for &(i, before) in &covered {
+            canvas.samples.samples[i].height = before;
+        }
+        sprite.blit(canvas, water);
+        for (&(i, _), height) in covered.iter().zip(heights) {
+            let sample = &mut canvas.samples.samples[i];
+            sample.height = sample.height.max(height);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use asciicker_sim::a3d::Geometry;
-use asciicker_sim::map_data::MapData;
+use asciicker_sim::creatures;
 use asciicker_sim::movement::Surroundings;
 use asciicker_sim::movement::spherical::Sphere;
 use asciicker_sim::protocol::Contract;
@@ -12,6 +12,7 @@ use asciicker_sim::skins::Skins;
 use asciicker_sim::transport::ServerTransport;
 
 use crate::asset_loader::constants::VISUAL_CELLS;
+use crate::maps::CurrentMap;
 use crate::terrain::RuntimeTerrain;
 
 /// Time to look around after joining and after each return: 5 seconds. On the Numabe map an enemy
@@ -46,18 +47,20 @@ impl Rules {
 
     pub fn serve(
         self,
-        map: &MapData,
+        map: &CurrentMap,
         surroundings: Arc<dyn Surroundings>,
         transport: Box<dyn ServerTransport>,
     ) -> Server {
         let mut server = Server::new(
             self.0,
-            map.clone(),
+            map.data.clone(),
             surroundings,
             transport,
             Rng::new(seed()),
         );
         server.protection = PROTECTION;
+        let name = map.path.file_stem().unwrap_or_default().to_string_lossy();
+        server.settle(creatures::of_map(&name));
         server
     }
 }

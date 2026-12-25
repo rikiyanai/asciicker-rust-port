@@ -318,6 +318,7 @@ fn add(world: &mut World, thing: &[String]) {
         is_character: kind != "item",
         dissolve: 0,
         health,
+        creature: None,
     });
 }
 

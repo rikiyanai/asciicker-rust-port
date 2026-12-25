@@ -3,13 +3,16 @@
 use std::collections::{HashMap, HashSet};
 
 use asciicker_sim::catalog;
+use asciicker_sim::creatures::{self, CREATURES};
 use asciicker_sim::skins::{Layers, Picture, Role, Sheet, Skins, Swoosh};
 use bevy::prelude::*;
 
 use super::Actor;
 use super::compose::{Canvas, Piece};
+use super::rig::{Land, Rig};
 use crate::asset_loader::xp_sprite::XpSprite;
 use crate::render::effects::SAUCER;
+use crate::render::figure;
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 
 /// Shown for combinations that nobody has drawn.
@@ -55,7 +58,19 @@ pub fn load(
         .insert(MARKER.to_string(), SpriteAtlas::marker());
     sprites.request(SAUCER, &asset_server);
     for item in catalog::ITEMS.iter() {
-        sprites.request(item.sprite, &asset_server);
+        if creatures::of_item(item.id).is_none() {
+            sprites.request(item.sprite, &asset_server);
+        }
+    }
+    for creature in CREATURES.iter() {
+        let land = Land {
+            ground: &|_| None,
+            water: f32::MIN,
+        };
+        let pose = Rig::default().follow(creature, [0.0; 3], 90.0, 0.0, &land);
+        let picture = figure::item_picture(&pose).unwrap_or_else(SpriteAtlas::marker);
+        let name = creature.item.sprite.to_string();
+        sprites.loaded.insert(name, picture);
     }
     let mut wanted = HashSet::new();
     for (_, _, look) in skins.0.all_looks() {

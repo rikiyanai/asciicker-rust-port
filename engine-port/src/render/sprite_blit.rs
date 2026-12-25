@@ -1,9 +1,12 @@
 //! Sprites, drawn over the resolved cells from the farthest to the nearest.
 //! Ported from C++ `render_sprite_blit.cpp`.
 
+use std::sync::Arc;
+
 use asciicker_sim::rapture::timeline;
 use bevy::prelude::*;
 
+use crate::actors::rig::{self, Pose};
 use crate::asset_loader::constants::{
     HEIGHT_CELLS, HEIGHT_SCALE, SPRITE_MASK_FULL, SPRITE_MASK_LEFT, SPRITE_MASK_LOWER,
     SPRITE_MASK_RIGHT, SPRITE_MASK_UPPER, SPRITE_SWOOSH_INDEX, SPRITE_TRANSPARENT_INDEX,
@@ -29,6 +32,9 @@ const MAX_SCALE: f32 = 1.33;
 pub const SPRITE_CELL_HEIGHT: f32 =
     (HEIGHT_SCALE as f64 / (COS30 * HEIGHT_CELLS as f64 * 0.375)) as f32;
 
+/// Raw height of the seat in the sheets of riders.
+const SEAT_HEIGHT: f32 = 4.5 * SPRITE_CELL_HEIGHT;
+
 /// Sprites stand this much above their position (raw height).
 pub const LIFT: i32 = HEIGHT_SCALE as i32 / 2;
 
@@ -49,6 +55,21 @@ pub struct SpriteRenderEntry {
     pub dissolve: u8,
     /// Health and its maximum, to show in a bar.
     pub health: Option<[i32; 2]>,
+    /// A creature that is drawn at the same place. The sprite, if there is one, sits on it.
+    pub creature: Option<Arc<Pose>>,
+}
+
+impl SpriteRenderEntry {
+    /// Where the anchor of the sprite is.
+    fn anchor(&self) -> [f32; 3] {
+        match &self.creature {
+            Some(pose) => {
+                let [x, y, z] = rig::to_world(&pose.creature.figure, pose.saddle);
+                [x, y, z - SEAT_HEIGHT]
+            }
+            None => self.pos,
+        }
+    }
 }
 
 /// Sprites to draw this frame. Filled with actors and items in
@@ -120,7 +141,7 @@ impl Canvas<'_> {
     }
 
     /// The samples of a cell: lower left, lower right, upper left, upper right.
-    fn quadrants(&self, [x, y]: [i32; 2]) -> [usize; 4] {
+    pub fn quadrants(&self, [x, y]: [i32; 2]) -> [usize; 4] {
         let stride = self.samples.width as usize;
         let first = (2 + 2 * x as usize) + (2 + 2 * y as usize) * stride;
         [first, first + 1, first + stride, first + stride + 1]
@@ -173,7 +194,7 @@ impl<'a> ProjectedSprite<'a> {
             return None;
         }
         let place = match &camera.sphere_view {
-            Some(view) => view.project_sprite(entry.pos)?,
+            Some(view) => view.project_sprite(entry.anchor())?,
             None => place_on_plane(entry, camera, mirror)?,
         };
         let anim = if entry.anim < atlas.anims.len() {
@@ -265,7 +286,7 @@ fn place_on_plane(
     camera: &GameCamera,
     mirror: Option<f32>,
 ) -> Option<SpritePlace> {
-    let [x, y, z] = entry.pos;
+    let [x, y, z] = entry.anchor();
     let hc = HEIGHT_CELLS as f32;
     let point = [x * hc, y * hc, z].map(f64::from);
     let dist = camera.view_distance(point);
@@ -337,7 +358,7 @@ pub fn is_invisible(cell: &AnsiCell) -> bool {
 }
 
 /// Draw one sprite cell. Returns whether anything was visible.
-fn blit_cell(
+pub(super) fn blit_cell(
     dst: &mut AnsiCell,
     src: &AnsiCell,
     samples: &mut [Sample],

@@ -6,14 +6,19 @@
 
 pub mod compose;
 pub mod items;
+pub mod rig;
 pub mod sheets;
 pub mod shots;
 
 use asciicker_sim::appearance::{Appearance, Life, Presentation};
+use asciicker_sim::creatures::{self, Creature};
+use asciicker_sim::movement::HEIGHT_SCALE;
 use asciicker_sim::rapture::timeline;
 use bevy::prelude::*;
 
+use self::rig::{Land, Rig};
 use crate::game::state::GameState;
+use crate::render::WaterConfig;
 use crate::render::camera::GameCamera;
 use crate::render::config::RenderConfig;
 use crate::render::effects::{Effects, Rapture};
@@ -21,6 +26,7 @@ use crate::render::pipeline::PlacedMeshes;
 use crate::render::sprite_atlas::SpriteRegistry;
 use crate::render::sprite_blit::{SpriteQueue, SpriteRenderEntry};
 use crate::system_sets::{CharacterSet, RenderSet};
+use crate::terrain::RuntimeTerrain;
 use crate::ui::UiState;
 
 /// The newest tick the server has told us about, 30 per second. All animations of actors
@@ -34,6 +40,7 @@ pub struct LocalPlayer;
 
 /// A player or an NPC. Despawn the entity when it leaves.
 #[derive(Component, Clone, Debug, Default)]
+#[require(Rig)]
 pub struct Actor {
     pub appearance: Appearance,
     pub presentation: Presentation,
@@ -59,6 +66,16 @@ pub struct Sample {
 }
 
 impl Actor {
+    /// The creature that this is or rides.
+    fn creature(&self) -> Option<&'static Creature> {
+        let Appearance { mount, skin, .. } = self.appearance;
+        if self.is_player {
+            creatures::mounted(mount)
+        } else {
+            creatures::with_skin(skin)
+        }
+    }
+
     /// Ticks since death if a saucer comes for this actor.
     fn ticks_since_death(&self, now: GameTick) -> Option<u32> {
         let is_taken = self.is_player && self.life == Life::Dead;
@@ -74,9 +91,34 @@ impl Actor {
     }
 }
 
-/// Queue sprites, health bars and saucers for all actors.
+/// Moves the bodies and legs of the creatures to where the actors are.
+pub fn move_creatures(
+    mut actors: Query<(&Actor, &mut Rig)>,
+    terrain: Option<Res<RuntimeTerrain>>,
+    water: Option<Res<WaterConfig>>,
+    time: Res<Time>,
+) {
+    let land = Land {
+        ground: &|[x, y]| {
+            let height = terrain.as_ref()?.interpolate_height(x.into(), y.into())?;
+            Some(height as f32 * HEIGHT_SCALE)
+        },
+        water: water.map_or(f32::MIN, |water| water.water_z),
+    };
+    for (actor, mut rig) in &mut actors {
+        match actor.creature() {
+            Some(creature) => {
+                rig.follow(creature, actor.pos, actor.yaw, time.delta_secs(), &land);
+            }
+            None if rig.pose().is_some() => *rig = Rig::default(),
+            None => {}
+        }
+    }
+}
+
+/// Queue sprites, creatures, health bars and saucers for all actors.
 pub fn show_actors(
-    actors: Query<(&Actor, Has<LocalPlayer>)>,
+    actors: Query<(&Actor, &Rig, Has<LocalPlayer>)>,
     tick: Res<GameTick>,
     ui: Option<Res<UiState>>,
     skins: Res<sheets::ActorSkins>,
@@ -86,7 +128,7 @@ pub fn show_actors(
 ) {
     effects.raptures.clear();
     let hides_player = ui.is_some_and(|ui| ui.clean_view);
-    for (actor, is_local) in &actors {
+    for (actor, rig, is_local) in &actors {
         let mut dissolve = 0;
         let ticks_since_death = actor.ticks_since_death(*tick);
         if let Some(ticks_since_death) = ticks_since_death {
@@ -104,6 +146,17 @@ pub fn show_actors(
             dissolve = (state.dissolve * 255.0 + 0.5) as u8;
         }
         if actor.presentation.kind == 0 || is_local && hides_player {
+            continue;
+        }
+        let creature = rig.pose().cloned();
+        if creature.is_some() && !actor.is_player {
+            queue.push(SpriteRenderEntry {
+                pos: actor.pos,
+                yaw: actor.yaw,
+                is_character: true,
+                creature,
+                ..default()
+            });
             continue;
         }
         let look = skins.0.look(&actor.appearance, actor.presentation.kind);
@@ -125,6 +178,7 @@ pub fn show_actors(
             is_character: true,
             dissolve,
             health: has_bar.then_some([actor.hp, actor.max_hp]),
+            creature,
         });
     }
 }
@@ -182,7 +236,7 @@ impl Plugin for ActorsPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (follow_local_player, sheets::compose),
+                    (follow_local_player, move_creatures, sheets::compose),
                     (show_actors, items::show_items, shots::show_shots)
                         .in_set(CharacterSet::SpritePush),
                 )

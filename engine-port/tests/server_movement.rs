@@ -78,6 +78,7 @@ impl Movement {
                 yaw: part[3],
                 jump: part[4] != 0.0,
                 fly: part[7] != 0.0,
+                ..Default::default()
             };
             (part[0] as usize, input, [part[5], part[6]])
         });

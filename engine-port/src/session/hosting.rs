@@ -62,11 +62,7 @@ pub fn run(options: &LaunchOptions) -> Result<(), String> {
         loaded.map.geometry,
         &loaded.terrain,
     );
-    let mut server = rules.serve(
-        &loaded.map.data,
-        Arc::new(surroundings),
-        Box::new(transport),
-    );
+    let mut server = rules.serve(&loaded.map, Arc::new(surroundings), Box::new(transport));
     server.break_blocks = options.break_blocks;
     println!("{} on {address}", loaded.map.path.display());
 

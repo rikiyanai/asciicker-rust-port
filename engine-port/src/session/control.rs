@@ -2,7 +2,8 @@
 
 use asciicker_sim::catalog::{self, slot};
 use asciicker_sim::client::{ClientSession, Control};
-use asciicker_sim::protocol::{ItemChange, NOBODY, item_state, mount, snapshot_state};
+use asciicker_sim::creatures;
+use asciicker_sim::protocol::{ItemChange, item_state, mount, snapshot_state};
 use asciicker_sim::server::{PICKUP_RADIUS, is_in_reach};
 use bevy::prelude::*;
 
@@ -128,20 +129,16 @@ pub(super) fn describe_situation(
                 (0..size[0]).contains(&column) && (0..size[1]).contains(&row)
             })
         };
-        let distance_squared = |item: &ItemChange| {
-            let [dx, dy] = [0, 1].map(|i| item.pos[i] - me.state.pos[i]);
+        let distance_squared = |pos: [f32; 3]| {
+            let [dx, dy] = [0, 1].map(|i| pos[i] - me.state.pos[i]);
             dx * dx + dy * dy
         };
         near = client
             .world()
-            .items()
-            .filter(|item| item.owner == NOBODY && is_on_screen(item.pos))
-            .filter_map(|item| {
-                Some((
-                    distance_squared(item),
-                    item,
-                    catalog::item(item.definition)?,
-                ))
+            .free_items()
+            .filter(|(_, pos)| is_on_screen(*pos))
+            .filter_map(|(item, pos)| {
+                Some((distance_squared(pos), item, catalog::item(item.definition)?))
             })
             .filter(|(distance, ..)| *distance <= PICKUP_RADIUS * PICKUP_RADIUS)
             .collect();
@@ -165,8 +162,10 @@ pub(super) fn describe_situation(
                 .iter()
                 .map(|(_, item, kind)| Pickup {
                     item: item.item_id,
-                    // C++ picks up blocks that nobody has placed yet by itself.
+                    // C++ picks up blocks that nobody has placed yet by itself. Creatures are only
+                    // mounted on purpose, as riders may be unable to fight.
                     explicit_only: kind.block.is_some()
+                        || creatures::of_item(kind.id).is_some()
                         || item.state_flags & item_state::EXPLICIT_PICKUP_ONLY != 0,
                 })
                 .collect(),

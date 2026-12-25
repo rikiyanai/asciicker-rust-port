@@ -8,7 +8,8 @@ use crate::catalog::{self, Item, ItemUse, slot as gear_slot};
 use crate::creatures;
 use crate::movement::{Block, HEIGHT_SCALE, Mount};
 use crate::protocol::{
-    ItemAction, ItemChange, NOBODY, NPC_ID_BASE, ServerMessage, item_action, item_change, item_state,
+    ItemAction, ItemChange, NOBODY, NPC_ID_BASE, ServerMessage, item_action, item_change,
+    item_state,
 };
 
 pub const PICKUP_RADIUS: f32 = 6.0;

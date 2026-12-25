@@ -5,6 +5,7 @@ pub mod config;
 pub mod debug_cells;
 pub mod effects;
 pub mod extended_cells;
+pub mod figure;
 pub mod glyph_coverage;
 pub mod material;
 pub mod math;

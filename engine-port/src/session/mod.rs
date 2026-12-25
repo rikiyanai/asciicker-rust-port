@@ -208,7 +208,7 @@ impl Wishes<'_> {
                 map.current.geometry,
                 &map.terrain,
             );
-            Some(rules.serve(&map.current.data, surroundings.clone(), transport))
+            Some(rules.serve(&map.current, surroundings.clone(), transport))
         };
         match &*self.session {
             Session::Single => {
