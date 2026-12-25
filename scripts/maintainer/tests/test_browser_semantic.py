@@ -116,7 +116,7 @@ def browser_ctx():
     browser = None
     try:
         pw = sync_playwright().start()
-        browser = pw.chromium.launch(headless=True)
+        browser = pw.chromium.launch(channel='chromium-headless-shell', headless=True)
         yield browser
     except Exception:
         pytest.skip("Chromium browser not installed (run: playwright install chromium)")

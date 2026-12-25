@@ -220,7 +220,7 @@ if (!baseUrl) {
   console.log(`[watchdog] No --base-url provided, using fixture server at ${baseUrl}`);
 }
 
-const browser = await chromium.launch({ headless, slowMo });
+const browser = await chromium.launch({ channel: 'chromium-headless-shell', headless: (headless) || (() => { throw new Error("headed Chrome is disabled on this PC (it locks the Windows account); this check needs a visible window, which chrome-headless-shell cannot provide"); })(), slowMo });
 const runDir = path.join(artifactsRoot, runId, "watchdog");
 await ensureDir(runDir);
 
