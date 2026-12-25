@@ -158,7 +158,8 @@ pub fn parse_upgrade(lines: &[String], rest: &[u8]) -> Result<Upgrade, &'static 
             _ => {}
         }
     }
-    if !(version && key && protocol && connection) || !rest.is_empty() {
+    let is_valid = version && key && protocol && connection && rest.is_empty();
+    if !is_valid {
         return Err("incomplete_headers");
     }
     Ok(upgrade)
