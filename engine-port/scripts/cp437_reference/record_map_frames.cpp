@@ -11,6 +11,12 @@
 // refuse to load these maps. The recorder corrects the hash in a copy of the profile; the
 // output marks these maps with "outdated".
 //
+// Usage: record shadows MAP OUT_FILE PART PARTS SECONDS, see record_shadows.sh
+//
+// Adds the shadows of patches to OUT_FILE, as in <view>.shadows, until those of this part are
+// done or the time is over. The next run goes on from there. The patches come in an order that
+// spreads those of any run over the whole map.
+//
 // The shadows of the town of Numabe take the engines hours. A view with a number of patches
 // has only the shadows of the patches up to there around it; <view>.shadows has these: x and
 // y (int32) and the bits (uint64) of each. A view with a time of the timetable shows the cars
@@ -178,6 +184,45 @@ static void shade_around(float x, float y, int distance, const std::string& path
     if (!out) fail("cannot write " + path);
 }
 
+static void add_shadows(const std::string& map, const std::string& path, int part, int parts, double seconds)
+{
+    using Clock = std::chrono::steady_clock;
+    load_map(map, false);
+    const int64_t count = GetTerrainPatches(terrain);
+    // A prime number of patches further each time, about the golden section of them.
+    int64_t stride = (int64_t)(count * 0.618);
+    const auto is_prime = [](int64_t n) {
+        for (int64_t i = 2; i * i <= n; i++)
+            if (n % i == 0) return false;
+        return n > 1;
+    };
+    while (!is_prime(stride) || count % stride == 0) stride++;
+
+    std::error_code none;
+    const auto size = std::filesystem::file_size(path, none);
+    int64_t done = none ? 0 : (int64_t)size / 16;
+    // The last one may be incomplete.
+    if (!none) std::filesystem::resize_file(path, done * 16);
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    float light[4] = { 1, 0, 1, .5f };
+    const Clock::time_point start = Clock::now();
+    const int64_t before = done;
+    int64_t n = part + done * parts;
+    for (; n < count; n += parts, done++)
+    {
+        if (std::chrono::duration<double>(Clock::now() - start).count() > seconds) break;
+        PatchIndex& p = patches[n * stride % count];
+        UpdateTerrainDark(terrain, &p, world, light, false);
+        const uint64_t dark = GetTerrainDark(p.patch);
+        out.write((const char*)&p.x, 4).write((const char*)&p.y, 4).write((const char*)&dark, 8);
+        if (done % 256 == 0) out.flush();
+    }
+    if (!out.flush()) fail("cannot write " + path);
+    const std::chrono::duration<double> time = Clock::now() - start;
+    fprintf(stderr, "part %d of %d: %lld patches in %.0f s, %lld of %lld done\n", part, parts,
+            (long long)(done - before), time.count(), (long long)done, (long long)((count - part + parts - 1) / parts));
+}
+
 // Like the trains of numabe/engine/classic_train.cpp.
 static std::vector<Inst*> add_trains(const std::string& path, float clock)
 {
@@ -208,7 +253,8 @@ static std::vector<Inst*> add_trains(const std::string& path, float clock)
 
 int main(int argc, char** argv)
 {
-    if (argc != 4) fail("usage: record VIEWS TRAINS OUT_DIR");
+    const bool is_shadows = argc == 7 && std::string(argv[1]) == "shadows";
+    if (argc != 4 && !is_shadows) fail("usage: record VIEWS TRAINS OUT_DIR");
     for (const auto& file : std::filesystem::directory_iterator("assets/sprites"))
         if (file.path().extension() == ".xp")
         {
@@ -216,6 +262,12 @@ int main(int argc, char** argv)
             LoadSprite(("assets/sprites/" + name).c_str(), name.c_str());
         }
 
+    if (is_shadows)
+    {
+        scratch = std::filesystem::temp_directory_path().string();
+        add_shadows(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]), atof(argv[6]));
+        return 0;
+    }
     scratch = argv[3];
     std::ifstream views(argv[1]);
     if (!views) fail(std::string("cannot read ") + argv[1]);

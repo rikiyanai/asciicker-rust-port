@@ -1,11 +1,13 @@
 //! The town of Numabe, which `scripts/fetch_numabe.sh` gets: loading it and its trains,
 //! compared with the C++ `numabe` engine. `scripts/cp437_reference/record_trains.sh` records
-//! the places of the trains in `golden/trains.txt.gz`.
+//! the places of the trains in `golden/trains.txt.gz`, `record_shadows.sh` the shadows of the whole
+//! town in `golden/cp437_maps/town_all.shadows.gz`.
 
 #[path = "common/golden.rs"]
 #[allow(dead_code)]
 mod golden;
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -90,6 +92,45 @@ fn the_town_is_complete_and_its_trains_run_on_time() {
     }
     assert_eq!(compared, lines.len());
     println!("{compared} places of cars agree");
+    check_shadows(&town.terrain);
+}
+
+/// Compares the shadows of all patches.
+fn check_shadows(terrain: &RuntimeTerrain) {
+    let recorded = golden::read_gz("cp437_maps/town_all.shadows.gz");
+    let coordinate = |bytes: &[u8]| i32::from_le_bytes(bytes.try_into().unwrap());
+    let recorded: HashMap<_, _> = recorded
+        .chunks(16)
+        .map(|patch| {
+            let at = (coordinate(&patch[..4]), coordinate(&patch[4..8]));
+            (at, u64::from_le_bytes(patch[8..].try_into().unwrap()))
+        })
+        .collect();
+    let (mut compared, mut dark, mut wrong) = (0, 0, BTreeMap::new());
+    terrain.for_each_patch(|patch| {
+        let at = (patch.x, patch.y);
+        let Some(expected) = recorded.get(&at) else {
+            return;
+        };
+        compared += 1;
+        dark += expected.count_ones();
+        let differing = patch.dark ^ expected;
+        if differing != 0 {
+            wrong.insert(at, (patch.dark, *expected));
+        }
+    });
+    let cells: u32 = wrong.values().map(|(a, b)| (a ^ b).count_ones()).sum();
+    println!(
+        "shadows: {compared} patches compared, {dark} of their cells are dark, {cells} are wrong \
+         in {} patches",
+        wrong.len()
+    );
+    for (at, (actual, expected)) in wrong.iter().take(20) {
+        println!("  {at:?}: {actual:016x} instead of {expected:016x}");
+    }
+    assert_eq!(compared, recorded.len(), "patches that the port has not");
+    assert_eq!(compared, terrain.patch_count, "patches without a recording");
+    assert_eq!(cells, 0, "cells with the wrong shadow");
 }
 
 /// Not a check: prints how long the parts of loading and the queries take.
