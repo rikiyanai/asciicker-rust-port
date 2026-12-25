@@ -28,10 +28,18 @@ const TERRAIN_TOLERANCE: f64 = HEIGHT_SCALE as f64 / 4.0;
 
 type Triangle = [[f64; 3]; 3];
 
-/// A mesh instance in world space, with raw heights.
+/// An instance that can stand in the light.
 struct Occluder {
     bbox: Bbox,
-    triangles: Vec<Triangle>,
+    shape: Shape,
+}
+
+enum Shape {
+    /// In world space, with raw heights.
+    Mesh(Vec<Triangle>),
+    Sprite(SpriteOccluder),
+    /// Items are boxes for the light (C++ `ItemInst::Hit`).
+    Item,
 }
 
 /// How many patches are done between two calls of `on_step`.
@@ -56,8 +64,6 @@ pub fn update_terrain_dark(
 /// The shadows of a map, computed in steps.
 pub struct ShadowPass {
     occluders: Lanes,
-    sprites: Vec<SpriteOccluder>,
-    items: Vec<Bbox>,
     dir: [f64; 3],
     patches: Vec<(i32, i32)>,
     /// How many of the patches have their shadows.
@@ -80,14 +86,10 @@ impl ShadowPass {
             light_dir[1],
             light_dir[2] * HEIGHT_SCALE as f64,
         ];
-        let items = world.instances.iter().filter(|inst| inst.is_visible());
-        let items = items.filter(|inst| inst.is_item());
         let mut patches = Vec::new();
         terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
         Self {
-            occluders: Lanes::new(collect_occluders(world, meshes), dir),
-            sprites: collect_sprites(world, sprites, dir),
-            items: items.map(|inst| *inst.bbox()).collect(),
+            occluders: Lanes::new(collect_occluders(world, meshes, sprites, dir), dir),
             dir,
             patches,
             done: 0,
@@ -161,33 +163,52 @@ impl Lanes {
     }
 }
 
-fn collect_occluders(world: &RuntimeWorld, meshes: &HashMap<String, AkmMesh>) -> Vec<Occluder> {
-    let visible = world.instances.iter().filter(|inst| inst.is_visible());
-    visible
+/// What the light can meet, in the order in which C++ `HitWorld` asks it. That is only what is
+/// in the tree: maps have items that are not.
+fn collect_occluders(
+    world: &RuntimeWorld,
+    meshes: &HashMap<String, AkmMesh>,
+    sprites: &HashMap<String, SpriteAtlas>,
+    dir: [f64; 3],
+) -> Vec<Occluder> {
+    let instances = world.ids().into_iter().map(|id| &world.instances[id.0]);
+    instances
+        .filter(|instance| instance.is_visible() && instance.uses_tree())
         .filter_map(|instance| {
-            let RuntimeInstance::Mesh {
-                mesh_id, tm, bbox, ..
-            } = instance
-            else {
-                return None;
+            let shape = match instance {
+                RuntimeInstance::Mesh { mesh_id, tm, .. } => {
+                    Shape::Mesh(mesh_triangles(meshes.get(mesh_id)?, tm))
+                }
+                RuntimeInstance::Sprite {
+                    sprite_name,
+                    pos,
+                    yaw,
+                    anim,
+                    frame,
+                    ..
+                } => {
+                    let atlas = sprites.get(sprite_name)?;
+                    Shape::Sprite(SpriteOccluder::new(atlas, *pos, *yaw, *anim, *frame, dir))
+                }
+                RuntimeInstance::Item { .. } => Shape::Item,
             };
-            let mesh = meshes.get(mesh_id)?;
-            let vertices: Vec<[f64; 3]> = mesh
-                .vertices
-                .iter()
-                .map(|v| {
-                    let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
-                    std::array::from_fn(|i| tm[i] * x + tm[4 + i] * y + tm[8 + i] * z + tm[12 + i])
-                })
-                .collect();
-            let faces = mesh.faces.iter();
             Some(Occluder {
-                bbox: *bbox,
-                triangles: faces
-                    .map(|face| face.indices.map(|i| vertices[i as usize]))
-                    .collect(),
+                bbox: *instance.bbox(),
+                shape,
             })
         })
+        .collect()
+}
+
+fn mesh_triangles(mesh: &AkmMesh, tm: &[f64; 16]) -> Vec<Triangle> {
+    let vertices = mesh.vertices.iter().map(|v| {
+        let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
+        std::array::from_fn(|i| tm[i] * x + tm[4 + i] * y + tm[8 + i] * z + tm[12 + i])
+    });
+    let vertices: Vec<[f64; 3]> = vertices.collect();
+    let faces = mesh.faces.iter();
+    faces
+        .map(|face| face.indices.map(|i| vertices[i as usize]))
         .collect()
 }
 
@@ -203,63 +224,40 @@ struct SpriteOccluder {
     cells: Vec<AnsiCell>,
 }
 
-fn collect_sprites(
-    world: &RuntimeWorld,
-    sprites: &HashMap<String, SpriteAtlas>,
-    dir: [f64; 3],
-) -> Vec<SpriteOccluder> {
-    // C++ looks along the light, away from its source.
-    let light_yaw = (-dir[1]).atan2(-dir[0]).to_degrees() - 90.0;
-    let visible = world.instances.iter().filter(|inst| inst.is_visible());
-    visible
-        .filter_map(|instance| {
-            let RuntimeInstance::Sprite {
-                sprite_name,
-                pos,
-                yaw,
-                anim,
-                frame,
-                ..
-            } = instance
-            else {
-                return None;
-            };
-            let atlas = sprites.get(sprite_name)?;
-            let anim = atlas.anim_or_first(*anim);
-            let frame = (*frame).max(0) as usize % atlas.anims[anim];
-            let turn = (*yaw as f64 - light_yaw) * atlas.angles as f64 / 360.0;
-            let angle = ((turn + 0.5).floor() as i32).rem_euclid(atlas.angles as i32);
-            let bounds = atlas.bounds(*pos);
-            let half_width = (bounds[1] - bounds[0]) / 2.0;
-            let (sin, cos) = light_yaw.to_radians().sin_cos();
-            Some(SpriteOccluder {
-                pos: pos.map(f64::from),
-                half_width: [half_width * cos, half_width * sin],
-                z: [bounds[4], bounds[5]],
-                frame_size: atlas.frame_size,
-                anchor_z: atlas.anchors[0][2],
-                cells: atlas.frame(anim, frame, angle as usize, false).to_vec(),
-            })
-        })
-        .collect()
-}
-
 impl SpriteOccluder {
-    /// Whether lines along `dir` that pass `point` within `distance` can meet the
-    /// sprite, seen from above.
-    fn is_near_line(&self, point: [f64; 2], dir: [f64; 3], distance: f64) -> bool {
-        let to_sprite = [self.pos[0] - point[0], self.pos[1] - point[1]];
-        let offset = to_sprite[0] * dir[1] - to_sprite[1] * dir[0];
-        let reach = distance + self.half_width[0].hypot(self.half_width[1]);
-        offset.abs() <= reach * dir[0].hypot(dir[1])
+    fn new(
+        atlas: &SpriteAtlas,
+        pos: [f32; 3],
+        yaw: f32,
+        anim: i32,
+        frame: i32,
+        dir: [f64; 3],
+    ) -> Self {
+        // C++ looks along the light, away from its source.
+        let light_yaw = (-dir[1]).atan2(-dir[0]).to_degrees() - 90.0;
+        let anim = atlas.anim_or_first(anim);
+        let frame = frame.max(0) as usize % atlas.anims[anim];
+        let turn = (yaw as f64 - light_yaw) * atlas.angles as f64 / 360.0;
+        let angle = ((turn + 0.5).floor() as i32).rem_euclid(atlas.angles as i32);
+        let bounds = atlas.bounds(pos);
+        let half_width = (bounds[1] - bounds[0]) / 2.0;
+        let (sin, cos) = light_yaw.to_radians().sin_cos();
+        Self {
+            pos: pos.map(f64::from),
+            half_width: [half_width * cos, half_width * sin],
+            z: [bounds[4], bounds[5]],
+            frame_size: atlas.frame_size,
+            anchor_z: atlas.anchors[0][2],
+            cells: atlas.frame(anim, frame, angle as usize, false).to_vec(),
+        }
     }
 
-    /// Port of C++ `HitSprite` as the shadow pass uses it: the line through `origin`
-    /// has to cross a cell that stands above `origin`, on either side of it.
-    fn blocks(&self, origin: [f64; 3], dir: [f64; 3]) -> bool {
+    /// Port of C++ `HitSprite`: where the line through `origin` crosses a cell of the sprite, in
+    /// multiples of `dir`, and how high that cell stands.
+    fn hit(&self, origin: [f64; 3], dir: [f64; 3]) -> Option<(f64, f64)> {
         let facing = dir[0] * dir[0] + dir[1] * dir[1];
         if facing < 0.001 {
-            return false;
+            return None;
         }
         let to_sprite = [self.pos[0] - origin[0], self.pos[1] - origin[1]];
         let t = (to_sprite[0] * dir[0] + to_sprite[1] * dir[1]) / facing;
@@ -269,7 +267,7 @@ impl SpriteOccluder {
         let x = (across[0] * half_x + across[1] * half_y + squared) / (2.0 * squared);
         let y = (origin[2] + t * dir[2] - self.z[0]) / (self.z[1] - self.z[0]);
         if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
-            return false;
+            return None;
         }
         let [width, height] = self.frame_size;
         let [column, row] = [(x * width as f64) as usize, (y * height as f64) as usize];
@@ -278,18 +276,12 @@ impl SpriteOccluder {
         let has_ink = cell.fg != SPRITE_TRANSPARENT_INDEX && cell.gl != 0 && cell.gl != b' ';
         let cells_up = (2.0 * cell.spare as f64 + self.anchor_z as f64) * 0.5;
         let top = HEIGHT_SCALE as f64 / 4.0 + self.pos[2] + cells_up * SPRITE_CELL_HEIGHT as f64;
-        (has_background || has_ink) && top > origin[2]
+        (has_background || has_ink).then_some((t, top))
     }
 }
 
 fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass) -> u64 {
-    let ShadowPass {
-        occluders,
-        sprites,
-        items,
-        dir,
-        ..
-    } = pass;
+    let ShadowPass { occluders, dir, .. } = pass;
     let dir = *dir;
     let inv_dir = dir.map(|d| 1.0 / d);
 
@@ -311,40 +303,101 @@ fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass)
         ground.extend(triangles.filter(|t| is_reached(bounds(t), TERRAIN_TOLERANCE)));
     });
     let middle = [corner[0] + size / 2.0, corner[1] + size / 2.0];
-    let meshes: Vec<_> = occluders
+    let is_on_line = |[x0, x1, y0, y1, z0, z1]: Bbox| {
+        let grown = [x0 - size, x1, y0 - size, y1, z0 - 3.0 * (hi - lo), z1];
+        line_through_box(&grown, corner, dir).is_some()
+    };
+    let near: Vec<_> = occluders
         .at(middle)
-        .filter(|occluder| is_reached(occluder.bbox, 0.0))
-        .flat_map(|occluder| &occluder.triangles)
-        .filter(|triangle| is_reached(bounds(triangle), 0.0))
+        .filter(|occluder| is_on_line(occluder.bbox))
         .collect();
-    let nearby_sprites: Vec<_> = sprites
-        .iter()
-        .filter(|sprite| sprite.is_near_line(middle, dir, size))
-        .collect();
-    let nearby_items: Vec<_> = items
-        .iter()
-        .filter(|item| is_reached(**item, 0.0))
-        .collect();
+    // Among meshes only, the order does not matter, and one above the ground is enough.
+    let has_only_meshes = near.iter().all(|o| matches!(o.shape, Shape::Mesh(_)));
+    let is_needed = |triangle: &&Triangle| match has_only_meshes {
+        true => is_reached(bounds(triangle), 0.0),
+        false => is_on_line(bounds(triangle)),
+    };
+    let near = near.into_iter().map(|occluder| {
+        let triangles: Vec<_> = match &occluder.shape {
+            Shape::Mesh(triangles) => triangles.iter().filter(is_needed).collect(),
+            _ => Vec::new(),
+        };
+        (occluder, triangles)
+    });
+    let near: Vec<_> = near.collect();
 
     let mut dark = 0;
     for v in 0..VISUAL_CELLS {
         for u in 0..VISUAL_CELLS {
             let center = patch.sample_cell_center(u, v);
             if blocks(ground.iter(), center, dir, TERRAIN_TOLERANCE)
-                || blocks(meshes.iter().copied(), center, dir, 0.0)
-                || nearby_sprites
-                    .iter()
-                    .any(|sprite| sprite.blocks(center, dir))
-                // C++ `ItemInst::Hit`: items are boxes for the light.
-                || nearby_items.iter().any(|item| {
-                    ray_intersects_bbox(item, center, inv_dir, f64::INFINITY).is_some()
-                })
+                || if has_only_meshes {
+                    let triangles = near.iter().flat_map(|(_, triangles)| triangles);
+                    blocks(triangles.copied(), center, dir, 0.0)
+                } else {
+                    is_in_shadow(&near, center, dir)
+                }
             {
                 dark |= 1u64 << (u + v * VISUAL_CELLS);
             }
         }
     }
     dark
+}
+
+/// Whether C++ `HitWorld`, looking down along the light, ends above `origin`.
+///
+/// Each hit counts only if it is nearer to the light than the one before, but C++ does not ask
+/// that of an item: below a roof, an item further down brings the light back.
+fn is_in_shadow(
+    occluders: &[(&Occluder, Vec<&Triangle>)],
+    origin: [f64; 3],
+    dir: [f64; 3],
+) -> bool {
+    let mut nearest = f64::NEG_INFINITY;
+    let mut height = origin[2];
+    for (occluder, triangles) in occluders {
+        let Some([_, top]) = line_through_box(&occluder.bbox, origin, dir) else {
+            continue;
+        };
+        match &occluder.shape {
+            Shape::Mesh(_) => {
+                for t in triangles.iter().filter_map(|t| line_hit(origin, dir, t)) {
+                    if t >= nearest {
+                        (nearest, height) = (t, origin[2] + t * dir[2]);
+                    }
+                }
+            }
+            Shape::Sprite(sprite) => {
+                if let Some((t, cell_height)) = sprite.hit(origin, dir)
+                    && t >= nearest
+                    && cell_height > height
+                {
+                    (nearest, height) = (t, cell_height);
+                }
+            }
+            Shape::Item => (nearest, height) = (top, origin[2] + top * dir[2]),
+        }
+    }
+    height > origin[2]
+}
+
+/// Where the line through `origin` enters and leaves the box, in multiples of `dir`. Like in C++,
+/// a line along a side of the box is inside.
+fn line_through_box(bbox: &Bbox, origin: [f64; 3], dir: [f64; 3]) -> Option<[f64; 2]> {
+    let mut inside = [f64::NEG_INFINITY, f64::INFINITY];
+    for axis in 0..3 {
+        let sides = [0, 1].map(|side| bbox[2 * axis + side] - origin[axis]);
+        if dir[axis].abs() < 1e-9 {
+            if sides[0] > 0.0 || sides[1] < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let [a, b] = sides.map(|side| side / dir[axis]);
+        inside = [inside[0].max(a.min(b)), inside[1].min(a.max(b))];
+    }
+    (inside[0] <= inside[1]).then_some(inside)
 }
 
 fn bounds(triangle: &Triangle) -> Bbox {
@@ -426,7 +479,7 @@ mod tests {
     use crate::asset_loader::a3d_world::{A3dWorld, DEFAULT_MATERIAL_KEY, ItemId, WorldInstance};
     use crate::asset_loader::akm_mesh::parse_akm;
     use crate::asset_loader::constants::HEIGHT_CELLS_PLUS_ONE;
-    use crate::world::instance::INST_VISIBLE;
+    use crate::world::instance::{INST_USE_TREE, INST_VISIBLE};
 
     fn flat(x: i32, y: i32, height: u16) -> TerrainPatch {
         TerrainPatch {
@@ -531,16 +584,23 @@ mod tests {
             );
             terrain.get_patch_at(0, 0).unwrap().dark
         };
-        assert_eq!(dark(INST_VISIBLE), columns(2..5));
-        assert_eq!(dark(0), 0, "hidden instances cast no shadow");
+        assert_eq!(dark(INST_VISIBLE | INST_USE_TREE), columns(2..5));
+        assert_eq!(dark(INST_USE_TREE), 0, "hidden instances cast no shadow");
     }
 
     #[test]
     fn only_what_no_ray_can_reach_is_skipped() {
         let choice = crate::maps::MapChoice::default();
         let map = crate::maps::load::load_map(&choice, &Default::default()).expect("map");
-        let occluders = collect_occluders(&map.world, &map.meshes.loaded);
-        let triangles: Vec<_> = occluders.into_iter().flat_map(|o| o.triangles).collect();
+        let occluders =
+            collect_occluders(&map.world, &map.meshes.loaded, &HashMap::new(), LIGHT_DIR);
+        let triangles: Vec<_> = occluders
+            .into_iter()
+            .flat_map(|occluder| match occluder.shape {
+                Shape::Mesh(triangles) => triangles,
+                _ => Vec::new(),
+            })
+            .collect();
         let mut ground = Vec::new();
         map.terrain
             .for_each_patch(|patch| ground.extend(patch_triangles(patch)));
@@ -593,7 +653,52 @@ mod tests {
         };
         // From x = 1.5 to 6.5 and 2.5 to 2.66 units up, so 2.5 units towards -x.
         let shaded = (2..7).map(|v| 0b1111 << (v * VISUAL_CELLS)).sum::<u64>();
-        assert_eq!(dark(INST_VISIBLE), shaded);
-        assert_eq!(dark(0), 0);
+        assert_eq!(dark(INST_VISIBLE | INST_USE_TREE), shaded);
+        assert_eq!(dark(INST_USE_TREE), 0);
+        assert_eq!(dark(INST_VISIBLE), 0, "the light does not find it");
+    }
+
+    #[test]
+    fn a_line_along_a_side_of_a_box_is_inside() {
+        let bbox = [0.0, 1.0, 2.0, 3.0, 0.0, 16.0];
+        let line = |y| line_through_box(&bbox, [0.0, y, 0.0], [1.0, 0.0, 16.0]);
+        assert_eq!(line(2.0), Some([0.0, 1.0]));
+        assert_eq!(line(3.0), Some([0.0, 1.0]));
+        assert_eq!(line(3.01), None);
+    }
+
+    #[test]
+    fn an_item_further_down_brings_the_light_back() {
+        let dir = [1.0, 0.0, 16.0];
+        let roof = [
+            [-50.0, -50.0, 100.0],
+            [50.0, -50.0, 100.0],
+            [0.0, 50.0, 100.0],
+        ];
+        let mesh = Occluder {
+            bbox: bounds(&roof),
+            shape: Shape::Mesh(vec![roof]),
+        };
+        let item = |bbox| Occluder {
+            bbox,
+            shape: Shape::Item,
+        };
+        let below = item([-9.0, 0.0, -1.0, 1.0, -80.0, -40.0]);
+        let above = item([-9.0, 9.0, -1.0, 1.0, 40.0, 80.0]);
+        let is_dark = |order: &[&Occluder]| {
+            let near: Vec<_> = order
+                .iter()
+                .map(|occluder| match &occluder.shape {
+                    Shape::Mesh(triangles) => (*occluder, triangles.iter().collect()),
+                    _ => (*occluder, Vec::new()),
+                })
+                .collect();
+            is_in_shadow(&near, [0.0; 3], dir)
+        };
+        assert!(is_dark(&[&mesh]));
+        assert!(!is_dark(&[&below]));
+        assert!(is_dark(&[&below, &mesh]));
+        assert!(!is_dark(&[&mesh, &below]));
+        assert!(is_dark(&[&mesh, &below, &above]));
     }
 }
