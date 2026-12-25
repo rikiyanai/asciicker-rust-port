@@ -14,7 +14,7 @@ pub mod testing;
 
 pub use actor::Actor;
 pub use facing::{facing_towards, local_force};
-pub use ground::{material_below, standing_height};
+pub use ground::{item_height, material_below, standing_height};
 pub use soup::{Area, Face, Soup, TerrainPatch};
 pub use step::{MAX_STEP_UP, step};
 

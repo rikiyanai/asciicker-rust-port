@@ -11,7 +11,9 @@ use asciicker_engine::session::rules::Rules;
 use asciicker_sim::a3d::{Geometry, Map};
 use asciicker_sim::client::{Actor, ClientSession};
 use asciicker_sim::creatures;
-use asciicker_sim::movement::{Mount, MoveInput, MoveState, StepWorld, step};
+use asciicker_sim::movement::{
+    Mount, MoveInput, MoveState, StepWorld, Surroundings, item_height, step,
+};
 use asciicker_sim::protocol::Contract;
 use asciicker_sim::transport::MemoryServer;
 
@@ -132,4 +134,28 @@ fn players_can_walk_to_the_creatures() {
         }
     }
     assert!(maps > 0, "the original map is always there");
+}
+
+/// In C++ they lie on the terrain below the floor, where nobody sees them.
+#[test]
+fn items_of_the_original_map_lie_on_the_floors_of_its_buildings() {
+    let loaded = load_map(&MapChoice::default(), &Progress::default()).expect("map");
+    let map = MapSurroundings::new(&loaded.terrain, &loaded.world, &loaded.meshes);
+    let mut raised = 0;
+    for item in &loaded.map.data.items {
+        let [x, y, z] = item.pos;
+        let Some(terrain) = map.terrain_height(x, y) else {
+            continue; // Beside the map.
+        };
+        let height = item_height(&map, item.pos, terrain);
+        if height > terrain {
+            println!(
+                "{} at {:?}, terrain {terrain}, floor {height}",
+                item.definition, item.pos
+            );
+            assert!((height - z).abs() < 6.0);
+            raised += usize::from(height > terrain + 8.0);
+        }
+    }
+    assert_eq!(raised, 5, "two helmets, two shields and a sword");
 }

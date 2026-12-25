@@ -6,7 +6,7 @@ use super::{MAX_ITEMS, Server, distance_squared};
 use crate::appearance::Entry;
 use crate::catalog::{self, Item, ItemUse, slot as gear_slot};
 use crate::creatures;
-use crate::movement::{Block, HEIGHT_SCALE, Mount};
+use crate::movement::{Block, HEIGHT_SCALE, Mount, item_height};
 use crate::protocol::{
     ItemAction, ItemChange, NOBODY, NPC_ID_BASE, ServerMessage, item_action, item_change,
     item_state,
@@ -110,6 +110,7 @@ impl Server {
                 id = id.wrapping_add(1);
             }
             let [x, y, z] = item.pos;
+            let terrain = self.ground(x, y, z);
             let item = WorldItem {
                 id,
                 kind,
@@ -118,7 +119,7 @@ impl Server {
                 } else {
                     item.style
                 },
-                pos: [x, y, self.ground(x, y, z)],
+                pos: [x, y, item_height(&*self.surroundings, item.pos, terrain)],
                 owner: None,
                 slot: kind.slot,
                 is_from_map: true,

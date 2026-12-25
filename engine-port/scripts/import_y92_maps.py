@@ -85,6 +85,9 @@ DOORS = {
         ((12.5, 13.5), (-5.9, -2.1), (0.02, 6)),
     ],
 }
+# Buildings with ramps that people walk up, and the height of the strips of these.
+WITH_RAMPS = {"castle_interior"}
+STRIP = 0.5
 # Y92 leaves out all loose rocks of this map. This one closes the ramp to the chapel, the others
 # stay.
 ROCK_ON_RAMP = ("rock-1.akm", (-2.1, 226.5))
@@ -259,14 +262,41 @@ def cut(points: list, faces: list, bounds: tuple) -> tuple:
     return tuple((list(index), faces) for faces, index in parts)
 
 
-def with_doors(name: str, mesh: tuple) -> dict:
-    """The mesh of a building, and what blocks no way at its doors as a mesh of its own."""
+def ramps_in_steps(points: list, faces: list) -> tuple:
+    """The same mesh with its slopes in strips. The box around a long ramp would block the way,
+    those around strips are steps."""
+    slopes, others = [], []
+    for face in faces:
+        a, b, c = (points[i][0] for i in face)
+        u, v = ([q[i] - a[i] for i in range(3)] for q in (b, c))
+        normal = [u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2] for i in range(3)]
+        is_slope = 0.5 < abs(normal[2]) / max(math.hypot(*normal), 1e-9) < 0.99
+        (slopes if is_slope else others).append(face)
+    parts, rest = [(points, others)], (points, slopes)
+    bottom, top = (side(place[2] for place, _ in points) for side in (min, max))
+    everywhere = (-math.inf, math.inf)
+    for step in range(math.ceil((top - bottom) / STRIP)):
+        z = bottom + step * STRIP
+        rest, strip = cut(*rest, (everywhere, everywhere, (z, z + STRIP)))
+        parts += [strip]
+    return joined(parts + [rest])
+
+
+def joined(meshes: list) -> tuple:
     points, faces = [], []
-    for bounds in DOORS.get(name, []):
-        mesh, (more_points, more_faces) = cut(*mesh, bounds)
+    for more_points, more_faces in meshes:
         faces += [[i + len(points) for i in face] for face in more_faces]
         points += more_points
-    return {"": mesh, "door": (points, faces)} if faces else {"": mesh}
+    return points, faces
+
+
+def with_doors(name: str, mesh: tuple) -> dict:
+    """The mesh of a building, and what blocks no way at its doors as a mesh of its own."""
+    doors = []
+    for bounds in DOORS.get(name, []):
+        mesh, door = cut(*mesh, bounds)
+        doors.append(door)
+    return {"": mesh, "door": joined(doors)} if doors else {"": mesh}
 
 
 def faces_of(rows: list, colors: list, both_sides: bool = False) -> tuple:
@@ -490,7 +520,10 @@ def castle_island(read, shallot: Path | None) -> None:
         base = entry["base_y"] if "base_y" in entry else terrain.height(x, y) - entry["sink"]
         if "mesh" in entry:
             product = json.loads(read(entry["mesh"].removeprefix("assets/")))
-            parts = with_doors(name, landmark(product, LANDMARK_STATUES.get(name)))
+            mesh = landmark(product, LANDMARK_STATUES.get(name))
+            if name in WITH_RAMPS:
+                mesh = ramps_in_steps(*mesh)
+            parts = with_doors(name, mesh)
             parts = {part: akm(*mesh) for part, mesh in parts.items()}
         else:
             parts = {"": boxes(entry["boxes"])}

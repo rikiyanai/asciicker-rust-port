@@ -167,6 +167,26 @@ fn players_can_walk_into_the_tower_of_the_castle() {
     check([-224.0, 552.0, 54.0], [-218.0, 555.0]);
 }
 
+/// The gallery above the gate is too low for somebody on the lower end of the ramps, so the way
+/// up begins beside it.
+#[test]
+fn a_jump_leads_onto_the_ramps_of_the_castle() {
+    let Some(land) = load() else { return };
+    let north = 2.0 * FRAC_PI_4;
+    for (side, x) in [(-1.0, -243.5), (1.0, -222.5)] {
+        let beside = MoveState::standing([-233.0 + side * 7.0, 562.0, 864.0]);
+        let out = if side > 0.0 { 0.0 } else { 2.0 * north };
+        let on_ramp = land.walk(&beside, out, 60, true);
+        let up = land.walk(&on_ramp, north, 100, false);
+        println!(
+            "from {:?} over {:?} to {:?}",
+            beside.pos, on_ramp.pos, up.pos
+        );
+        assert!((on_ramp.pos[0] - x).abs() < 2.0, "{:?}", on_ramp.pos);
+        assert!(up.pos[1] > 569.0 && up.pos[2] > 950.0, "{:?}", up.pos);
+    }
+}
+
 /// The ground at its foot has a raised edge, as in many places of the original map.
 #[test]
 fn a_jump_leads_onto_the_ramp_of_the_chapel() {

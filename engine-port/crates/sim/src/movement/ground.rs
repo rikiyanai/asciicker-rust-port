@@ -2,6 +2,7 @@
 
 use super::Surroundings;
 use super::soup::{Area, Soup};
+use super::step::MAX_STEP_UP;
 
 /// How far above the feet the ground may be, in raw heights.
 const TOLERANCE: f32 = 16.0;
@@ -52,6 +53,24 @@ pub fn standing_height(map: &dyn Surroundings, [x, y]: [f32; 2], height: f32) ->
     Some(ground)
 }
 
+/// Raw height at which an item lies that a map has at `pos`: on the `terrain`, as in C++, or on
+/// the floor of a building where the map puts it, if people can step onto that. Otherwise the floor
+/// would hide it.
+pub fn item_height(map: &dyn Surroundings, pos: [f32; 3], terrain: f32) -> f32 {
+    /// How far the floor may be from the place on the map: 0.35 units.
+    const TOLERANCE: f32 = 5.6;
+    let [x, y, z] = pos;
+    if z <= terrain || z > terrain + MAX_STEP_UP || map.has_faults_of_cpp() {
+        return terrain;
+    }
+    let mut soup = Soup::new(1.0, 2.0, terrain, pos, [0.0; 3]);
+    map.collect(&Area::around_path(pos, [0.0; 2], 0.0), &mut soup);
+    let surfaces = soup.triangles.iter().filter_map(|t| t.height_at(x, y));
+    surfaces
+        .filter(|surface| (surface - z).abs() <= TOLERANCE)
+        .fold(terrain, f32::max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Face;
@@ -86,6 +105,15 @@ mod tests {
         assert_eq!(below(50.0), Some(3));
         assert_eq!(below(-40.0), None);
         assert_eq!(material_below(&Bridge, [0.0; 3], 80.0, 9.0), Some(WATER));
+    }
+
+    #[test]
+    fn items_lie_on_low_floors() {
+        let height = |z, terrain| item_height(&Bridge, [0.0, 0.0, z], terrain);
+        assert_eq!(height(98.0, 80.0), 100.0, "on the bridge");
+        assert_eq!(height(80.0, 80.0), 80.0, "on the terrain");
+        assert_eq!(height(90.0, 80.0), 80.0, "far from the bridge");
+        assert_eq!(height(100.0, 70.0), 70.0, "the bridge is out of reach");
     }
 
     #[test]
