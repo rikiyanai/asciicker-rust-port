@@ -64,7 +64,7 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 
 ## From the Y92 repository
 
-What `asciicker-Y9-2` got after the Classic runtime was split off, looked through up to its commit `34200d529` (2026-12-24).
+What `asciicker-Y9-2` got after the Classic runtime was split off, looked through up to its commit `34200d529` (2026-12-25).
 
 | Commit | What | Here |
 |---|---|---|
