@@ -9,7 +9,7 @@ use asciicker_sim::a3d::{A3dError, Geometry, ItemId, Map, MaterialCells, SPRITE_
 use asciicker_sim::catalog;
 use asciicker_sim::map_data::{MapData, MapItem, PlayerStart};
 use asciicker_sim::movement::{Mount, height, standing_height};
-use bevy::log::warn;
+use bevy::log::{info, warn};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -34,6 +34,7 @@ use crate::render::sprite_atlas::SpriteAtlas;
 use crate::terrain::RuntimeTerrain;
 use crate::terrain::shadow::{LIGHT_DIR, PATCHES_PER_STEP, ShadowPass};
 use crate::world::RuntimeWorld;
+use crate::world::instance::InstanceId;
 
 /// Place and view of players on maps that do not say where to start. C++ `GetDefaultGameStart`.
 const DEFAULT_START: [f32; 2] = [-2.8, -73.6];
@@ -344,6 +345,14 @@ fn materials(table: &[MaterialCells]) -> Vec<Material> {
 /// In the order of C++ `QueryWorldItems`.
 fn map_items(world: &RuntimeWorld, instances: &[WorldInstance]) -> Vec<MapItem> {
     let ids = world.ids();
+    let is_unknown = |id: &&InstanceId| match &instances[id.0] {
+        WorldInstance::Item { item, .. } => item.definition().is_none(),
+        _ => false,
+    };
+    let unknown = ids.iter().filter(is_unknown).count();
+    if unknown > 0 {
+        info!("{unknown} old items of the map are not shown: the game has none like them");
+    }
     ids.into_iter()
         .filter_map(|id| match &instances[id.0] {
             WorldInstance::Item {

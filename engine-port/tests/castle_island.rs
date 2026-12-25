@@ -8,6 +8,7 @@ use asciicker_engine::maps::MapChoice;
 use asciicker_engine::maps::load::{Progress, load_map};
 use asciicker_engine::physics::environment::MapSurroundings;
 use asciicker_sim::movement::{Mount, MoveInput, MoveState, StepWorld, step};
+use asciicker_sim::server::PICKUP_RADIUS;
 
 const MAP: &str = "assets/a3d/castle_island.a3d";
 /// How far around the start somebody looks for a way.
@@ -201,4 +202,34 @@ fn a_jump_leads_onto_the_ramp_of_the_chapel() {
 #[test]
 fn players_can_walk_into_the_chapel() {
     check([-14.0, 224.0, 22.7], [-14.0, 200.0]);
+}
+
+/// A house stands in the sea where the map has no ground. Y92 has removed the loose stones that
+/// lead there from its map and means to carry players across instead (`e279d0ee`). Here the
+/// stones are still in place. The walls of the house are closed from outside, as in C++.
+#[test]
+fn stones_lead_to_the_porch_and_the_sword_of_the_house_in_the_sea() {
+    let Some(land) = load() else { return };
+    let beach = MoveState::standing([-442.5, 210.9, 84.0]);
+    let over_the_stones = [[-428.1, 175.5], [-424.8, 167.6], [-427.4, 147.4]];
+    let sword = [-412.93, 136.8];
+    for (goal, reach) in [([-416.1, 142.5], 1.0), (sword, PICKUP_RADIUS)] {
+        let mut state = beach.clone();
+        for place in over_the_stones.into_iter().chain([goal]) {
+            let reach = if place == goal { reach } else { 1.0 };
+            let way = |state: &MoveState| [0, 1].map(|i| place[i] - state.pos[i]);
+            for _ in 0..200 {
+                let [x, y] = way(&state);
+                if x.hypot(y) < reach {
+                    break;
+                }
+                state = land.walk(&state, y.atan2(x), 1, false);
+                assert!(state.pos[2] > land.water - 1.0, "swims at {:?}", state.pos);
+            }
+            let [x, y] = way(&state);
+            println!("{place:?}: at {:?}", state.pos);
+            assert!(x.hypot(y) < reach, "stopped at {:?}", state.pos);
+        }
+        assert!(state.pos[2] > 100.0, "not up at the house: {:?}", state.pos);
+    }
 }

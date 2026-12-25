@@ -333,6 +333,24 @@ fn start_with_items(definitions: &[u16], facing: f32) -> (Server, Client, Client
     (server, client, watcher)
 }
 
+/// Like on a pier over the open sea.
+#[test]
+fn a_dropped_item_lies_at_the_feet_and_not_on_the_ground_below() {
+    for beside in [[0.0; 2], [5000.0, 0.0]] {
+        let (mut server, mut client, _watcher) = start_with_items(&[item_id::PILLAR], 0.0);
+        let feet = [START[0] + beside[0], START[1] + beside[1], START[2] + 300.0];
+        server.player_mut(0).unwrap().body.teleport(feet);
+        client.act(item_action::DROP, 1);
+        server.tick();
+        let changes = client.item_changes();
+        let dropped = changes.iter().find(|c| c.kind == item_change::DROP);
+        let [x, y, z] = dropped.expect("the item is dropped").pos;
+        // The player falls during the tick.
+        assert!((z - feet[2]).abs() < 10.0, "{z} instead of {}", feet[2]);
+        assert_eq!([x, y], [feet[0], feet[1]]);
+    }
+}
+
 /// Takes an item in hand and places it. Returns what the watcher is told if that works.
 fn place(server: &mut Server, [client, watcher]: [&mut Client; 2], id: u16) -> Option<ItemChange> {
     watcher.item_changes();
