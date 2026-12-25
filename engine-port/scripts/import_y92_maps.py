@@ -10,18 +10,26 @@
   the crowns of the trees come from trueff-shallot, where all of that is drawn; with a checkout of
   it the trees get their crowns.
 - SCULPTURE GARDEN, if it was built in the checkout (Y92 does not have it in git).
+- STATUE GARDEN: Y92 has a second, older script for a map of the same name, with six statues around
+  the pool of the chapel. This runs it, in a folder for the time being. It needs trueff-shallot, for
+  the scans, and the Python package numpy.
 
-Both go to assets/a3d, which is not in git. Some statues are for non-commercial use only and need
+All go to assets/a3d, which is not in git. Some statues are for non-commercial use only and need
 their authors named: see the folders *.licenses before showing the maps to others.
-Only reads the checkouts. Needs git and nothing but Python.
+Only reads the checkouts. Needs git and Python; numpy for the last one only.
 """
 
 import argparse
+import importlib.util
+import io
 import json
 import math
 import shutil
 import struct
 import subprocess
+import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 ASSETS = "godot_project/assets"
@@ -121,6 +129,33 @@ commercial use, reduced, https://zenodo.org/records/21165416
 Nike (chapel_nike.akm): "Winged Victory of Samothrace" by Cosmo Wenman, CC BY 4.0, reduced,
 https://sketchfab.com/3d-models/4edd6459f2834e7ab0b395e71cee2513
 """
+
+STATUE_GARDEN = """Laocoon (garden_laocoon.akm): "Laocoon and His Sons" by Scan the World, CC BY-NC-SA 4.0, not for
+commercial use, reduced and colored anew, https://zenodo.org/records/21165416
+
+Thinker (garden_thinker.akm): "Study of The Thinker", CC BY-NC-SA 4.0, not for commercial use,
+reduced and colored anew, https://doi.org/10.5281/zenodo.21415861
+
+Nike (garden_nike.akm): "Winged Victory of Samothrace" by Cosmo Wenman, CC BY 4.0, reduced and
+colored anew, https://sketchfab.com/3d-models/4edd6459f2834e7ab0b395e71cee2513
+
+David (garden_david.akm): "David" by Maxider, CC BY 4.0, reduced and colored anew,
+https://zenodo.org/records/10328768
+
+Veiled bust (garden_veiled_bust.akm): "Pieta" by re1monsen, CC BY 4.0, reduced and colored anew,
+https://sketchfab.com/3d-models/pieta-1c7dfd9f5f68492a80700c30ea124d2c
+
+Hand (garden_hand.akm): "Female hand" by deep3dstudio, CC BY-NC 4.0, not for commercial use,
+reduced and colored anew,
+https://sketchfab.com/3d-models/female-hand-3e9b8ad1942048e3a267d92fb1124d46
+"""
+# What its script needs of Y92.
+STATUE_GARDEN_FOLDERS = "scripts", "shared", "docs/agent/cli-anything", "addons/io_asciicker/scene"
+STATUE_GARDEN_FILES = (
+    "maps/game_map_y8.a3d",
+    "world_mesh/pieta_statue_mossy_faces.json",
+    "world_mesh/female_hand_statue_mossy_faces.json",
+)
 
 
 class Terrain:
@@ -451,6 +486,71 @@ def sculpture_garden(assets: Path) -> bool:
     return True
 
 
+def each_outside_out(data: bytes) -> bytes:
+    """A mesh of several bodies, every one of which shows its outside."""
+    lines = data.decode("ascii").splitlines()
+    end = lines.index("end_header")
+    count = next(int(line.split()[2]) for line in lines if line.startswith("element vertex"))
+    points = [tuple(float(v) for v in line.split()[:3]) for line in lines[end + 1 : end + 1 + count]]
+    faces = [[int(v) for v in line.split()[1:4]] for line in lines[end + 1 + count :]]
+    body = list(range(count))
+
+    def of(i: int) -> int:
+        while body[i] != i:
+            body[i] = i = body[body[i]]
+        return i
+
+    for a, b, c in faces:
+        body[of(a)] = body[of(b)] = of(c)
+    volumes = {}
+    for a, b, c in faces:
+        # From a corner of the body, which matters where a body is not closed.
+        first = points[of(a)]
+        u, v, w = ([p - q for p, q in zip(points[i], first)] for i in (a, b, c))
+        volume = u[0] * (v[1] * w[2] - v[2] * w[1])
+        volume += u[1] * (v[2] * w[0] - v[0] * w[2])
+        volume += u[2] * (v[0] * w[1] - v[1] * w[0])
+        volumes[of(a)] = volumes.get(of(a), 0) + volume
+    faces = [face if volumes[of(face[0])] >= 0 else face[::-1] for face in faces]
+    turned = ["3 %d %d %d" % tuple(face) for face in faces]
+    lines.insert(end, "comment turned by engine-port/scripts/import_y92_maps.py")
+    return ("\n".join(lines[: end + 2 + count] + turned) + "\n").encode()
+
+
+def statue_garden(checkout: Path, revision: str, read, shallot: Path) -> None:
+    name = "statue_garden"
+    with tempfile.TemporaryDirectory(prefix=name) as folder:
+        root = Path(folder)
+        for part in STATUE_GARDEN_FOLDERS:
+            command = ["git", "-C", str(checkout), "archive", f"--prefix={part}/"]
+            packed = subprocess.run([*command, f"{revision}:{part}"], check=True, stdout=subprocess.PIPE)
+            with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as files:
+                files.extractall(root, [f for f in files if f.isfile()], filter="data")
+        for file in STATUE_GARDEN_FILES:
+            target = root / ASSETS / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(read(file))
+        script = root / "scripts/build_sculpture_garden.py"
+        # The tables that only Godot reads.
+        text, flag = script.read_text("utf-8"), ', "--rebuild-products"'
+        if text.count(flag) != 1:
+            raise SystemExit("build_sculpture_garden.py has changed")
+        script.write_text(text.replace(flag, ""), "utf-8")
+        command = [sys.executable, "-X", "utf8", str(script), "--shallot", str(shallot.resolve())]
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if done.returncode:
+            raise SystemExit(done.stdout.decode("utf-8", "replace"))
+        assets = root / ASSETS
+        shutil.copy(assets / "maps/sculpture_garden.a3d", TARGET / f"{name}.a3d")
+        meshes = TARGET / f"{name}.meshes"
+        meshes.mkdir(exist_ok=True)
+        for file in (assets / "world_mesh/sculpture_garden.meshes").glob("garden_*.akm"):
+            (meshes / file.name).write_bytes(each_outside_out(file.read_bytes()))
+    licenses = TARGET / f"{name}.licenses"
+    licenses.mkdir(exist_ok=True)
+    (licenses / "STATUES.txt").write_text(STATUE_GARDEN, encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -472,6 +572,13 @@ def main() -> None:
         print("  Without --shallot the trees around church and chapel have no crowns.")
     has_garden = sculpture_garden(options.checkout / ASSETS)
     print("SCULPTURE GARDEN" if has_garden else "SCULPTURE GARDEN: not built in that checkout")
+    if not options.shallot:
+        print("STATUE GARDEN: left out, it needs --shallot")
+    elif not importlib.util.find_spec("numpy"):
+        print("STATUE GARDEN: left out, it needs the Python package numpy")
+    else:
+        statue_garden(options.checkout, options.revision, read, options.shallot)
+        print("STATUE GARDEN")
 
 
 if __name__ == "__main__":

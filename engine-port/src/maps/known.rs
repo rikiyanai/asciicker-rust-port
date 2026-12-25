@@ -88,6 +88,7 @@ const KNOWN_MAPS: &[KnownMap] = &[
     known("game_map_y8_s3_local.a3d", "SPHERE"),
     known("numabe_town/output.a3d", "NUMABE TOWN"),
     known("sculpture_garden.a3d", "SCULPTURE GARDEN"),
+    known("statue_garden.a3d", "STATUE GARDEN"),
 ];
 
 /// Half of the width that a pile covers.
