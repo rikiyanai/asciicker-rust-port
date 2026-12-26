@@ -45,7 +45,6 @@ use sprite_atlas::SpriteRegistry;
 use sprite_blit::SpriteQueue;
 
 use crate::system_sets::{RenderSet, debug_keys_enabled};
-use crate::terrain::RuntimeTerrain;
 
 /// The 6-stage CPU rasterization pipeline, matching the C++ render loop.
 ///
@@ -99,7 +98,6 @@ impl Plugin for CpuRasterizerPlugin {
             .init_resource::<MeshRegistry>()
             .init_resource::<SpriteQueue>()
             .init_resource::<extended_cells::ExtendedCells>()
-            .init_resource::<waterfalls::Waterfalls>()
             .init_resource::<SpriteRegistry>()
             .init_resource::<ShapeVectorConfig>()
             .init_resource::<ShapeVectorAlphabetRegistry>()
@@ -131,10 +129,7 @@ impl Plugin for CpuRasterizerPlugin {
             Update,
             advance_water_time_system.in_set(RenderSet::WaterTime),
         );
-        app.add_systems(
-            Update,
-            waterfalls::find_waterfalls.run_if(resource_exists_and_changed::<RuntimeTerrain>),
-        );
+        app.add_plugins(waterfalls::plugin);
 
         // R19-F04 FIX: render_pipeline_system in PostUpdate with RenderSet::Pipeline label.
         // This enables cross-plugin ordering: CharacterSet::SpritePush.before(RenderSet::Pipeline)

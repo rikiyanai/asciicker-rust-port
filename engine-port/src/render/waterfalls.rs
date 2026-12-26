@@ -79,8 +79,14 @@ struct Paint {
     paper_share: f64,
 }
 
-/// To be run whenever the terrain has changed.
-pub fn find_waterfalls(terrain: Res<RuntimeTerrain>, mut falls: ResMut<Waterfalls>) {
+/// They are looked for when a map is loaded or its ground is painted, not in every frame.
+pub fn plugin(app: &mut App) {
+    let has_changed = resource_exists_and_changed::<RuntimeTerrain>;
+    app.init_resource::<Waterfalls>()
+        .add_systems(Update, find_waterfalls.run_if(has_changed));
+}
+
+fn find_waterfalls(terrain: Res<RuntimeTerrain>, mut falls: ResMut<Waterfalls>) {
     *falls = Waterfalls::of(&terrain);
 }
 
@@ -346,6 +352,35 @@ mod tests {
             assert!(height(fall.run) <= WATER as f64 + 4.0, "{}", fall.name);
             assert!(height(fall.run - 1.0) > WATER as f64, "{}", fall.name);
         }
+    }
+
+    #[test]
+    fn they_are_looked_for_once_and_go_with_the_map() {
+        let original = || {
+            let map = load_map(&MapChoice::default(), &Progress::default());
+            map.expect("the map").terrain
+        };
+        let mut app = App::new();
+        app.add_plugins(plugin);
+        // How many there are after a frame, and whether that was looked up in it.
+        let mut frame = |terrain: Option<RuntimeTerrain>| {
+            if let Some(terrain) = terrain {
+                app.insert_resource(terrain);
+            }
+            let last_changed = |app: &App| app.world().resource_ref::<Waterfalls>().last_changed();
+            let before = last_changed(&app);
+            app.update();
+            let falls = app.world().resource::<Waterfalls>().0.len();
+            (falls, last_changed(&app) != before)
+        };
+        let all = KNOWN.len();
+        assert_eq!(frame(None).0, 0, "no map yet");
+        assert_eq!(frame(Some(original())), (all, true));
+        assert_eq!(frame(None), (all, false));
+        assert_eq!(frame(None), (all, false));
+        assert_eq!(frame(Some(RuntimeTerrain::default())), (0, true));
+        assert_eq!(frame(None), (0, false));
+        assert_eq!(frame(Some(original())), (all, true));
     }
 
     #[test]
