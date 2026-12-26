@@ -135,6 +135,11 @@ fn read_devices(
         params.input(&mut actions).clear();
     }
     for event in window_events.read() {
+        // Raw mouse motion and key repeats can arrive after focus loss cleared the controls.
+        // Resume at the focus event, even when it shares a frame with the first new input.
+        if params.controls.unfocused && !matches!(event, WindowEvent::WindowFocused(_)) {
+            continue;
+        }
         let looks_around = looks_around(&params.ui);
         let mut input = params.input(&mut actions);
         match event {

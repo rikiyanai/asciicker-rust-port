@@ -775,6 +775,46 @@ fn window_events_become_the_intent() {
 }
 
 #[test]
+fn background_motion_and_key_repeats_do_not_move_the_player() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, super::InputPlugin));
+    let window = app.world_mut().spawn_empty().id();
+    app.world_mut().resource_mut::<UiState>().first_person = true;
+    let focus = |focused| WindowEvent::WindowFocused(WindowFocused { window, focused });
+    let turn_and_walk = |app: &mut App| {
+        app.world_mut()
+            .write_message(WindowEvent::MouseMotion(MouseMotion {
+                delta: Vec2::new(100.0, -20.0),
+            }));
+        app.world_mut()
+            .write_message(WindowEvent::KeyboardInput(KeyboardInput {
+                key_code: KeyCode::KeyD,
+                logical_key: Key::Character("d".into()),
+                state: ButtonState::Pressed,
+                text: Some("d".into()),
+                repeat: true,
+                window,
+            }));
+    };
+    let movement = |app: &App| {
+        let intent = app.world().resource::<Intent>();
+        let pitch = app.world().resource::<UiState>().pitch;
+        (intent.yaw, pitch, intent.force)
+    };
+    app.world_mut().write_message(focus(false));
+    turn_and_walk(&mut app);
+    app.update();
+    assert_eq!(movement(&app), (0.0, 0.0, [0.0; 3]));
+
+    // The first repeat after switching back must work, even in the same frame.
+    turn_and_walk(&mut app);
+    app.world_mut().write_message(focus(true));
+    turn_and_walk(&mut app);
+    app.update();
+    assert_eq!(movement(&app), (15.0, 3.0, [1.0, 0.0, 0.0]));
+}
+
+#[test]
 fn first_person_takes_the_mouse_and_turns_with_it() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, super::InputPlugin));
