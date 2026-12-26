@@ -383,7 +383,7 @@ fn long_frames_over_a_given_network() {
     println!("there and back in ms: {lags:?}");
 }
 
-/// Goes back and forth, a second each, for somebody who watches in the game. Tells the time in
+/// Goes back and forth beside the start, for somebody who watches in the game. Tells the time in
 /// milliseconds since 1970 and the place.
 #[test]
 #[ignore = "needs a server, ASCIICKER_WALK=<address> and ASCIICKER_SECONDS"]
@@ -393,12 +393,17 @@ fn a_walker_to_be_watched() {
     let start = Instant::now();
     let mut session = join(&address, "Walker");
     play_until(&mut session, start, |session| session.me().is_some());
+    let middle = session.me().unwrap().state.pos[0] - 10.0;
+    let mut force = -1.0;
     let begin = Instant::now();
     while begin.elapsed() < seconds * SECOND {
         session.update(start.elapsed().as_micros() as u64);
-        let is_back = begin.elapsed().as_secs() % 2 == 1;
+        let beside = session.me().unwrap().state.pos[0] - middle;
+        if beside.abs() > 6.0 {
+            force = -beside.signum();
+        }
         session.control(Control {
-            force: [if is_back { -1.0 } else { 1.0 }, 0.0, 0.0],
+            force: [force, 0.0, 0.0],
             ..Control::default()
         });
         let is_news = |news: &News| matches!(news, News::Snapshot { .. });
