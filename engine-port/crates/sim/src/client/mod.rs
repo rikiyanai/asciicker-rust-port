@@ -382,7 +382,7 @@ impl ClientSession {
             // While a server restarts it cannot be reached. The C++ page gives up then.
             (
                 Phase::Reconnecting(attempt),
-                Closed::Unreachable(_) | Closed::Lost | Closed::Refused(_),
+                Closed::Unreachable(_) | Closed::Lost(_) | Closed::Refused(_),
             ) => attempt + 1,
             (Phase::Reconnecting(attempt), Closed::ByServer { code, .. })
                 if *code == close_code::GOING_AWAY =>

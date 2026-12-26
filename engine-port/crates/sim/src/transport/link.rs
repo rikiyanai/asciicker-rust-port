@@ -3,8 +3,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufReader, Cursor, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::frame::{self, close_payload, parse_close, read_frame, write_frame};
@@ -62,8 +61,8 @@ pub struct Link {
     mask_seed: RandomState,
     outbox: Mutex<Outbox>,
     changed: Condvar,
-    /// The writer has ended.
-    abandoned: AtomicBool,
+    /// The writer has ended, and why.
+    abandoned: OnceLock<String>,
 }
 
 #[derive(Default)]
@@ -97,9 +96,14 @@ impl Read for Incoming<'_> {
                 error.kind(),
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
             );
-            let is_idle = self.link.idles_out && self.last.elapsed() >= self.link.limits.idle;
-            if !is_waiting || is_idle || self.link.abandoned.load(Ordering::Acquire) {
+            if let Some(reason) = self.link.abandoned.get() {
+                return Err(io::Error::other(reason.clone()));
+            }
+            if !is_waiting {
                 return Err(error);
+            }
+            if self.link.idles_out && self.last.elapsed() >= self.link.limits.idle {
+                return Err(io::Error::other("the other side is silent"));
             }
         }
         self.last = Instant::now();
@@ -120,7 +124,7 @@ impl Link {
             mask_seed: RandomState::new(),
             outbox: Mutex::default(),
             changed: Condvar::new(),
-            abandoned: AtomicBool::new(false),
+            abandoned: OnceLock::new(),
         })
     }
 
@@ -142,6 +146,11 @@ impl Link {
             .closing
             .get_or_insert_with(|| close_payload(code, reason));
         self.changed.notify_all();
+    }
+
+    /// This side has said goodbye.
+    pub fn is_closing(&self) -> bool {
+        self.lock().closing.is_some()
     }
 
     pub fn answer_lag(&self, answer: LagAnswer) {
@@ -179,7 +188,10 @@ impl Link {
                     }
                     _ => {}
                 },
-                Err(_) => break Closed::Lost,
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                    break Closed::Lost("the other side is gone".into());
+                }
+                Err(error) => break Closed::Lost(error.to_string()),
             }
         };
         self.lock().finished = true;
@@ -191,6 +203,7 @@ impl Link {
     pub fn run_writer(&self, clock: &Clock) {
         let mut next_ping = Instant::now() + self.limits.ping;
         let mut previous = LagAnswer::default();
+        let mut reason = String::from("it was closed");
         while let Some((mut bytes, answers, closing)) = self.next_output(&mut next_ping) {
             for answer in &answers {
                 let (now, epoch) = clock.now();
@@ -209,7 +222,7 @@ impl Link {
             }
             let written = bytes
                 .chunks(WRITE_CHUNK)
-                .all(|chunk| (&self.stream).write_all(chunk).is_ok());
+                .try_for_each(|chunk| (&self.stream).write_all(chunk));
             if let Some(last) = answers.last() {
                 let (now, epoch) = clock.now();
                 previous = LagAnswer {
@@ -218,7 +231,8 @@ impl Link {
                     ..*last
                 };
             }
-            if !written {
+            if let Err(error) = written {
+                reason = format!("nothing can be sent: {error}");
                 break;
             }
             if closing {
@@ -229,7 +243,7 @@ impl Link {
                 break;
             }
         }
-        self.abandoned.store(true, Ordering::Release);
+        let _ = self.abandoned.set(reason);
         let _ = self.stream.shutdown(Shutdown::Both);
     }
 
@@ -296,6 +310,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lost_connection_tells_why() {
+        let end_after = |sent: &[u8]| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (mut server, _) = listener.accept().unwrap();
+            server.write_all(sent).unwrap();
+            drop(server);
+            let link = Link::new(stream, Side::Client, true, Limits::default()).unwrap();
+            link.read(Vec::new(), 100, |_| ())
+        };
+        // In the middle of a message of 5 bytes, and one of 126 or more where 100 are allowed.
+        let gone = Closed::Lost("the other side is gone".into());
+        assert_eq!(end_after(&[0x82, 5, 1]), gone);
+        let too_large = Closed::Lost("a frame that is too large".into());
+        assert_eq!(end_after(&[0x82, 126, 0, 200]), too_large);
+    }
+
+    #[test]
     fn a_silent_server_is_given_up() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -306,7 +338,8 @@ mod tests {
         };
         let link = Link::new(stream, Side::Client, true, limits).unwrap();
         let start = Instant::now();
-        assert_eq!(link.read(Vec::new(), 100, |_| ()), Closed::Lost);
+        let end = link.read(Vec::new(), 100, |_| ());
+        assert_eq!(end, Closed::Lost("the other side is silent".into()));
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

@@ -140,7 +140,8 @@ fn open(address: &ServerAddress, events: &Sender<ClientEvent>) -> Result<Socket,
     let on_close = Closure::<dyn FnMut(CloseEvent)>::new(move |event: CloseEvent| {
         let _ = sender.send(ClientEvent::Closed(match event.code() {
             close_code::TRY_AGAIN => Closed::ServerFull,
-            ABNORMAL if is_open.get() => Closed::Lost,
+            // Browsers do not tell pages more.
+            ABNORMAL if is_open.get() => Closed::Lost("the server or the network is gone".into()),
             ABNORMAL => Closed::Unreachable("no answer".into()),
             code => Closed::ByServer {
                 code,

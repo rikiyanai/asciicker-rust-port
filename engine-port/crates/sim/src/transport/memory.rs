@@ -231,7 +231,7 @@ impl ClientTransport for MemoryClient {
             let mut state = self.hub.lock();
             let slot = state.outboxes[connection].slot;
             if state.slots[slot].connection == self.connection {
-                state.end(slot, Closed::Lost);
+                state.end(slot, Closed::Lost("it was closed".into()));
             }
         }
     }

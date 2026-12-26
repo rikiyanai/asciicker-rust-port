@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::frame::{self, close_payload, write_frame};
 use super::link::{Limits, Link, Side};
 use super::{
-    Clock, Delivery, Health, INBOUND_LIMIT, MESSAGE_LIMIT, ServerEvent, ServerTransport,
+    Clock, Closed, Delivery, Health, INBOUND_LIMIT, MESSAGE_LIMIT, ServerEvent, ServerTransport,
     close_code, files, http,
 };
 use crate::protocol::{ClientMessage, MAX_PLAYERS};
@@ -411,7 +411,7 @@ fn run_connection(shared: &Shared, slot: u16, link: &Arc<Link>, events: &Sender<
     let _ = events.send(ServerEvent::Connected { slot });
     thread::scope(|scope| {
         scope.spawn(|| link.run_writer(&shared.clock));
-        link.read(Vec::new(), LARGEST_REQUEST, |bytes| {
+        let end = link.read(Vec::new(), LARGEST_REQUEST, |bytes| {
             if let Ok(ClientMessage::LagProbe(probe)) = ClientMessage::decode(&bytes) {
                 link.answer_lag(shared.clock.answer(probe));
                 return;
@@ -426,6 +426,11 @@ fn run_connection(shared: &Shared, slot: u16, link: &Arc<Link>, events: &Sender<
                 });
             }
         });
+        if let Closed::Lost(reason) = end
+            && !link.is_closing()
+        {
+            eprintln!("lost the connection {slot}: {reason}");
+        }
     });
 }
 

@@ -411,7 +411,10 @@ fn refusals_have_their_reasons() {
         is_playing(players[1])
     });
     // The third connection from one address is closed without a word.
-    assert_eq!(ending(server.join("Cid")), Ending::Closed(Closed::Lost));
+    assert!(matches!(
+        ending(server.join("Cid")),
+        Ending::Closed(Closed::Lost(_))
+    ));
 
     let server = CppServer::start(BLOCKS, 1);
     let mut ann = server.join("Ann");

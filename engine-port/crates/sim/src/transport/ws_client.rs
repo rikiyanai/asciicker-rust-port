@@ -97,7 +97,7 @@ fn run(address: &ServerAddress, state: &Mutex<State>, events: &Sender<ClientEven
     {
         let mut state = lock(state);
         if matches!(*state, State::Closed) {
-            return Closed::Lost;
+            return Closed::Lost("it was closed".into());
         }
         *state = State::Open(link.clone());
         let _ = events.send(ClientEvent::Connected);

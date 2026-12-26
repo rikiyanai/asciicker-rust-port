@@ -126,8 +126,8 @@ pub enum Closed {
     Unreachable(String),
     #[error("The server ended the connection ({code} {reason})")]
     ByServer { code: u16, reason: String },
-    #[error("The connection was lost.")]
-    Lost,
+    #[error("The connection was lost: {0}")]
+    Lost(String),
 }
 
 /// The client's end.
