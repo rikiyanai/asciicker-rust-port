@@ -42,6 +42,7 @@ CLI FLAGS:
   --freestyle           : Enable Freestyle line art (default OFF)
   --compositor          : Enable compositor node tree (default OFF)
   --line-thickness <float> : Freestyle line thickness (default 1.0)
+  --fit                 : Show the whole object (default OFF: 2.8 units around the origin)
 
 CAMERA MODES:
   - **track_to** (recommended): Uses TRACK_TO constraint for robust aiming.
@@ -197,6 +198,12 @@ def get_args():
         default=None,
         help="Without --keyframe-ranges: number of frames to render from scene frame_start "
              "(default: up to frame_end)"
+    )
+    parser.add_argument(
+        "--fit",
+        action="store_true",
+        help="Aim the manual camera at the object and widen the view if needed, "
+             "so that nothing of it is cut off at any angle or keyframe"
     )
 
     # Extract arguments after "--" separator
@@ -405,6 +412,64 @@ def _parse_keyframe_ranges(json_str):
     return ranges
 
 
+def _keyframes(start_frame, end_frame, count=None):
+    """The keyframes to render: `count` spread evenly over the range, or every one."""
+    length = end_frame - start_frame
+    if count is None:
+        count = length + 1
+    return [start_frame + index * length // max(count - 1, 1) for index in range(count)]
+
+
+def _last_sequential_frame(scene, args):
+    """End of the sequential mode."""
+    if args.frames is not None:
+        return scene.frame_start + args.frames - 1
+    return scene.frame_end
+
+
+def fit_to_object(obj, cam, args):
+    """Move the camera orbit and the lights to the object, and widen the view if needed (--fit).
+
+    The pictures are those that the default view gives of the same object moved to the origin
+    and, if it is too large for the view, made smaller.
+    """
+    if args.camera_mode != "manual" or args.camera_z_ratio:
+        raise ValueError("--fit needs --camera-mode manual without --camera-z-ratio")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from framing import view_of
+
+    scene = bpy.context.scene
+    ranges = _parse_keyframe_ranges(args.keyframe_ranges)
+    if ranges:
+        keyframes = [
+            keyframe for kr in ranges
+            for keyframe in _keyframes(kr["start"], kr["end"], kr["count"])
+        ]
+    else:
+        keyframes = _keyframes(scene.frame_start, _last_sequential_frame(scene, args))
+    default = cam.data.ortho_scale
+    center, scale = view_of(obj, keyframes, args.angles, 0.0, (0.0, 0.0), default)
+    larger = scale / default
+
+    # The orbit and the lights hang on a parent. The size is applied to them, as a camera
+    # ignores the size of its parent.
+    pivot = bpy.data.objects.new("RenderPivot", None)
+    scene.collection.objects.link(pivot)
+    pivot.location = center
+    cam.parent = pivot
+    cam.matrix_parent_inverse.identity()
+    cam.data.ortho_scale = scale
+    cam.data.clip_start *= larger
+    cam.data.clip_end *= larger
+    args.distance *= larger
+    for light in [o for o in scene.objects if o.type == "LIGHT"]:
+        light.parent = pivot
+        light.location *= larger
+        light.data.energy *= larger ** 2
+        light.data.shadow_soft_size *= larger
+    print(f"View: {scale:.3f} units around {tuple(round(value, 3) for value in center)}")
+
+
 def _render_angle_frames(cam, scene, args, angle_idx, start_frame, end_frame, frame_offset=0, count=None):
     """Render frames for one camera angle over a keyframe range.
 
@@ -425,7 +490,7 @@ def _render_angle_frames(cam, scene, args, angle_idx, start_frame, end_frame, fr
     Returns:
         List[str]: Rendered frame paths.
     """
-    distance = 10  # Fixed orbit radius in Blender units
+    distance = args.distance  # Orbit radius in Blender units
     angle_deg = angle_idx * (360.0 / args.angles)
     angle_rad = radians(angle_deg)
 
@@ -440,11 +505,8 @@ def _render_angle_frames(cam, scene, args, angle_idx, start_frame, end_frame, fr
     bpy.context.view_layer.update()
 
     frame_paths = []
-    length = end_frame - start_frame
-    if count is None:
-        count = length + 1
-    for index in range(count):
-        scene.frame_set(start_frame + index * length // max(count - 1, 1))
+    for index, keyframe in enumerate(_keyframes(start_frame, end_frame, count)):
+        scene.frame_set(keyframe)
         output_idx = frame_offset + index
         filename = f"angle_{angle_idx}_frame_{output_idx:04d}.png"
         filepath = os.path.join(args.output, filename)
@@ -525,9 +587,7 @@ def render_turntable_frames(obj, cam, args):
     else:
         # Sequential fallback: render from scene frame_start to frame_end
         start_frame = scene.frame_start
-        end_frame = scene.frame_end
-        if args.frames is not None:
-            end_frame = start_frame + args.frames - 1
+        end_frame = _last_sequential_frame(scene, args)
 
         for angle_idx in range(args.angles):
             paths = _render_angle_frames(
@@ -672,6 +732,9 @@ def render(args):
     setup_scene(args)
     cam = setup_camera(obj, args)
     setup_lighting()
+    args.distance = 10
+    if args.fit:
+        fit_to_object(obj, cam, args)
 
     # Render turntable frames
     frame_paths = render_turntable_frames(obj, cam, args)

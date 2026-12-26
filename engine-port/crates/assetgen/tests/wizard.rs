@@ -21,6 +21,7 @@ fn talk(staging: &Path, answers: &[&str]) -> (String, Result<(), Stop>) {
         out: &mut out,
         color: false,
         staging: staging.into(),
+        fit: false,
         browse: None,
         open: |program, path| {
             assert_eq!(program, "xp_sprite_editor");

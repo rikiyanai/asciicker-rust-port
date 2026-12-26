@@ -36,6 +36,8 @@ pub struct Wizard<'a> {
     pub color: bool,
     /// Folder for everything that is written.
     pub staging: PathBuf,
+    /// Whether a rendered scene shows the whole object ([`Scene::fit`]).
+    pub fit: bool,
     /// Lets the user pick a file, if there is a dialog for that; `None` means none was picked.
     pub browse: Option<fn(&Files) -> Option<PathBuf>>,
     /// Opens a file in a program that lies beside this one.
@@ -106,13 +108,14 @@ impl Answers {
         (frames.ok().filter(|frames| !frames.is_empty())).unwrap_or_else(|| vec![1])
     }
 
-    fn job(&self) -> Job {
+    fn job(&self, fit: bool) -> Job {
         let source = match self.intent {
             Intent::Render => Source::Blender(Scene {
                 file: PathBuf::from(&self.scene),
                 object: self.object.clone(),
                 resolution: self.resolution,
                 ranges: self.ranges.clone(),
+                fit,
             }),
             _ => Source::Picture(PathBuf::from(&self.picture)),
         };
@@ -164,7 +167,7 @@ impl Wizard<'_> {
         }
 
         self.title("RUNNING PIPELINE...")?;
-        match pipeline::run(&answers.job(), &self.staging, self.out) {
+        match pipeline::run(&answers.job(self.fit), &self.staging, self.out) {
             Ok(path) => self.show_result(&path),
             Err(Error(text)) => {
                 let text = self.red(&format!("Pipeline error: {text}"));
@@ -316,7 +319,7 @@ impl Wizard<'_> {
 
     fn ask_confirmation(&mut self, answers: &mut Answers) -> Answer<Step> {
         self.title("ANALYSIS SUMMARY")?;
-        let job = answers.job();
+        let job = answers.job(self.fit);
         let frames: Vec<String> = job.frames.iter().map(usize::to_string).collect();
         let mut rows = vec![("Intent", answers.intent.name().to_owned())];
         if let Some(template) = &job.template {
@@ -328,6 +331,9 @@ impl Wizard<'_> {
         if let Source::Blender(scene) = &job.source {
             rows.push(("Blender object", scene.object.clone()));
             rows.push(("Render resolution", format!("{}px", scene.resolution)));
+            if scene.fit {
+                rows.push(("View", "whole object".into()));
+            }
             cell = scene.frame_size();
         }
         rows.extend([

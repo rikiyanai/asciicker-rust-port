@@ -25,6 +25,7 @@ const REPLY_LIMIT: Duration = Duration::from_secs(30);
 
 const RENDER_SPRITE: &str = include_str!("../blender/render_sprite.py");
 const RENDER_UNIFIED: &str = include_str!("../blender/render_unified.py");
+const FRAMING: &str = include_str!("../blender/framing.py");
 const RENDER_PAYLOAD: &str = include_str!("../blender/render_payload.py");
 
 #[derive(Debug, Clone)]
@@ -37,6 +38,9 @@ pub struct Scene {
     pub resolution: usize,
     /// One for each animation, or none: then the frames follow from the start of the scene.
     pub ranges: Vec<Range>,
+    /// Shows the whole object, wherever it stands. Otherwise the view is that of the C++ version
+    /// and may cut it off.
+    pub fit: bool,
 }
 
 /// The keyframes of one animation; its frames are spread evenly over them.
@@ -81,6 +85,25 @@ pub fn render(
             request.run_blender(&find_blender()?)?
         }
     };
+    let is_empty = |alpha: &Vec<u8>| alpha.iter().all(|&alpha| alpha == 0);
+    let cut = request.frames_with_ink_at_the_edge(&sheet);
+    if sheet.alpha.as_ref().is_some_and(is_empty) {
+        writeln!(
+            out,
+            "   All frames are empty: the option --fit finds an object that stands elsewhere"
+        )?;
+    } else if cut > 0 {
+        let hint = if scene.fit {
+            "something besides the object is in the view"
+        } else {
+            "the object may be cut off, the option --fit shows all of it"
+        };
+        let all = angles * frames;
+        writeln!(
+            out,
+            "   {cut} of {all} frames are drawn up to their edge: {hint}"
+        )?;
+    }
     Ok(by_alpha(sheet))
 }
 
@@ -123,6 +146,20 @@ impl Request<'_> {
         Ok(sheet)
     }
 
+    fn frames_with_ink_at_the_edge(&self, sheet: &Picture) -> usize {
+        let Some(alpha) = &sheet.alpha else { return 0 };
+        let size = self.scene.frame_size();
+        let is_cut = |angle: usize, frame: usize| {
+            let ink = |x, y| alpha[(angle * size + y) * sheet.width + frame * size + x] > 0;
+            let last = size - 1;
+            (0..size).any(|i| ink(i, 0) || ink(i, last) || ink(0, i) || ink(last, i))
+        };
+        let frames = (0..self.angles).flat_map(|angle| (0..self.frames).map(move |i| (angle, i)));
+        frames
+            .filter(|&(angle, frame)| is_cut(angle, frame))
+            .count()
+    }
+
     /// Lets the running Blender render, if it has the scene open.
     fn ask_add_on(&self, address: SocketAddr, staging: &Path) -> Result<Picture> {
         let file = self.file()?;
@@ -130,8 +167,8 @@ impl Request<'_> {
         if asciicker_viewer::resolve(Path::new(open.trim())) != file {
             fail!("the running Blender shows another scene: '{}'", open.trim());
         }
-        // The command of the add-on does not know keyframe ranges.
-        if self.scene.ranges.is_empty() {
+        // The command of the add-on knows neither keyframe ranges nor this view.
+        if self.scene.ranges.is_empty() && !self.scene.fit {
             let size = self.scene.frame_size();
             let request = json!({
                 "asset_name": self.name,
@@ -191,10 +228,11 @@ impl Request<'_> {
             "angles": self.angles,
             "keyframes": self.keyframes(),
             "size": self.scene.frame_size(),
+            "fit": self.scene.fit,
         });
         // A JSON text is also a Python text.
         let text = Value::from(parameters.to_string());
-        format!("import json\nPARAMETERS = json.loads({text})\n{RENDER_PAYLOAD}")
+        format!("import json\nPARAMETERS = json.loads({text})\n{FRAMING}\n{RENDER_PAYLOAD}")
     }
 
     fn run_blender(&self, blender: &Path) -> Result<Picture> {
@@ -206,6 +244,7 @@ impl Request<'_> {
         std::fs::create_dir(&frames)?;
         std::fs::write(scripts.join("render_sprite.py"), RENDER_SPRITE)?;
         std::fs::write(scripts.join("render_unified.py"), RENDER_UNIFIED)?;
+        std::fs::write(scripts.join("framing.py"), FRAMING)?;
 
         let command = || {
             let mut command = Command::new(blender);
@@ -243,6 +282,9 @@ impl Request<'_> {
         ];
         for (option, number) in numbers {
             render.args([option, &number.to_string()]);
+        }
+        if self.scene.fit {
+            render.arg("--fit");
         }
         if !self.scene.ranges.is_empty() {
             let ranges = (self.scene.ranges.iter()).map(|range| {
@@ -435,6 +477,7 @@ mod tests {
             object: "Cube \"1\"".into(),
             resolution: 12,
             ranges: Vec::new(),
+            fit: false,
         }
     }
 
@@ -528,11 +571,22 @@ mod tests {
         assert_eq!(sheet.unwrap_err().0, "Render failed: no camera");
 
         // A sheet of the wrong size is not cut into wrong frames.
-        let (sheet, _) = ask(&scene, 2, vec![open, picture.to_string()]);
+        let (sheet, _) = ask(&scene, 2, vec![open.clone(), picture.to_string()]);
         assert_eq!(
             sheet.unwrap_err().0,
             "Blender rendered 96x192 px instead of 192x192"
         );
+
+        // The command of the add-on cannot fit its view, so the program goes at once.
+        let result = printed(&json!({ "image": data }).to_string());
+        let fitted = Scene {
+            fit: true,
+            ..scene.clone()
+        };
+        let (sheet, commands) = ask(&fitted, 1, vec![open, result]);
+        assert_eq!(sheet.unwrap().height, 192);
+        let code = commands[1]["params"]["code"].as_str().unwrap();
+        assert!(code.contains(r#"\"fit\":true"#), "{code}");
 
         let (sheet, _) = ask(&scene, 1, vec![printed("/other.blend\n")]);
         let error = sheet.unwrap_err().0;
@@ -540,6 +594,27 @@ mod tests {
             error,
             "the running Blender shows another scene: '/other.blend'"
         );
+    }
+
+    #[test]
+    fn a_frame_drawn_up_to_its_edge_is_noticed() {
+        let scene = scene(Path::new("a.blend"));
+        let request = Request {
+            scene: &scene,
+            name: "cube",
+            angles: 2,
+            frames: 3,
+        };
+        let mut sheet = Picture::new(288, 192, [0; 3]);
+        assert_eq!(request.frames_with_ink_at_the_edge(&sheet), 0);
+        let mut alpha = vec![0; 288 * 192];
+        // Beside the edge of the first frame, at the left and the bottom of the second, and at
+        // the bottom of the last.
+        for (x, y) in [(1, 1), (96, 50), (97, 95), (200, 191)] {
+            alpha[y * 288 + x] = 1;
+        }
+        sheet.alpha = Some(alpha);
+        assert_eq!(request.frames_with_ink_at_the_edge(&sheet), 2);
     }
 
     #[test]

@@ -144,9 +144,18 @@ cargo run --release -p asciicker-assetgen
 
 A template (`crates/assetgen/templates/*.json`) names the layout of a common sheet. `ASSET_PIPELINE_ENABLE_AUTO_DOWNSCALE=1`
 reduces a larger picture to its size. The generator starts Blender by itself; the picture then shows 2.8 units around the origin
-of the scene, as in the C++ version, so put the middle of the object there. A Blender that already shows the scene and has the
-MCP add-on renders instead, and fits the picture to the object. `cargo test -p asciicker-assetgen` compares whole sheets with those of the Python
-pipeline; `crates/assetgen/scripts/record_reference.py` records them again.
+of the scene, as in the C++ version. A figure that stands on the ground is cut off there, and the generator says so. With the
+option `--fit` it shows the whole object in all frames and at all angles, wherever it stands:
+
+```bash
+cargo run --release -p asciicker-assetgen -- --fit
+```
+
+A Blender that already shows the scene and has the MCP add-on renders instead. It fits the picture to the object as it is at
+that moment, with `--fit` to all frames.
+
+`cargo test -p asciicker-assetgen` compares whole sheets with those of the Python pipeline;
+`crates/assetgen/scripts/record_reference.py` records them again.
 
 ## Sprite editor
 

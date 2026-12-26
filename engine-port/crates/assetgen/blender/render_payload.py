@@ -1,4 +1,5 @@
-# Runs inside Blender, sent through the add-on; PARAMETERS is set before this text.
+# Runs inside Blender, sent through the add-on; PARAMETERS is set before this text,
+# and framing.py is put before it.
 import base64
 import math
 import os
@@ -29,6 +30,13 @@ low = mathutils.Vector([min(corner[i] for corner in corners) for i in range(3)])
 high = mathutils.Vector([max(corner[i] for corner in corners) for i in range(3)])
 center = (low + high) / 2
 extent = max(high - low)
+scale = extent * 1.2
+if PARAMETERS["fit"]:
+    fitted, scale = view_of(
+        target, PARAMETERS["keyframes"], PARAMETERS["angles"], 0.5, tuple(center)[:2], scale
+    )
+    center = mathutils.Vector(fitted)
+    extent = scale / 1.2
 
 scene = bpy.context.scene
 added = []
@@ -57,7 +65,9 @@ light("MCP_Area", "AREA", center + mathutils.Vector((0, 0, far)), extent * 200).
 
 camera_data = bpy.data.cameras.new("MCP_RenderCam")
 camera_data.type = "ORTHO"
-camera_data.ortho_scale = extent * 1.2
+camera_data.ortho_scale = scale
+if PARAMETERS["fit"]:
+    camera_data.clip_end = max(camera_data.clip_end, extent * 10)
 camera = add("MCP_RenderCam", camera_data, center)
 track = camera.constraints.new("TRACK_TO")
 track.target = add("MCP_Target", None, center)

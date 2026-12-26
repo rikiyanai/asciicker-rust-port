@@ -13,6 +13,9 @@ struct Args {
     /// Wait for the Enter key at the end, for a console that closes with the program
     #[arg(long)]
     wait: bool,
+    /// Show the whole object of a Blender scene, not what is within 1.4 units of the origin
+    #[arg(long)]
+    fit: bool,
 }
 
 fn main() -> ExitCode {
@@ -24,6 +27,7 @@ fn main() -> ExitCode {
         out: &mut out,
         color: shows_color(),
         staging: PathBuf::from("staging"),
+        fit: args.fit,
         browse: file_dialog(),
         open: open_beside,
     };

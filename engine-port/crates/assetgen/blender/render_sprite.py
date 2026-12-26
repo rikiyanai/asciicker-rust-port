@@ -71,6 +71,8 @@ def get_args():
                         help="JSON array of per-animation keyframe ranges (forwarded to render_unified)")
     parser.add_argument("--frames", type=int, default=None,
                         help="Number of frames without keyframe ranges (forwarded to render_unified)")
+    parser.add_argument("--fit", action="store_true",
+                        help="Show the whole object (forwarded to render_unified)")
 
     # WHY: Extract only the portion of sys.argv after "--" to avoid parsing
     # Blender's own flags (e.g. -b, -P) which would cause argparse errors.
@@ -108,6 +110,9 @@ def main():
 
     if args.frames is not None:
         unified_argv.extend(["--frames", str(args.frames)])
+
+    if args.fit:
+        unified_argv.append("--fit")
 
     # Replace sys.argv and call unified core
     sys.argv = ["render_unified.py", "--"] + unified_argv
