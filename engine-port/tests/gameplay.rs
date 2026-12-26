@@ -41,6 +41,7 @@ use asciicker_sim::protocol::TICK_US;
 use asciicker_sim::transport::{Health, Limits, ServerTransport, WsServer, WsServerConfig};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
@@ -332,6 +333,53 @@ fn a_player_walks_with_the_keys() {
     player.play(1);
     assert_ne!(player.get::<Intent>().yaw, turned);
     assert_eq!(player.get::<GameCamera>().yaw, player.get::<Intent>().yaw);
+}
+
+/// The picture can take long at any time between two messages to the server. The turn made then is
+/// what the player sees, and what the server hears.
+#[test]
+fn turns_with_keys_and_mouse_survive_slow_frames() {
+    let mut player = Player::new(Session::Single, meadow(Vec::new(), Vec::new()));
+    player.begin();
+    player.tap(KeyCode::KeyV, "v");
+    let frames = |player: &mut Player, count, milliseconds| {
+        let length = Duration::from_millis(milliseconds);
+        player
+            .0
+            .insert_resource(TimeUpdateStrategy::ManualDuration(length));
+        player.play(count);
+    };
+    for fast_frames in 40..46 {
+        for with_mouse in [true, false] {
+            frames(&mut player, fast_frames, 7);
+            let before = player.get::<Intent>().yaw;
+            let turned = if with_mouse {
+                player
+                    .0
+                    .world_mut()
+                    .write_message(WindowEvent::MouseMotion(MouseMotion {
+                        delta: Vec2::new(100.0, 0.0),
+                    }));
+                frames(&mut player, 1, 260);
+                15.0
+            } else {
+                player.hold(KeyCode::KeyE);
+                frames(&mut player, 1, 260);
+                player.release(KeyCode::KeyE);
+                45.0
+            };
+            frames(&mut player, 60, 7);
+            let yaw = player.get::<Intent>().yaw;
+            let off = |yaw: f32| (yaw - before - turned + 180.0).rem_euclid(360.0) - 180.0;
+            let state = player.get::<Game>().client().unwrap().me().unwrap().state;
+            println!(
+                "{fast_frames} {with_mouse}: {before} to {yaw}, server {}",
+                state.yaw
+            );
+            assert!(off(yaw).abs() < 0.5, "from {before} to {yaw}");
+            assert!(off(state.yaw).abs() < 0.5, "server at {}", state.yaw);
+        }
+    }
 }
 
 #[test]
