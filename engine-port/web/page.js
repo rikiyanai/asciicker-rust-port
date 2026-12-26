@@ -3,6 +3,7 @@
 import {
   addressWith, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
+import { keepMouse } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
 
 const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
@@ -235,32 +236,6 @@ function onKey(event) {
   if (!element("help").hidden || !element("login").hidden) return;
   if (isBrowserKey(event)) event.stopPropagation();
   else event.preventDefault();
-}
-
-/**
- * In first person the game takes the mouse. Browsers refuse that to a window in the background
- * and for a second after Escape, which also gives the mouse back; then a click takes it.
- */
-function keepMouse(game, screen) {
-  let isWanted = false;
-  const take = async () => {
-    try {
-      await Element.prototype.requestPointerLock.call(game);
-    } catch {
-      // Refused, until the next click.
-    }
-  };
-  game.requestPointerLock = () => {
-    isWanted = true;
-    return take();
-  };
-  document.exitPointerLock = () => {
-    isWanted = false;
-    Document.prototype.exitPointerLock.call(document);
-  };
-  screen.addEventListener("pointerdown", () => {
-    if (isWanted && !document.pointerLockElement) take();
-  });
 }
 
 /** Browsers let sound begin only with a click or a key, and may stop it later. */

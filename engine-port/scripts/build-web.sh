@@ -12,7 +12,7 @@ mkdir .web
 build_wasm asciicker .web asciicker web
 ${ASCIICKER:-cargo run --release --} web-pack --web .web "$@"
 
-cp web/index.html web/page.css web/page.js web/address.js web/rain.js .web/
+cp web/index.html web/page.css web/page.js web/address.js web/mouse.js web/rain.js .web/
 cp assets/icons/app.png .web/icon.png
 version=$(cat .web/* | sha256sum | cut -c1-12)
 size=$(wc -c < .web/asciicker_bg.wasm | tr -d ' ')

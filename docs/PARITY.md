@@ -18,7 +18,7 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 | Extended glyphs | material and sprite glyph profiles, atlas | done: compared on every map that has them. In the window every cell of these four maps shows the glyph of the atlas or of the code page that belongs there, or something that moved on between the two captures; tried with cells of 8, 10, 12, 14, 16, 20 and 24 pixels. For all 14 sizes a test compares the pixels of the glyphs with the sampling of the C++ shader. No map or figure of the runtime uses a glyph that the port lacks |
 | HUD | status, ping, bars, labels, minimap, inventory, pickup strip | done: compared at four sizes (`tests/ui_*_parity.rs`) |
 | Menus, settings, talk box, on-screen keyboard, gamepad mapping | | done: compared, with random input (`tests/menu_parity.rs`) |
-| Input | keyboard, mouse, touch, gamepad | done: forces and mappings compared. Not tried with a real gamepad or touch screen |
+| Input | keyboard, mouse, touch, gamepad | done: forces and mappings compared. Not tried with a real gamepad or touch screen. In a browser the mouse turns the view in first person, tried in Chrome with a stand-in for its pointer lock: a remote-controlled tab that is not the one shown is refused the real one |
 | Audio, weather | | done: triggers and snow compared. Nobody has listened yet |
 | Window, fonts, zoom, command line, installers | | done: zoom and full screen tried in the real window on Windows. The installers fetch a release and can only be tried after the next one |
 | Terminal client | Windows, Linux, macOS | bytes compared (`tests/terminal_output.rs`); tried on Windows only |

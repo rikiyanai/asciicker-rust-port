@@ -1,8 +1,9 @@
 use bevy::ecs::system::RunSystemOnce;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
-use bevy::window::{WindowEvent, WindowFocused};
+use bevy::window::{CursorGrabMode, CursorOptions, WindowEvent, WindowFocused};
 
 use super::action::*;
 use super::controls::{Contact, Controls, Input, KeyEvent, Role, Screen};
@@ -771,6 +772,48 @@ fn window_events_become_the_intent() {
         .world_mut()
         .run_system_once(|mut actions: MessageReader<Action>| actions.read().count());
     assert_eq!(actions.unwrap(), 0);
+}
+
+#[test]
+fn first_person_takes_the_mouse_and_turns_with_it() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, super::InputPlugin));
+    let window = app.world_mut().spawn(CursorOptions::default()).id();
+    let check = |app: &mut App, key: Option<(KeyCode, &str)>, grab_mode, yaw| {
+        if let Some((key_code, text)) = key {
+            app.world_mut()
+                .write_message(WindowEvent::KeyboardInput(KeyboardInput {
+                    key_code,
+                    logical_key: Key::Character(text.into()),
+                    state: ButtonState::Pressed,
+                    text: Some(text.into()),
+                    repeat: false,
+                    window,
+                }));
+        }
+        app.world_mut()
+            .write_message(WindowEvent::MouseMotion(MouseMotion {
+                delta: Vec2::new(100.0, 0.0),
+            }));
+        app.update();
+        let cursor = app.world().get::<CursorOptions>(window).unwrap();
+        assert_eq!(
+            (cursor.grab_mode, cursor.visible),
+            (grab_mode, grab_mode == CursorGrabMode::None)
+        );
+        assert_eq!(app.world().resource::<Intent>().yaw, yaw);
+    };
+    let v = Some((KeyCode::KeyV, "v"));
+    let menu = Some((KeyCode::Backslash, "\\"));
+    check(&mut app, None, CursorGrabMode::None, 0.0);
+    // What the mouse does right after the key counts, even within a frame.
+    check(&mut app, v, CursorGrabMode::Locked, 15.0);
+    check(&mut app, None, CursorGrabMode::Locked, 30.0);
+    // The menu needs the mouse.
+    check(&mut app, menu, CursorGrabMode::None, 30.0);
+    app.world_mut().resource_mut::<UiState>().menu = false;
+    check(&mut app, None, CursorGrabMode::Locked, 45.0);
+    check(&mut app, v, CursorGrabMode::None, 45.0);
 }
 
 // --- Compared with C++, see scripts/cp437_reference/record_input.cpp ---
