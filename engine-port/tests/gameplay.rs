@@ -13,7 +13,7 @@ use asciicker_engine::asset_loader::xp_sprite::parse_xp;
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::{InputPlugin, Intent, Screen, Situation, UiAreas, UiTarget};
+use asciicker_engine::input::{InputPlugin, Intent, Screen, Situation, UiAreas, UiState, UiTarget};
 use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus, available_maps, shared_name};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
@@ -54,6 +54,8 @@ const CROSSBOW: u16 = 417;
 const BLOCK: u16 = 420;
 const STEPS: u16 = 422;
 const WILD_SPIDER: u16 = 433;
+/// The finger that walks.
+const THUMB: u64 = 7;
 
 /// A player at the keyboard.
 struct Player(App);
@@ -235,6 +237,23 @@ impl Player {
                 force: None,
                 id,
             }));
+    }
+
+    /// Where something of the interface is.
+    fn cell_of(&self, wanted: UiTarget) -> Option<[i32; 2]> {
+        let areas = self.get::<UiAreas>();
+        let mut cells = (0..80).flat_map(|y| (0..100).map(move |x| [x, y]));
+        cells.find(|&cell| areas.hit(cell, |target| target == wanted).is_some())
+    }
+
+    /// Touches a cell for a moment, with another finger than the one that walks.
+    fn tap_cell(&mut self, [column, row]: [i32; 2]) {
+        let place = [6 + column * 8 + 4, 6 + (79 - row) * 8 + 4];
+        assert_eq!(self.get::<Screen>().cell(place), [column, row]);
+        self.touch(THUMB + 1, TouchPhase::Started, place);
+        self.play(1);
+        self.touch(THUMB + 1, TouchPhase::Ended, place);
+        self.play(1);
     }
 
     fn play(&mut self, ticks: u32) {
@@ -716,46 +735,39 @@ fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
     assert!(player.owns("yy", true));
 }
 
-/// Nobody takes blocks and creatures by itself. On a phone one touches them in the strip.
-#[test]
-fn one_finger_walks_while_another_one_takes_a_block() {
+/// A player with a phone, who has just walked to a block and sees it in the strip. The thumb is
+/// still down.
+fn player_with_fingers() -> Player {
     let mut player = Player::new(
         Session::Single,
         meadow(vec![item(BLOCK, 0.0, 20.0)], Vec::new()),
     );
-    let screen = Screen {
+    player.0.insert_resource(Screen {
         size: [812, 652],
         cells: [100, 80],
         font: [8, 8],
         origin: [6, 6],
-    };
-    player.0.insert_resource(screen);
+    });
     draw_blocks(&mut player);
     player.begin();
-
-    let [thumb, other] = [7, 8];
-    player.touch(thumb, TouchPhase::Started, [500, 500]);
+    player.touch(THUMB, TouchPhase::Started, [500, 500]);
     player.play(1);
-    player.touch(thumb, TouchPhase::Moved, [500, 350]);
-    let slot = |player: &Player| {
-        let areas = player.get::<UiAreas>();
-        let is_slot = |target| target == UiTarget::PickupSlot(0);
-        let mut cells = (0..80).flat_map(|y| (0..100).map(move |x| [x, y]));
-        cells.find(|&cell| areas.hit(cell, is_slot).is_some())
-    };
+    player.touch(THUMB, TouchPhase::Moved, [500, 350]);
     player.wait("see the block in the strip", 5, |player| {
-        slot(player).is_some()
+        player.cell_of(UiTarget::PickupSlot(0)).is_some()
     });
+    // The server knows only a little later that it is near enough.
     player.play(3);
-    assert!(!player.owns("yy", false), "nobody asked for it");
+    player
+}
 
-    let [column, row] = slot(&player).unwrap();
-    let place = [6 + column * 8 + 4, 6 + (79 - row) * 8 + 4];
-    assert_eq!(screen.cell(place), [column, row]);
+/// Nobody takes blocks and creatures by itself. On a phone one touches them in the strip.
+#[test]
+fn one_finger_walks_while_another_one_takes_a_block() {
+    let mut player = player_with_fingers();
+    assert!(!player.owns("yy", false), "nobody asked for it");
     let from = player.pos();
-    player.touch(other, TouchPhase::Started, place);
-    player.play(1);
-    player.touch(other, TouchPhase::Ended, place);
+    player.tap_cell(player.cell_of(UiTarget::PickupSlot(0)).unwrap());
     player.wait("take the block", 2, |player| {
         assert!((player.pos()[2] - GROUND).abs() < 1.0, "it does not jump");
         player.owns("yy", false)
@@ -763,11 +775,35 @@ fn one_finger_walks_while_another_one_takes_a_block() {
     player.play(15);
     assert!(player.pos()[1] > from[1] + 5.0, "it walks on");
 
-    player.touch(thumb, TouchPhase::Ended, [500, 350]);
+    player.touch(THUMB, TouchPhase::Ended, [500, 350]);
     player.play(60);
     let rest = player.pos();
     player.play(15);
     assert_eq!(player.pos(), rest);
+}
+
+/// In Y92 an open bag blocked what one did in it, so touching an item did nothing.
+#[test]
+fn fingers_open_the_bag_and_use_what_is_in_it() {
+    const CORNER: [i32; 2] = [2, 77];
+    let mut player = player_with_fingers();
+    player.touch(THUMB, TouchPhase::Ended, [500, 350]);
+    player.tap_cell(player.cell_of(UiTarget::PickupSlot(0)).unwrap());
+    player.wait("take the block", 2, |player| player.owns("yy", false));
+
+    player.tap_cell(CORNER);
+    assert!(player.get::<UiState>().inventory);
+    player.play(2);
+    let mut owned = player.get::<OwnedItems>().0.iter();
+    let row = owned.position(|item| item.label.contains("yy")).unwrap();
+    let cell = player.cell_of(UiTarget::InventoryRow(row));
+    player.tap_cell(cell.expect("the block in the bag"));
+    player.wait("take it in hand", 2, |player| player.owns("yy", true));
+
+    player.tap_cell(CORNER);
+    assert!(!player.get::<UiState>().inventory);
+    player.play(2);
+    assert!(player.get::<HeldPreview>().0.is_some());
 }
 
 /// Goes to somewhere at this distance or a little less in small steps. After a long way players
