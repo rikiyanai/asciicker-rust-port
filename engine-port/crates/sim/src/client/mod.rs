@@ -142,6 +142,8 @@ struct InputState {
     /// Messages that still have to ask for the jump.
     jump_messages: u8,
     yaw: Option<f32>,
+    /// The yaw of the last message.
+    sent_yaw: f32,
     turned_at_us: Option<u64>,
 }
 
@@ -278,6 +280,7 @@ impl ClientSession {
         input.sent_at_us = Some(self.now_us);
         // 0 means "nothing yet".
         input.last_seq = input.last_seq.checked_add(1).unwrap_or(1);
+        input.sent_yaw = control.yaw;
         let message = MoveInput::new(control.force, control.yaw, flags, input.last_seq);
         self.send(ClientMessage::Move(message));
     }
@@ -484,7 +487,9 @@ impl ClientSession {
         let is_turning = input
             .turned_at_us
             .is_some_and(|turned| self.now_us.saturating_sub(turned) < TURN_PAUSE_US);
-        let is_answered = input.last_seq == 0 || state.applied_input_seq == input.last_seq;
+        let is_sent = input.yaw == Some(input.sent_yaw);
+        let is_answered =
+            input.last_seq == 0 || is_sent && state.applied_input_seq == input.last_seq;
         let yaw = wrap_degrees(state.yaw);
         let is_different = input
             .yaw

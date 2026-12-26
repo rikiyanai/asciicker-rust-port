@@ -271,6 +271,37 @@ fn the_camera_follows_the_server_only_when_it_is_up_to_date() {
     assert!(turned(1200 * MS, 4, 44.0, 50.0));
 }
 
+/// The game controls first and updates then, so the session learns of a slow frame only after it.
+#[test]
+fn a_turn_that_is_not_sent_yet_survives_a_slow_frame() {
+    let (mut script, mut session) = playing();
+    let mut frame = |now, yaw| {
+        session.control(Control {
+            yaw,
+            ..Control::default()
+        });
+        // The server answers at once, with what it was told last.
+        for message in script.received() {
+            if let ClientMessage::Move(input) = message {
+                let mut me = actor(0, [0.0; 3]);
+                me.yaw = input.yaw();
+                me.applied_input_seq = input.seq;
+                script.snapshot(false, &[me]);
+            }
+        }
+        script.snapshot(false, &[]);
+        session.update(now);
+        let news = session.take_news();
+        news.iter().any(|news| matches!(news, News::Turned(_)))
+    };
+    assert!(!frame(1000 * MS, 0.0));
+    assert!(!frame(1005 * MS, 0.0));
+    // Too early for the next message, and then the picture takes long.
+    assert!(!frame(1300 * MS, -15.0), "turned back");
+    assert!(!frame(1310 * MS, -15.0));
+    assert!(!frame(1600 * MS, 15.0));
+}
+
 #[test]
 fn items_change_owners() {
     let (mut script, mut session) = playing();
