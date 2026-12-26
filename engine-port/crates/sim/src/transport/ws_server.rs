@@ -409,6 +409,7 @@ fn finish(shared: &Shared, mut stream: TcpStream, bytes: &[u8]) -> io::Result<Op
 
 fn run_connection(shared: &Shared, slot: u16, link: &Arc<Link>, events: &Sender<ServerEvent>) {
     let _ = events.send(ServerEvent::Connected { slot });
+    let opened = Instant::now();
     thread::scope(|scope| {
         scope.spawn(|| link.run_writer(&shared.clock));
         let end = link.read(Vec::new(), LARGEST_REQUEST, |bytes| {
@@ -429,7 +430,9 @@ fn run_connection(shared: &Shared, slot: u16, link: &Arc<Link>, events: &Sender<
         if let Closed::Lost(reason) = end
             && !link.is_closing()
         {
-            eprintln!("lost the connection {slot}: {reason}");
+            // The first is the time that `/health` tells too.
+            let [time, age] = [shared.started, opened].map(|start| start.elapsed().as_secs());
+            eprintln!("{time} s: lost the connection {slot} after {age} s: {reason}");
         }
     });
 }
