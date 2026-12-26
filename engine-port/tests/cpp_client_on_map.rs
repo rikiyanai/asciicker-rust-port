@@ -36,7 +36,10 @@ struct Game {
 
 impl Game {
     fn start(data: MapData, land: Arc<dyn Surroundings>) -> Self {
-        let mut host = Host::start(4, Limits::default(), data, land);
+        Self::on(Host::start(4, Limits::default(), data, land))
+    }
+
+    fn on(mut host: Host) -> Self {
         let mut ann = CppClient::start(&host, "Ann", "adventurer", MAP);
         let clients = &mut [&mut ann];
         play_until(&mut host, clients, None, 90, "Ann joins", |cpp, _| {
@@ -71,6 +74,44 @@ impl Game {
             "{theirs:?} is {ours:?}"
         );
         theirs
+    }
+
+    /// Who is this creature, as long as nobody rides it.
+    fn creature(&self, definition: u16) -> u16 {
+        let mut items = self.bob.session.world().items();
+        let item = items.find(|item| item.definition == definition);
+        item.expect("a creature").owner
+    }
+
+    /// Ann walks toward somebody, as far as she sees them, and around what is in the way.
+    fn walk_to(&mut self, whom: u16, is_there: impl Fn(&Report) -> bool) {
+        let [x, y] = [57.4f32.to_radians().sin(), 57.4f32.to_radians().cos()];
+        // The view of the map is turned.
+        let ways = [
+            ("w", [x, y]),
+            ("d", [y, -x]),
+            ("s", [-x, -y]),
+            ("a", [-y, x]),
+        ];
+        let mut turns = 0;
+        for _ in 0..80 {
+            let (from, to) = (self.ann.report.pos, self.ann.report.npcs[&whom].1);
+            let along = |way: [f32; 2]| way[0] * (to[0] - from[0]) + way[1] * (to[1] - from[1]);
+            let best = (0..4).max_by(|&a, &b| along(ways[a].1).total_cmp(&along(ways[b].1)));
+            let (key, _) = ways[(best.unwrap() + turns) % 4];
+            // The last steps are short.
+            let time = (distance(from, to) * 15.0).clamp(60.0, 500.0) as u64;
+            self.ann.tell(&format!("down {key}"));
+            self.play(Duration::from_millis(time), |_, _| ());
+            self.ann.tell(&format!("up {key}"));
+            self.play(Duration::from_millis(100), |_, _| ());
+            if is_there(&self.ann.report) {
+                return;
+            }
+            let is_held = time == 500 && distance(self.ann.report.pos, from) < 3.0;
+            turns = if is_held { turns + 1 } else { 0 };
+        }
+        panic!("she does not get there: {:?}", self.ann.report);
     }
 }
 
@@ -260,6 +301,38 @@ fn a_cpp_player_walks_on_the_map_of_the_port() {
 #[ignore = "needs the C++ client"]
 fn a_cpp_player_walks_on_the_fresh_map() {
     walks(load(Some("a3d/numabe/fresh_map.a3d")));
+}
+
+/// The C++ game does not know the creatures of Y92. It shows them all, does not take one by itself,
+/// and is hunted by the wild one.
+#[test]
+#[ignore = "needs the C++ client"]
+fn a_cpp_player_visits_the_creatures_of_the_map() {
+    let (mut data, land) = load(None);
+    data.enemy_generators.clear();
+    // She would take the bee, and riders are not hunted.
+    data.items.clear();
+    let mut host = Host::start(4, Limits::default(), data, land);
+    host.settle("original_game_map_y8");
+    let mut game = Game::on(host);
+    let [silver, wild] = [432, 433];
+    let ids: Vec<u16> = (430..=433).map(|kind| game.creature(kind)).collect();
+    let is_there = |id| game.ann.report.npcs[id].0[0] == i64::from(life::ALIVE);
+    assert!(ids.iter().all(is_there), "{:?}", game.ann.report.npcs);
+
+    let spider = game.creature(silver);
+    let is_beside = |report: &Report| distance(report.npcs[&spider].1, report.pos) < 1.5;
+    game.walk_to(spider, is_beside);
+    game.play(Duration::from_secs(1), |_, _| ());
+    let place = game.bob.session.world().actor(spider).unwrap().state.pos;
+    assert!(distance(place, game.ann.report.npcs[&spider].1) < 0.5);
+    assert_eq!(game.creature(silver), spider, "it is still free");
+    assert_eq!(game.ann.report.me[3], 100);
+
+    let spider = game.creature(wild);
+    game.walk_to(spider, |report| report.me[3] < 100);
+    game.play(Duration::from_secs(1), |_, _| ());
+    assert!(game.ann.is_playing() && game.ann.end.is_none());
 }
 
 #[test]

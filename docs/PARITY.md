@@ -36,6 +36,12 @@ arctangents differently: on macOS the first difference in nine of the ten is the
 33.447998 degrees, with the same position and health. What follows from it is not compared there. The game was played on
 Windows only.
 
+Tested again on 2026-12-26 after the wild spider could be reached (`4d7723a5`), at `a87e2fe2`: all tests of the rules, and
+those of the engine that play or have a server. Linux: 613 passed. macOS: 611 passed, and two of `watching.rs` failed,
+which measure how late others are shown. That Mac was busy, and gave these tests the lowest priority: with it they fail
+every time, without it sometimes, by 6 ms. They now measure again before they call a delay lasting, passed three
+times in a row there, and still find a client that never makes up for a delay.
+
 ## Deliberate differences
 
 - Steps (item 422) and pillars (423) are additions, and so are walls, doorways and slabs (424 to 426) (`docs/STRUCTURES.md`). C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see these, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).

@@ -38,7 +38,9 @@ Riders sit as they do on the wolf, without the wolf: that is the option `hides_m
   game or takes another mount.
 - Nobody can hurt them, and they hurt nobody, apart from wild ones.
 - C++ clients do not know them and show the red marker instead. A C++ player can fight the wild one and sees that it lives
-  on (`a_cpp_player_beats_a_wild_spider` in `crates/sim/tests/cpp_client.rs`, with the real client).
+  on (`a_cpp_player_beats_a_wild_spider` in `crates/sim/tests/cpp_client.rs`, with the real client). On the original map
+  it shows all four where they are and takes none by itself (`a_cpp_player_visits_the_creatures_of_the_map` in
+  `tests/cpp_client_on_map.rs`).
 
 The dark spider is wild. It has red eyes, starts out of sight of those who enter the game, and goes for the nearest player
 on foot within 47, slower than they walk. It bites for 8 points every 0.9 s. It leaves riders alone. Whoever takes its 10

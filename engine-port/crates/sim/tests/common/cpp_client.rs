@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asciicker_sim::client::*;
+use asciicker_sim::creatures;
 use asciicker_sim::map_data::MapData;
 use asciicker_sim::movement::Surroundings;
 use asciicker_sim::protocol::*;
@@ -100,6 +101,11 @@ impl Host {
             address,
             last: Instant::now(),
         }
+    }
+
+    /// Puts the creatures of a map on it, as the program does.
+    pub fn settle(&mut self, map: &str) {
+        self.server.settle(creatures::of_map(map));
     }
 
     pub fn update(&mut self) {

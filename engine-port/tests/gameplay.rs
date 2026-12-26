@@ -52,6 +52,7 @@ const SWORD: u16 = 409;
 const CROSSBOW: u16 = 417;
 const BLOCK: u16 = 420;
 const STEPS: u16 = 422;
+const WILD_SPIDER: u16 = 433;
 
 /// A player at the keyboard.
 struct Player(App);
@@ -610,6 +611,25 @@ fn the_companion_is_no_target() {
 fn a_player_with_a_sword_wins_without_a_key() {
     assert!(Settings::default().auto_attack);
     assert_wins(true, |_, _| ());
+}
+
+/// A sword reaches a wild spider from farther away than it bites, so the automatic attack has to
+/// know that, too.
+#[test]
+fn a_player_who_stands_still_with_a_sword_beats_a_wild_spider_unhurt() {
+    let items = vec![item(SWORD, 0.0, 8.0), item(WILD_SPIDER, 0.0, 45.0)];
+    let mut player = Player::new(Session::Single, meadow(items, Vec::new()));
+    player.begin();
+    player.hold(KeyCode::KeyW);
+    player.wait("find the sword", 10, |player| player.owns("sword", true));
+    player.release(KeyCode::KeyW);
+    let is_hunted = |player: &Player| {
+        let all = &player.get::<RemoteActors>().0;
+        all.iter().any(|actor| actor.kind == ActorKind::Enemy)
+    };
+    assert!(is_hunted(&player));
+    player.wait("beat the spider", 30, |player| !is_hunted(player));
+    assert_eq!(player.get::<LocalVitals>().hp, 100);
 }
 
 #[test]

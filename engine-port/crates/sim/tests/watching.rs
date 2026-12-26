@@ -316,10 +316,13 @@ fn other(session: &ClientSession) -> Option<&Actor> {
     session.world().actors().find(is_other)
 }
 
-/// What is seen before and after `trouble`, which comes five times.
+/// What is seen before and after `trouble`, which comes five times. A busy machine is late for a
+/// moment, too. Only a delay that stays is wrong, so what is seen after it gets four chances to be
+/// as before, on a network that takes `network_ms`.
 fn compare(
     what: &str,
     [walker, watcher]: [&str; 2],
+    network_ms: f64,
     mut trouble: impl FnMut(&mut Watcher),
 ) -> [Seen; 2] {
     let (ending, path) = (Ending::default(), Walk::default());
@@ -334,23 +337,29 @@ fn compare(
         watcher.watch(SECOND);
     }
     watcher.watch(2 * SECOND);
-    let after = watcher.watch(3 * SECOND);
-    println!(
-        "{what}: before {before:?}, after {after:?}, back {}",
-        watcher.back
-    );
+    let mut after = watcher.watch(3 * SECOND);
+    for _ in 0..3 {
+        println!(
+            "{what}: before {before:?}, after {after:?}, back {}",
+            watcher.back
+        );
+        if is_as_before([before, after], network_ms) {
+            break;
+        }
+        after = watcher.watch(3 * SECOND);
+    }
     assert!(watcher.back < 0.01, "back by {}", watcher.back);
     assert!(!ending.is_near());
     [before, after]
 }
 
-/// The machine may be busy, so this only finds what is clearly wrong: a delay that stays, or a
-/// walk in jerks. Before the trouble the walker may be shown up to 60 ms earlier than usual, so
-/// what is usual on this network is right as well: 120 ms after the messages, and a frame.
-fn assert_as_before([before, after]: [Seen; 2], network_ms: f64) {
+/// This only finds what is clearly wrong: a delay, or a walk in jerks. Before the trouble the walker
+/// may be shown up to 60 ms earlier than usual, so what is usual on this network is right as well:
+/// 120 ms after the messages, and a frame.
+fn is_as_before([before, after]: [Seen; 2], network_ms: f64) -> bool {
     let is_usual = after.late_ms < network_ms + 145.0;
     let is_kept = is_usual || after.late_ms - before.late_ms < 28.0;
-    assert!(is_kept && after.still < 0.1, "{before:?} {after:?}");
+    is_kept && after.still < 0.1
 }
 
 const PAUSE: Duration = Duration::from_millis(300);
@@ -363,8 +372,8 @@ fn stand_still(_: &mut Watcher) {
 fn long_frames_do_not_delay_what_is_seen_afterwards() {
     let (server, _ending) = serve(0);
     let address = server.to_string();
-    let seen = compare("long frames", [&address, &address], stand_still);
-    assert_as_before(seen, 0.0);
+    let seen = compare("long frames", [&address, &address], 0.0, stand_still);
+    assert!(is_as_before(seen, 0.0), "{seen:?}");
     // 120 ms, by a clock that may be wrong by 60 ms.
     assert!((60.0..200.0).contains(&seen[0].late_ms), "{seen:?}");
 }
@@ -374,8 +383,8 @@ fn long_frames_on_a_slow_network_do_not_either() {
     let (server, _ending) = serve(0);
     let relay = Relay::start(server, Duration::from_millis(80), Duration::from_millis(20));
     let addresses = [&*server.to_string(), &*relay.address.to_string()];
-    let seen = compare("slow, long frames", addresses, stand_still);
-    assert_as_before(seen, 90.0);
+    let seen = compare("slow, long frames", addresses, 90.0, stand_still);
+    assert!(is_as_before(seen, 90.0), "{seen:?}");
 }
 
 #[test]
@@ -384,12 +393,12 @@ fn a_network_that_stops_for_a_moment_does_not_either() {
     let relay = Relay::start(server, Duration::from_millis(80), Duration::from_millis(20));
     let addresses = [&*server.to_string(), &*relay.address.to_string()];
     let is_held = relay.is_held.clone();
-    let seen = compare("slow, stops", addresses, |watcher| {
+    let seen = compare("slow, stops", addresses, 90.0, |watcher| {
         is_held.store(true, Ordering::Relaxed);
         watcher.watch(PAUSE);
         is_held.store(false, Ordering::Relaxed);
     });
-    assert_as_before(seen, 90.0);
+    assert!(is_as_before(seen, 90.0), "{seen:?}");
 }
 
 #[test]
@@ -399,11 +408,12 @@ fn long_frames_over_a_given_network() {
     let (port, watcher) = way.split_once(',').unwrap();
     let (server, _ending) = serve(port.parse().unwrap());
     let mut lags = Vec::new();
-    let seen = compare("given network", [&server.to_string(), watcher], |watcher| {
+    let addresses = [&*server.to_string(), watcher];
+    // Such a network changes by itself, so this only tells.
+    let seen = compare("given network", addresses, f64::INFINITY, |watcher| {
         lags.push(watcher.session.lag_ms());
         stand_still(watcher);
     });
-    // Such a network changes by itself, so this only tells.
     println!("{:+.0} ms", seen[1].late_ms - seen[0].late_ms);
     println!("there and back in ms: {lags:?}");
 }
