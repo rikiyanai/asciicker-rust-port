@@ -41,8 +41,9 @@ Riders sit as they do on the wolf, without the wolf: that is the option `hides_m
 
 The dark spider is wild. It has red eyes, starts out of sight of those who enter the game, and goes for the nearest player
 on foot within 47, slower than they walk. It bites for 8 points every 0.9 s. It leaves riders alone. Whoever takes its 10
-points of health has not killed it: it stays, dark and tame, and can be ridden like the silver one, until the world
-starts anew.
+points of health, with a sword or a crossbow, has not killed it: it stays, dark and tame, and can be ridden like the
+silver one, until the world starts anew. Without anybody to hunt it stands where it is, as in Y92, also near the start if
+it followed somebody there. Those who join or come back have 5 seconds in which it does not see them.
 
 ## Different from Y92
 

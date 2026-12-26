@@ -1440,6 +1440,75 @@ fn whoever_beats_a_wild_creature_can_ride_it() {
 }
 
 #[test]
+fn arrows_beat_a_wild_creature_as_well() {
+    let (mut server, mut client, id) = with_creature(WILD_SPIDER, 30.0);
+    let crossbow = catalog::item(item_id::CROSSBOW).unwrap();
+    let player = server.player_mut(0).unwrap();
+    player.body.look.wear(Entry::worn(crossbow));
+    player.safe_until = u32::MAX;
+    let mut has_flown = false;
+    while npc(&server, id).is_enemy() {
+        assert!(server.tick < 600, "it lives");
+        let place = [START[0] + 8.0, START[1], START[2]];
+        server.npcs[usize::from(id - NPC_ID_BASE)]
+            .body
+            .teleport(place);
+        if server.tick % 30 == 0 {
+            server.player_mut(0).unwrap().last_swing_at = None;
+            client.send(ClientMessage::Swing {
+                target: 0,
+                debug: false,
+            });
+        }
+        server.tick();
+        has_flown |= !server.projectiles.is_empty();
+    }
+    assert!(has_flown);
+    let hp = npc(&server, id).body.hp;
+    assert_eq!(hp, 50);
+    // An arrow that was still on its way hurts it no more.
+    server.damage(0, START, id, 8.0);
+    assert_eq!(npc(&server, id).body.hp, hp);
+}
+
+#[test]
+fn a_beaten_creature_is_wild_again_when_the_world_starts_anew() {
+    let (mut server, client, id) = with_creature(WILD_SPIDER, 60.0);
+    let [x, y, _] = npc(&server, id).body.pos();
+    server.damage(0, START, id, 2.0);
+    server.damage(0, START, id, 2.0);
+    assert!(!npc(&server, id).is_enemy());
+    drop(client);
+    server.tick();
+    let again = npc(&server, id);
+    assert!(again.is_enemy() && again.hunting.is_some());
+    assert_eq!((again.body.hp, again.body.look.skin), (10, 114));
+    assert_eq!(again.body.pos()[..2], [x, y]);
+}
+
+#[test]
+fn whoever_a_wild_creature_kills_gets_time_to_leave() {
+    let (mut server, _client, id) = with_creature(WILD_SPIDER, 6.0);
+    // 5 seconds, as in the program.
+    server.protection = 150;
+    server.player_mut(0).unwrap().safe_until = 0;
+    let is_alive = |server: &Server| server.player(0).unwrap().phase == Phase::Alive;
+    while is_alive(&server) {
+        assert!(server.tick < 900, "nobody dies");
+        server.tick();
+    }
+    assert!(npc(&server, id).is_enemy());
+    while !is_alive(&server) {
+        assert!(server.tick < 1800, "nobody comes back");
+        server.tick();
+    }
+    for _ in 0..145 {
+        server.tick();
+        assert_eq!(server.player(0).unwrap().body.hp, player::MAX_HP);
+    }
+}
+
+#[test]
 fn a_silver_spider_waits_for_a_rider() {
     let (mut server, _client, id) = with_creature(432, 200.0);
     let before = npc(&server, id).body.pos();
