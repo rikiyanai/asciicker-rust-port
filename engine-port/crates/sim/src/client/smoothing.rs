@@ -8,6 +8,10 @@ use crate::protocol::{TICK_US, life, wrap_degrees};
 /// Others are shown this much late, so that there is nearly always a next position to move to.
 const DELAY_US: u64 = 120_000;
 const MAX_CLOCK_ERROR_US: u64 = DELAY_US / 2;
+/// So many messages, half a second, must all have come early before their time is moved back.
+const WATCHED_MESSAGES: u32 = 15;
+/// In one tick, so that nobody visibly hurries.
+const MAX_BACK_US: u64 = TICK_US / 4;
 const MAX_SAMPLES: usize = 8;
 /// A longer way between two snapshots is a jump.
 const JUMP_DISTANCE: f32 = 50.0;
@@ -26,6 +30,18 @@ pub struct RemoteTrack {
     samples: VecDeque<Sample>,
     latest: Pose,
     life: u8,
+    shift: Shift,
+}
+
+/// How much later than by their ticks the samples are, because messages came late.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shift {
+    total_us: u64,
+    /// The part of it that is being given back.
+    spare_us: u64,
+    /// Of the messages watched since: how early the least early one was.
+    least_early_us: u64,
+    watched: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,18 +68,19 @@ impl RemoteTrack {
         }
         self.latest = pose;
         self.life = life;
-        let time_us = self.samples.back().map_or(arrival_us, |previous| {
-            // The ticks of the server are even, arrivals are not. But a busy server is slower, and
-            // two clocks never agree for long.
-            let time = match tick.saturating_sub(previous.tick) {
-                ticks @ 1..=8 => (previous.time_us + u64::from(ticks) * TICK_US).clamp(
-                    arrival_us.saturating_sub(MAX_CLOCK_ERROR_US),
-                    arrival_us + MAX_CLOCK_ERROR_US,
-                ),
-                _ => arrival_us,
-            };
-            time.max(previous.time_us + 1)
-        });
+        let previous = self.samples.back().copied();
+        let ticks = previous.map_or(0, |previous| tick.saturating_sub(previous.tick));
+        let time_us = match previous {
+            Some(previous) if (1..=8).contains(&ticks) => {
+                let even_us = previous.time_us + u64::from(ticks) * TICK_US;
+                self.time_of_tick(even_us, arrival_us)
+            }
+            _ => {
+                self.shift = Shift::default();
+                arrival_us
+            }
+        };
+        let time_us = previous.map_or(time_us, |previous| time_us.max(previous.time_us + 1));
         if self.samples.len() == MAX_SAMPLES {
             self.samples.pop_front();
         }
@@ -75,6 +92,38 @@ impl RemoteTrack {
             tick,
             time_us,
         });
+    }
+
+    /// The ticks of the server are even, arrivals are not. But a busy server is slower, and two
+    /// clocks never agree for long.
+    fn time_of_tick(&mut self, even_us: u64, arrival_us: u64) -> u64 {
+        let shift = &mut self.shift;
+        let earliest = arrival_us.saturating_sub(MAX_CLOCK_ERROR_US);
+        if even_us < earliest {
+            *shift = Shift {
+                total_us: shift.total_us + earliest - even_us,
+                ..Shift::default()
+            };
+            return earliest;
+        }
+        // After a long frame many messages arrive at once. The first of them are late, but the
+        // server is not slower: all that follow are early then. What they can all spare is not
+        // needed for an uneven network either.
+        let back = shift.spare_us.min(MAX_BACK_US);
+        shift.spare_us -= back;
+        shift.total_us -= back;
+        let time = (even_us - back).min(arrival_us + MAX_CLOCK_ERROR_US);
+        let early = time.saturating_sub(arrival_us);
+        shift.least_early_us = match shift.watched {
+            0 => early,
+            _ => early.min(shift.least_early_us),
+        };
+        shift.watched += 1;
+        if shift.watched == WATCHED_MESSAGES {
+            shift.spare_us = shift.least_early_us.min(shift.total_us);
+            shift.watched = 0;
+        }
+        time
     }
 
     /// For somebody whose life ended without a snapshot.
@@ -204,6 +253,93 @@ mod tests {
                 let behind = tick as f32 - track.sample(arrival).pos[0];
                 assert!((1.0..4.0).contains(&behind), "{tick}: {behind}");
             }
+        }
+    }
+
+    /// The server goes on during a long frame of the client; its messages then come all at once.
+    #[test]
+    fn a_long_frame_leaves_nobody_behind() {
+        const FRAME_US: u64 = 16_667;
+        // Whole ticks, so that frames and ticks keep their order.
+        let stalls = [1, 2, 4, 5, 7, 8, 9, 20, 60];
+        for (stall_ticks, in_two_frames) in stalls.into_iter().flat_map(|s| [(s, false), (s, true)])
+        {
+            let stall_us = stall_ticks * 2 * FRAME_US;
+            let (mut remote, mut own) = (RemoteTrack::default(), LocalTrack::default());
+            let start = 1_000_000;
+            let (mut now, mut tick) = (start, 0);
+            let mut latest = Pose::default();
+            // One unit in each tick. How far both are behind the server in this frame, in ticks.
+            let mut frame = |length_us: u64| {
+                now += length_us;
+                let is_split = in_two_frames && length_us > FRAME_US;
+                let taken = now - if is_split { length_us / 2 } else { 0 };
+                while start + u64::from(tick) * TICK_US <= taken {
+                    latest.pos[0] = tick as f32;
+                    remote.push(latest, life::ALIVE, tick, now);
+                    tick += 1;
+                }
+                let present = (now - start) as f32 / TICK_US as f32;
+                let own = own.follow(latest, life::ALIVE, now);
+                [remote.sample(now), own].map(|shown| present - shown.pos[0])
+            };
+            let mut most_behind = |lengths: &[u64]| {
+                lengths.iter().fold([0.0_f32; 2], |most, &length| {
+                    let behind = frame(length);
+                    [0, 1].map(|who| most[who].max(behind[who]))
+                })
+            };
+            let second = [FRAME_US; 60];
+            most_behind(&second);
+            let before = most_behind(&second);
+            // Again and again, so that it would add up.
+            for _ in 0..5 {
+                most_behind(&[stall_us]);
+                most_behind(&second);
+            }
+            most_behind(&second);
+            let after = most_behind(&second);
+            for who in [0, 1] {
+                let more = after[who] - before[who];
+                // The first message of all may have been late by one frame, which is half a tick.
+                let is_kept = (-0.51..0.1).contains(&more);
+                assert!(
+                    is_kept,
+                    "{stall_ticks}, {in_two_frames}, {who}: {before:?} {after:?}"
+                );
+            }
+        }
+    }
+
+    /// What an uneven network needs is not given back.
+    #[test]
+    fn late_messages_keep_their_reserve() {
+        let mut track = RemoteTrack::default();
+        let mut shown = 0.0;
+        // Four frames in each tick. Every twelfth message is 100 ms late, and those after it with it.
+        let mut waiting = VecDeque::new();
+        for frame in 0..2400_u32 {
+            let now = 1_000_000 + u64::from(frame) * TICK_US / 4;
+            if frame % 4 == 0 {
+                let tick = frame / 4;
+                let late = if tick % 12 == 6 { 100_000 } else { 0 };
+                waiting.push_back((tick, now + late));
+            }
+            while let Some(&(tick, arrival)) = waiting.front()
+                && arrival <= now
+            {
+                waiting.pop_front();
+                let pose = Pose {
+                    pos: [tick as f32, 0.0, 0.0],
+                    dir: 0.0,
+                };
+                track.push(pose, life::ALIVE, tick, now);
+            }
+            let next = track.sample(now).pos[0];
+            // After the first seconds everybody moves by a quarter in each frame.
+            let step = next - shown;
+            assert!(frame < 400 || (0.2..0.4).contains(&step), "{frame}: {step}");
+            shown = next;
         }
     }
 
