@@ -30,6 +30,12 @@ Goal: the port does everything the Classic runtime does ([AsciickerY92-CP437-run
 | Asset generator | console wizard of `scripts/pipeline` | done: 27 recorded runs are equal (`crates/assetgen`). Its Blender steps are not tried with a real Blender |
 | Browser client | page, WebGL2, WebSocket, single player in the page, `ClassicLoadMap` and its companions for the HTML map editor | done: single player, multiplayer, reconnecting, chat and scripts tried in Chrome on Windows. The answers for the editor are equal to those of C++, its pictures differ by the cells described below; its page starts, picks and turns with this renderer. Notes, drawings, bookmarks, deleting, undoing, colors and signs on walls, tried on copies of the town, save the same files as with the renderer of C++, apart from times and the pictures in notes; they are there again after reloading, and so is a change of the map by the command line tool. Touch and gamepad only simulated; not tried: a phone, other browsers |
 
+Tested on 2026-12-25 on Windows 11, Linux (Debian 13 in a container) and macOS (Intel): build, lint and all tests. Ten tests run on
+Windows only, those that compare every byte with the recorded C++ server. The C library of each system rounds sines and
+arctangents differently: on macOS the first difference in nine of the ten is the last digit of a direction, as in 33.448 and
+33.447998 degrees, with the same position and health. What follows from it is not compared there. The game was played on
+Windows only.
+
 ## Deliberate differences
 
 - Steps (item 422) and pillars (423) are additions, and so are walls, doorways and slabs (424 to 426) (`docs/STRUCTURES.md`). C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see these, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).
