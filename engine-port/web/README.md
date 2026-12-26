@@ -72,6 +72,9 @@ its map. Start that one with
 and `Cross-Origin-Embedder-Policy`, which the C++ page needs for its sound, are not needed: the
 game uses neither threads nor shared memory.
 
+The game reserves 320 MB of memory when it starts, which is enough for all maps of the menu but
+NUMABE TOWN. That one needs 783 MB, which may be too much for a phone.
+
 JavaScript that a player types into the talk box (`\` at its start) runs in the page, as in C++:
 only what the player enters, never what others say. It is not a sandbox, so give the game a host
 name without sign-ins of anything else.
