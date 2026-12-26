@@ -508,8 +508,13 @@ fn a_cpp_player_beats_a_wild_spider() {
     };
     let bite = |cpp: &[&mut CppClient], _: Option<&RustClient>| look(cpp[0])[0] < 100;
     play_until(&mut host, &mut [&mut ann], None, 20, "a bite", bite);
-    let sword = |item: &&[u16; 3]| item[0] == item_id::SWORD;
-    assert_eq!(ann.report.items.values().find(sword).unwrap()[1], 0);
+    // She takes the sword by herself, but maybe not before the bite.
+    let has_sword = |cpp: &[&mut CppClient], _: Option<&RustClient>| {
+        look(cpp[0]);
+        let mut items = cpp[0].report.items.values();
+        items.any(|item| item[..2] == [item_id::SWORD, 0])
+    };
+    play_until(&mut host, &mut [&mut ann], None, 10, "sword", has_sword);
 
     let begin = Instant::now();
     while look(&ann)[1] == 10 {

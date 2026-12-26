@@ -257,8 +257,11 @@ struct Seen {
     late_ms: f64,
     /// How late the messages came, except for the latest twentieth.
     news_ms: f64,
-    /// Part of the frames in which it stood still.
+    /// Part of the frames in which it stood still although there was news.
     still: f64,
+    /// Part of the frames in which it stood still because nothing had come for longer than it is
+    /// shown late. Then there is nothing left to show.
+    cut_off: f64,
 }
 
 impl Watcher {
@@ -291,7 +294,8 @@ impl Watcher {
     fn watch(&mut self, time: Duration) -> Seen {
         let begin = Instant::now();
         let (mut late, mut news, mut told) = (Vec::new(), Vec::new(), None);
-        let (mut frames, mut still, mut before) = (0.0, 0.0, None);
+        let (mut frames, mut still, mut cut_off, mut before) = (0.0, 0.0, 0.0, None);
+        let mut told_at = begin;
         while begin.elapsed() < time {
             let distance = self.frame();
             let now = Instant::now();
@@ -299,13 +303,16 @@ impl Watcher {
                 late.push((now - then).as_secs_f64() * 1000.0);
             }
             let newest = way(self.from, other(&self.session).unwrap().state.pos);
-            if told.replace(newest).is_some_and(|told| told != newest)
-                && let Some(then) = self.walk.time_of(newest)
-            {
-                news.push((now - then).as_secs_f64() * 1000.0);
+            let silence = now - told_at;
+            if told.replace(newest).is_some_and(|told| told != newest) {
+                told_at = now;
+                if let Some(then) = self.walk.time_of(newest) {
+                    news.push((now - then).as_secs_f64() * 1000.0);
+                }
             }
             if before == Some(distance) {
-                still += 1.0;
+                let is_cut_off = silence > Duration::from_millis(120);
+                *(if is_cut_off { &mut cut_off } else { &mut still }) += 1.0;
             }
             before = Some(distance);
             frames += 1.0;
@@ -317,6 +324,7 @@ impl Watcher {
             late_ms: late[late.len() / 2],
             news_ms: news.get(news.len() * 19 / 20).copied().unwrap_or(0.0),
             still: still / frames,
+            cut_off: cut_off / frames,
         }
     }
 }
@@ -346,8 +354,9 @@ fn compare(
     watcher.watch(2 * SECOND);
     let after = watcher.watch(3 * SECOND);
     println!(
-        "{what}: before {before:?}, after {after:?}, back {}",
-        watcher.back
+        "{what}: before {before:?}, after {after:?}, back {}, cut off for {:.0} %",
+        watcher.back,
+        after.cut_off * 100.0
     );
     assert!(watcher.back < 0.01, "back by {}", watcher.back);
     assert!(!ending.is_near());

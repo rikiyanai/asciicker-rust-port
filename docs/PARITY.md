@@ -40,7 +40,9 @@ Tested again on 2026-12-26 after the wild spider could be reached (`4d7723a5`), 
 those of the engine that play or have a server. Linux: 613 passed. macOS: 611 passed, and two of `watching.rs` failed,
 which measure how late others are shown. Their limits were wrong, not the game: they assumed how late messages come,
 and that Mac is less punctual. Now they measure it, and only find a large delay that stays. A small one cannot be told
-from a slow machine there; the tests of the clock in `client/smoothing.rs`, which need no real time, find it.
+from a slow machine there; the tests of the clock in `client/smoothing.rs`, which need no real time, find it. On a very
+busy Windows PC two of them failed once more, because others stood still in 10 to 12 % of the frames. Now they tell
+standing still with news from having none; whether that was the reason then was not recorded.
 
 ## Deliberate differences
 
