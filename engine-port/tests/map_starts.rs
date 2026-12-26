@@ -65,7 +65,7 @@ fn players_stand_where_they_start() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
-/// A tame creature is of no use on an island that nobody reaches.
+/// A creature is of no use on an island that nobody reaches, be it tame or wild.
 #[test]
 fn players_can_walk_to_the_creatures() {
     let mut maps = 0;
@@ -73,7 +73,9 @@ fn players_can_walk_to_the_creatures() {
         // The original map has no name here.
         let stem = |map: &String| Some(Path::new(map).file_stem()?.to_string_lossy().into_owned());
         let stem = entry.map.as_ref().and_then(stem);
-        if stem.is_some_and(|stem| creatures::of_map(&stem).is_empty()) {
+        let stem = stem.unwrap_or_else(|| "original_game_map_y8".into());
+        let living = creatures::of_map(&stem).len();
+        if living == 0 {
             continue;
         }
         maps += 1;
@@ -99,7 +101,12 @@ fn players_can_walk_to_the_creatures() {
             client.update(tick * 33_334);
         }
         let world = client.world();
-        let is_creature = |actor: &&Actor| world.creature(actor.id).is_some();
+        let is_creature = |actor: &&Actor| {
+            let look = world
+                .appearance(actor.id)
+                .filter(|_| !world.is_player(actor.id));
+            look.is_some_and(|look| creatures::with_skin(look.skin).is_some())
+        };
         let places: Vec<_> = world
             .actors()
             .filter(is_creature)
@@ -109,7 +116,7 @@ fn players_can_walk_to_the_creatures() {
             "{}: {:?}, creatures at {places:?}",
             entry.title, loaded.map.start.pos
         );
-        assert_eq!(places.len(), 2, "{}", entry.title);
+        assert_eq!(places.len(), living, "{}", entry.title);
         for place in places {
             let mut state = MoveState::standing(loaded.map.start.pos);
             let mut nearest = f32::INFINITY;
