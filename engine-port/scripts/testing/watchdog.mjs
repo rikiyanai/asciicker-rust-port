@@ -14,7 +14,7 @@ try {
   ({ chromium } = await import("playwright"));
 } catch (_error) {
   console.error(
-    "Playwright module not found. Run `just install-testing-deps` or `npm install` in engine-port.",
+    "Playwright module not found. Install it, and of its browsers only the shell: `npx playwright install chromium --only-shell`.",
   );
   process.exit(2);
 }
@@ -200,7 +200,9 @@ const args = parseArgs();
 const stories = selectedStories(args.story);
 const cycles = Math.max(1, asInt(args.cycles, 3));
 const delayMs = Math.max(0, asInt(args["delay-ms"], 250));
-const headless = asBool(args.headless, true);
+if (!asBool(args.headless, true)) {
+  throw new Error("--headless=false is not possible: only chrome-headless-shell may start, and it has no window");
+}
 const debug = asBool(args.debug, false);
 const slowMo = debug ? asInt(args.slowmo, 200) : 0;
 const fixturePort = asInt(args.port, 4173);
@@ -220,7 +222,9 @@ if (!baseUrl) {
   console.log(`[watchdog] No --base-url provided, using fixture server at ${baseUrl}`);
 }
 
-const browser = await chromium.launch({ channel: 'chromium-headless-shell', headless: (headless) || (() => { throw new Error("headed Chrome is disabled on this PC (it locks the Windows account); this check needs a visible window, which chrome-headless-shell cannot provide"); })(), slowMo });
+// Never another browser: on Windows a full Chrome, Edge or Chromium with a new profile tries a
+// blank password, and ten such logons lock the account. Without the shell this fails.
+const browser = await chromium.launch({ channel: "chromium-headless-shell", headless: true, slowMo });
 const runDir = path.join(artifactsRoot, runId, "watchdog");
 await ensureDir(runDir);
 

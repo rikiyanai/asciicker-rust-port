@@ -3,8 +3,8 @@
 WS-3: Real Browser Validation -- tests assert rendered content and state
 transitions, not just HTTP status codes.
 
-Requires: playwright (pip install playwright && playwright install chromium)
-Skip marker applied when Playwright or browsers are unavailable.
+Requires: playwright (pip install playwright && playwright install chromium --only-shell)
+Skip marker applied when Playwright or Flask are unavailable. A missing browser is an error.
 
 Tags: [FLOW:HTTP] [DEPENDENCY:PLAYWRIGHT]
 """
@@ -111,20 +111,16 @@ def flask_server(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def browser_ctx():
-    """Launch a headless Chromium browser for the entire test module."""
-    pw = None
-    browser = None
-    try:
-        pw = sync_playwright().start()
-        browser = pw.chromium.launch(channel='chromium-headless-shell', headless=True)
+    """Launch chrome-headless-shell for the entire test module.
+
+    Never another browser: on Windows a full Chrome, Edge or Chromium with a new profile tries a
+    blank password, and ten such logons lock the account. Without the shell this fails; it is
+    installed with `playwright install chromium --only-shell`.
+    """
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chromium-headless-shell", headless=True)
         yield browser
-    except Exception:
-        pytest.skip("Chromium browser not installed (run: playwright install chromium)")
-    finally:
-        if browser:
-            browser.close()
-        if pw:
-            pw.stop()
+        browser.close()
 
 
 @pytest.fixture

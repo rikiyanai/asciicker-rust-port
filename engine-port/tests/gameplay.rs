@@ -13,7 +13,7 @@ use asciicker_engine::asset_loader::xp_sprite::parse_xp;
 use asciicker_engine::audio::ActorSound;
 use asciicker_engine::game::GamePlugin;
 use asciicker_engine::game::state::GameState;
-use asciicker_engine::input::{InputPlugin, Intent, Situation};
+use asciicker_engine::input::{InputPlugin, Intent, Screen, Situation, UiAreas, UiTarget};
 use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus, available_maps, shared_name};
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
@@ -42,6 +42,7 @@ use asciicker_sim::transport::{Health, Limits, ServerTransport, WsServer, WsServ
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::MouseMotion;
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
@@ -222,6 +223,18 @@ impl Player {
         self.0.update();
         self.release(code);
         self.0.update();
+    }
+
+    fn touch(&mut self, id: u64, phase: TouchPhase, [x, y]: [i32; 2]) {
+        self.0
+            .world_mut()
+            .write_message(WindowEvent::TouchInput(TouchInput {
+                phase,
+                position: IVec2::new(x, y).as_vec2(),
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id,
+            }));
     }
 
     fn play(&mut self, ticks: u32) {
@@ -673,9 +686,8 @@ fn a_block_is_placed_and_carries_the_player() {
     assert!(player.get::<WorldItems>().0[0].is_placed);
 }
 
-/// Takes the block nearby in hand. Both `U` and `P` do that.
-fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
-    // Only what has a picture is in the strip with the numbers.
+/// Only what has a picture is in the strip with the numbers.
+fn draw_blocks(player: &mut Player) {
     let sprites = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sprites");
     for sprite in ["legacy-yy-block-angles", "yy-steps-angles"] {
         let sheet = parse_xp(&std::fs::read(format!("{sprites}/{sprite}.xp")).unwrap()).unwrap();
@@ -683,6 +695,11 @@ fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
         let atlas = SpriteAtlas::from_xp(&sheet).unwrap();
         registry.loaded.insert(sprite.to_string(), atlas);
     }
+}
+
+/// Takes the block nearby in hand. Both `U` and `P` do that.
+fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
+    draw_blocks(player);
     player.play(30);
     assert!(!player.owns("yy", false), "nobody asked for it");
     player.tap(KeyCode::Digit1, "1");
@@ -697,6 +714,60 @@ fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
     player.tap(KeyCode::KeyI, "i");
     player.play(5);
     assert!(player.owns("yy", true));
+}
+
+/// Nobody takes blocks and creatures by itself. On a phone one touches them in the strip.
+#[test]
+fn one_finger_walks_while_another_one_takes_a_block() {
+    let mut player = Player::new(
+        Session::Single,
+        meadow(vec![item(BLOCK, 0.0, 20.0)], Vec::new()),
+    );
+    let screen = Screen {
+        size: [812, 652],
+        cells: [100, 80],
+        font: [8, 8],
+        origin: [6, 6],
+    };
+    player.0.insert_resource(screen);
+    draw_blocks(&mut player);
+    player.begin();
+
+    let [thumb, other] = [7, 8];
+    player.touch(thumb, TouchPhase::Started, [500, 500]);
+    player.play(1);
+    player.touch(thumb, TouchPhase::Moved, [500, 350]);
+    let slot = |player: &Player| {
+        let areas = player.get::<UiAreas>();
+        let is_slot = |target| target == UiTarget::PickupSlot(0);
+        let mut cells = (0..80).flat_map(|y| (0..100).map(move |x| [x, y]));
+        cells.find(|&cell| areas.hit(cell, is_slot).is_some())
+    };
+    player.wait("see the block in the strip", 5, |player| {
+        slot(player).is_some()
+    });
+    player.play(3);
+    assert!(!player.owns("yy", false), "nobody asked for it");
+
+    let [column, row] = slot(&player).unwrap();
+    let place = [6 + column * 8 + 4, 6 + (79 - row) * 8 + 4];
+    assert_eq!(screen.cell(place), [column, row]);
+    let from = player.pos();
+    player.touch(other, TouchPhase::Started, place);
+    player.play(1);
+    player.touch(other, TouchPhase::Ended, place);
+    player.wait("take the block", 2, |player| {
+        assert!((player.pos()[2] - GROUND).abs() < 1.0, "it does not jump");
+        player.owns("yy", false)
+    });
+    player.play(15);
+    assert!(player.pos()[1] > from[1] + 5.0, "it walks on");
+
+    player.touch(thumb, TouchPhase::Ended, [500, 350]);
+    player.play(60);
+    let rest = player.pos();
+    player.play(15);
+    assert_eq!(player.pos(), rest);
 }
 
 /// Goes to somewhere at this distance or a little less in small steps. After a long way players
