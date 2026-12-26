@@ -5,6 +5,7 @@
 //! behind it. The pose is solved in the world and drawn anew with the camera of the frame.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use asciicker_sim::creatures::{BodyPlan, Color, Creature};
 use asciicker_sim::movement::HEIGHT_SCALE;
@@ -24,6 +25,9 @@ use crate::render::types::AnsiCell;
 const SHORTEST: f32 = 0.3;
 /// Of nine points in a cell, to give it to the body.
 const COVERED: usize = 4;
+/// Cells around the screen that are worked out too: the glyph of a cell depends on its neighbors,
+/// and lines at its upper edge go into the cell above.
+const MARGIN: i32 = 2;
 /// Raw height by which it wins against the ground that it stands on.
 const CLEARANCE: f32 = 16.0;
 /// Ink on brighter paper of the world is dark, by linear luminance.
@@ -103,13 +107,24 @@ pub struct ProjectedFigure<'a> {
 }
 
 impl<'a> ProjectedFigure<'a> {
-    /// `rows` is the height of the picture in cells. For a reflection `camera` is the mirrored one
+    /// `size` is that of the picture in cells, and only what is inside is worked out: close to the
+    /// plane of the eye a creature would have millions of cells. For a reflection `camera` is the mirrored one
     /// and `mirror` is the water surface. `None` if it cannot be seen.
     pub fn new(
         pose: &'a Pose,
         camera: &GameCamera,
-        rows: i32,
+        size: [i32; 2],
         mirror: Option<f32>,
+    ) -> Option<Self> {
+        Self::with_margin(pose, camera, size, mirror, MARGIN)
+    }
+
+    fn with_margin(
+        pose: &'a Pose,
+        camera: &GameCamera,
+        size: [i32; 2],
+        mirror: Option<f32>,
+        margin: i32,
     ) -> Option<Self> {
         let creature = pose.creature;
         let middle = to_world(&creature.figure, pose.segments[creature.figure.seat].pos);
@@ -126,7 +141,8 @@ impl<'a> ProjectedFigure<'a> {
         let mut pen = Pen {
             pose,
             camera,
-            rows: rows as f32,
+            size,
+            margin,
             toward,
             to_viewer: toward * COS30 as f32 - Vec3::Y * down,
             is_mirrored: mirror.is_some(),
@@ -137,7 +153,7 @@ impl<'a> ProjectedFigure<'a> {
         Some(Self {
             creature,
             cells: pen.cells,
-            rows,
+            rows: size[1],
             water: mirror,
             sphere_height,
             dist,
@@ -261,7 +277,7 @@ pub fn item_picture(pose: &Pose) -> Option<SpriteAtlas> {
         ..GameCamera::default()
     };
     camera.update(f64::from(SIZE), f64::from(SIZE));
-    let figure = ProjectedFigure::new(pose, &camera, SIZE as i32 / 2, None)?;
+    let figure = ProjectedFigure::new(pose, &camera, [SIZE as i32 / 2; 2], None)?;
     Some(figure.atlas())
 }
 
@@ -318,7 +334,10 @@ fn place(at: Vec2) -> Place {
 struct Pen<'a> {
     pose: &'a Pose,
     camera: &'a GameCamera,
-    rows: f32,
+    /// Columns and rows of the picture.
+    size: [i32; 2],
+    /// Cells around it that are worked out too.
+    margin: i32,
     /// Level, to where the viewer is.
     toward: Vec3,
     to_viewer: Vec3,
@@ -350,9 +369,33 @@ impl Pen<'_> {
     fn project(&self, point: Vec3) -> Option<Vec2> {
         let world = to_world(&self.pose.creature.figure, point);
         let [x, y] = self.camera.project_point(render_space(world))?;
-        let at = Vec2::new((x - 2.0) * 0.5, self.rows - (y - 2.0) * 0.5);
+        let at = Vec2::new((x - 2.0) * 0.5, self.size[1] as f32 - (y - 2.0) * 0.5);
         // Nothing can be drawn that far outside, and lines there would take long.
         (at.abs().max_element() < 4096.0).then_some(at)
+    }
+
+    /// The columns or rows that can matter.
+    fn seen(&self, axis: usize) -> Range<i32> {
+        -self.margin..self.size[axis] + self.margin
+    }
+
+    /// The part of a line that can matter, from 0 to 1; empty if there is none.
+    fn seen_part(&self, from: Vec2, to: Vec2) -> Range<f32> {
+        let mut part = 0.0..1.0;
+        for axis in 0..2 {
+            let (seen, way) = (self.seen(axis), to[axis] - from[axis]);
+            let ends = [seen.start, seen.end].map(|end| end as f32 - from[axis]);
+            if way == 0.0 {
+                if ends[0] > 0.0 || ends[1] < 0.0 {
+                    return 1.0..0.0;
+                }
+                continue;
+            }
+            let ends = ends.map(|end| end / way);
+            part.start = ends[0].min(ends[1]).max(part.start);
+            part.end = ends[0].max(ends[1]).min(part.end);
+        }
+        part
     }
 
     fn height(&self, point: Vec3) -> f32 {
@@ -410,7 +453,14 @@ impl Pen<'_> {
             };
             let heights = [pair[0], pair[1]].map(|point| self.height(point));
             let steps = (from.distance(to) * 8.0).ceil().max(1.0) as usize;
-            for step in 0..=steps {
+            let part = self.seen_part(from, to);
+            // Nothing of a line outside belongs to the next one.
+            if part.is_empty() || part.start > 0.0 {
+                close(&mut open);
+            }
+            let first = (part.start * steps as f32).floor() as usize;
+            let last = (part.end * steps as f32).ceil() as usize;
+            for step in first..=last {
                 let t = step as f32 / steps as f32;
                 let at = from.lerp(to, t);
                 let height = heights[0] + (heights[1] - heights[0]) * t;
@@ -478,12 +528,14 @@ impl Pen<'_> {
         let l11 = xx.max(0.0001).sqrt();
         let l21 = xy / l11;
         let l22 = (yy - l21 * l21).max(0.0001).sqrt();
-        let range = |middle: f32, reach: f32| {
-            (middle - reach).floor() as i32..=(middle + reach).floor() as i32
+        let range = |axis: usize, reach: f32| {
+            let seen = self.seen(axis);
+            let [first, last] = [c[axis] - reach, c[axis] + reach].map(|end| end.floor() as i32);
+            first.max(seen.start)..(last + 1).min(seen.end)
         };
         let mut mine = Vec::new();
-        for y in range(c.y, yy.sqrt()) {
-            for x in range(c.x, l11) {
+        for y in range(1, yy.sqrt()) {
+            for x in range(0, l11) {
                 let is_inside = |n: &usize| {
                     let third = |n: usize| (n as f32 + 0.5) / 3.0;
                     let p = Vec2::new(x as f32 + third(n % 3), y as f32 + third(n / 3)) - c;
@@ -762,6 +814,8 @@ mod tests {
     use crate::actors::rig::{Land, Rig};
 
     const GROUND: f32 = 100.0;
+    /// Of the picture that the camera makes.
+    const SIZE: [i32; 2] = [80, 60];
 
     /// Somebody who has walked for a second to where the camera looks.
     fn pose(creature: usize, facing: f32) -> std::sync::Arc<Pose> {
@@ -796,7 +850,7 @@ mod tests {
         for (i, creature) in CREATURES.iter().enumerate() {
             for facing in [0.0, 45.0, 90.0, 180.0, 225.0] {
                 let pose = pose(i, facing);
-                let figure = ProjectedFigure::new(&pose, &camera(0.0), 60, None).unwrap();
+                let figure = ProjectedFigure::new(&pose, &camera(0.0), SIZE, None).unwrap();
                 text += &format!("{} {facing}\n{}\n", creature.name, figure.text());
             }
             let picture = item_picture(&pose(i, 90.0)).unwrap();
@@ -816,7 +870,7 @@ mod tests {
         for i in 0..CREATURES.len() {
             for facing in (0..360).step_by(15) {
                 let pose = pose(i, facing as f32);
-                let figure = ProjectedFigure::new(&pose, &camera(30.0), 60, None).unwrap();
+                let figure = ProjectedFigure::new(&pose, &camera(30.0), SIZE, None).unwrap();
                 let is_known = |cell: &Cell| {
                     b"_.,-'|/\\()<>oO@v^=: ".contains(&cell.glyph) || cell.glyph == MIDDLE_DOT
                 };
@@ -828,13 +882,80 @@ mod tests {
         }
     }
 
+    /// The camera with the creature `dist` behind the plane of the eye, where 1 is the usual
+    /// distance, and `aside` units from the middle.
+    fn close_camera(pose: &Pose, dist: f32, aside: f32) -> GameCamera {
+        let at = |back: f32| {
+            let mut camera = GameCamera {
+                perspective: true,
+                ..camera(0.0)
+            };
+            camera.pos = [aside, -back, GROUND];
+            camera.update(160.0, 120.0);
+            camera
+        };
+        let middle = render_space(to_world(&pose.creature.figure, pose.segments[0].pos));
+        let [here, there] = [0.0, 1.0].map(|back| at(back).view_distance(middle));
+        at((dist - here) / (there - here))
+    }
+
+    #[test]
+    fn only_what_can_be_seen_is_worked_out() {
+        let most = (SIZE[0] + 2 * MARGIN) * (SIZE[1] + 2 * MARGIN);
+        for i in 0..CREATURES.len() {
+            let pose = pose(i, 90.0);
+            for dist in (1..200).map(|step| step as f32 / 1000.0) {
+                let camera = close_camera(&pose, dist, 0.0);
+                let figure = ProjectedFigure::new(&pose, &camera, SIZE, None);
+                let cells = figure.map_or(0, |figure| figure.cells.len());
+                assert!(cells <= most as usize, "{i} {dist}: {cells}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_edge_of_the_picture_changes_nothing_inside() {
+        // A picture in the middle of a larger one, with the same camera.
+        let inside = |figure: &ProjectedFigure| {
+            let is_inside = |[x, y]: Place| x >= 0 && y >= 0 && x < SIZE[0] && y < SIZE[1];
+            let cells = figure.cells.iter().filter(|(place, _)| is_inside(**place));
+            cells
+                .map(|(place, cell)| (*place, format!("{cell:?}")))
+                .collect::<Vec<_>>()
+        };
+        let mut cut = 0;
+        for i in 0..CREATURES.len() {
+            for facing in [45.0, 90.0] {
+                let pose = pose(i, facing);
+                for dist in [0.4, 1.0] {
+                    for aside in (-48..=48).step_by(6) {
+                        let camera = close_camera(&pose, dist, aside as f32);
+                        let new = |margin| {
+                            ProjectedFigure::with_margin(&pose, &camera, SIZE, None, margin)
+                        };
+                        let (Some(small), Some(large)) = (new(MARGIN), new(200)) else {
+                            continue;
+                        };
+                        assert_eq!(
+                            inside(&small),
+                            inside(&large),
+                            "{i} {facing} {dist} {aside}"
+                        );
+                        cut += usize::from(small.cells.len() < large.cells.len());
+                    }
+                }
+            }
+        }
+        assert!(cut > 10, "{cut}");
+    }
+
     #[test]
     fn reflections_hang_below() {
         let pose = pose(0, 90.0);
         let camera = camera(0.0);
         let mirrored = camera.reflected(GROUND);
-        let upright = ProjectedFigure::new(&pose, &camera, 60, None).unwrap();
-        let mirrored = ProjectedFigure::new(&pose, &mirrored, 60, Some(GROUND)).unwrap();
+        let upright = ProjectedFigure::new(&pose, &camera, SIZE, None).unwrap();
+        let mirrored = ProjectedFigure::new(&pose, &mirrored, SIZE, Some(GROUND)).unwrap();
         let middle = |figure: &ProjectedFigure| {
             let rows: i32 = figure.cells.keys().map(|[_, y]| y).sum();
             rows as f32 / figure.cells.len() as f32

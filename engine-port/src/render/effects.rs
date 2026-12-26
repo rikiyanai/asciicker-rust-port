@@ -138,8 +138,11 @@ pub fn draw_beam(
     };
     let rows = hull[1] - ground[1];
     let ground_height = ground[2] as f32;
-    for row in 0..=beam::max_row(rows) {
-        let y = hull[1] - 1 - row;
+    // Only those on the canvas: close to the plane of the eye there would be very many.
+    let top = hull[1] - 1;
+    let first = (top - canvas.size()[1] + 1).max(0);
+    for row in first..=beam::max_row(rows).min(top) {
+        let y = top - row;
         let rise = (hull[2] - ground[2]) as f32 * (y - ground[1]) as f32 / rows as f32;
         let axis_height = (ground_height + rise).max(ground_height);
         let half_width = beam::half_width(row, rows);

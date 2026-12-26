@@ -470,10 +470,10 @@ pub fn render_pipeline_system(
                 let atlas = sprites.registry.loaded.get(&entry.sprite_name);
                 let sprite =
                     atlas.and_then(|atlas| ProjectedSprite::new(entry, atlas, camera, mirror));
-                let rows = config.ascii_height as i32;
+                let size = [config.ascii_width, config.ascii_height].map(|cells| cells as i32);
                 let creature = entry.creature.as_ref();
                 let creature =
-                    creature.and_then(|pose| ProjectedFigure::new(pose, camera, rows, mirror));
+                    creature.and_then(|pose| ProjectedFigure::new(pose, camera, size, mirror));
                 visible.extend(Visible::new(creature, sprite));
             }
         }
