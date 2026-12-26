@@ -146,7 +146,12 @@ fn pass_on(
     let (sender, waiting): (_, Receiver<(Instant, Vec<u8>)>) = channel();
     thread::spawn(move || {
         let mut buffer = [0; 65_536];
-        while let Ok(length @ 1..) = from.read(&mut buffer) {
+        loop {
+            let length = match from.read(&mut buffer) {
+                Ok(length @ 1..) => length,
+                // Shown if a test fails, because then it may be the reason.
+                end => break println!("the relay reads no more: {end:?}"),
+            };
             random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let part = f64::from(random >> 8) / f64::from(1 << 24);
             let due = Instant::now() + delay + jitter.mul_f64(part);
@@ -161,7 +166,8 @@ fn pass_on(
             while is_held.load(Ordering::Relaxed) {
                 sleep(Duration::from_millis(1));
             }
-            if to.write_all(&bytes).is_err() {
+            if let Err(error) = to.write_all(&bytes) {
+                println!("the relay writes no more: {error:?}");
                 break;
             }
         }
@@ -272,7 +278,8 @@ impl Watcher {
 
     fn frame(&mut self) -> f32 {
         self.session.update(self.start.elapsed().as_micros() as u64);
-        assert_eq!(*self.session.phase(), Phase::Playing);
+        let time = self.start.elapsed();
+        assert_eq!(*self.session.phase(), Phase::Playing, "after {time:?}");
         let distance = way(self.from, other(&self.session).unwrap().shown.pos);
         self.back = self.back.max(self.shown - distance);
         self.shown = distance;
@@ -338,10 +345,12 @@ fn compare(
 }
 
 /// The machine may be busy, so this only finds what is clearly wrong: a delay that stays, or a
-/// walk in jerks.
-fn assert_as_before([before, after]: [Seen; 2]) {
-    let is_kept = after.late_ms - before.late_ms < 28.0 && after.still < 0.1;
-    assert!(is_kept, "{before:?} {after:?}");
+/// walk in jerks. Before the trouble the walker may be shown up to 60 ms earlier than usual, so
+/// what is usual on this network is right as well: 120 ms after the messages, and a frame.
+fn assert_as_before([before, after]: [Seen; 2], network_ms: f64) {
+    let is_usual = after.late_ms < network_ms + 145.0;
+    let is_kept = is_usual || after.late_ms - before.late_ms < 28.0;
+    assert!(is_kept && after.still < 0.1, "{before:?} {after:?}");
 }
 
 const PAUSE: Duration = Duration::from_millis(300);
@@ -355,7 +364,7 @@ fn long_frames_do_not_delay_what_is_seen_afterwards() {
     let (server, _ending) = serve(0);
     let address = server.to_string();
     let seen = compare("long frames", [&address, &address], stand_still);
-    assert_as_before(seen);
+    assert_as_before(seen, 0.0);
     // 120 ms, by a clock that may be wrong by 60 ms.
     assert!((60.0..200.0).contains(&seen[0].late_ms), "{seen:?}");
 }
@@ -365,7 +374,8 @@ fn long_frames_on_a_slow_network_do_not_either() {
     let (server, _ending) = serve(0);
     let relay = Relay::start(server, Duration::from_millis(80), Duration::from_millis(20));
     let addresses = [&*server.to_string(), &*relay.address.to_string()];
-    assert_as_before(compare("slow, long frames", addresses, stand_still));
+    let seen = compare("slow, long frames", addresses, stand_still);
+    assert_as_before(seen, 90.0);
 }
 
 #[test]
@@ -379,7 +389,7 @@ fn a_network_that_stops_for_a_moment_does_not_either() {
         watcher.watch(PAUSE);
         is_held.store(false, Ordering::Relaxed);
     });
-    assert_as_before(seen);
+    assert_as_before(seen, 90.0);
 }
 
 #[test]
