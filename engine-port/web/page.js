@@ -7,7 +7,7 @@ import { keepMouse } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
 
 const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
-const MEMORY = 200; // Megabytes that the game reserves before it starts.
+const MEMORY = 140; // Megabytes that the game reserves before it starts.
 
 const element = (id) => document.getElementById(id);
 const parameters = new URLSearchParams(location.search);

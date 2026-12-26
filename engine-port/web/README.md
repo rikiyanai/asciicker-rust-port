@@ -72,8 +72,11 @@ its map. Start that one with
 and `Cross-Origin-Embedder-Policy`, which the C++ page needs for its sound, are not needed: the
 game uses neither threads nor shared memory.
 
-The game reserves 200 MB of memory when it starts (`MEMORY` in `page.js`), which is enough for
-all maps of the menu but NUMABE TOWN. That one needs 785 MB, which may be too much for a phone.
+The game reserves 140 MB of memory when it starts (`MEMORY` in `page.js`), which is enough for
+all maps of the menu but NUMABE TOWN. That one needs 266 MB; whether a phone allows that has not
+been tried.
+
+A pack is only for the game that was built with it: copy the packs and the game together.
 
 JavaScript that a player types into the talk box (`\` at its start) runs in the page, as in C++:
 only what the player enters, never what others say. It is not a sandbox, so give the game a host
