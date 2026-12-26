@@ -37,7 +37,8 @@ Riders sit as they do on the wolf, without the wolf: that is the option `hides_m
 - `U` gets off. The creature stays there and roams around that place. The same happens if the rider dies, leaves the
   game or takes another mount.
 - Nobody can hurt them, and they hurt nobody, apart from wild ones.
-- C++ clients do not know them and show the red marker instead.
+- C++ clients do not know them and show the red marker instead. A C++ player can fight the wild one and sees that it lives
+  on (`a_cpp_player_beats_a_wild_spider` in `crates/sim/tests/cpp_client.rs`, with the real client).
 
 The dark spider is wild. It has red eyes, starts out of sight of those who enter the game, and goes for the nearest player
 on foot within 47, slower than they walk. It bites for 8 points every 0.9 s. It leaves riders alone. Whoever takes its 10
@@ -53,5 +54,7 @@ it followed somebody there. Those who join or come back have 5 seconds in which 
   Their feet follow the rules of the beetle's, with the reach, stride and height of a spider.
 - Distances are longer here by a factor of about 3.9, and creatures that roam cover as much more in the same time. Those
   who ride and those who hunt have the speeds of Y92 compared with walking, which is faster here.
-- A spider is as large beside a person as there, and its bite reaches as far as that says, 4.1. The rider sits on the
+- A spider is as large beside a person as there, and its bite reaches as far as that says, 4.1.
+  Every weapon hits it from 6.4, as in Y92, where a sword reaches 1.55 times as far as the bite: a sword reaches a person
+  only from 3.5. The rider sits on the
   back that is drawn, not on the hull of the 3D model above it.

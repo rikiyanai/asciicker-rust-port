@@ -96,7 +96,8 @@
         "from_start": [8, 0],
         "wild": {
             "skin": 114, "profile": 214, "eye": "ff5c4d",
-            "health": 10, "pace": 0.346, "sight": 47.0, "reach": 4.1, "damage": 8, "rest": 18
+            "health": 10, "pace": 0.346, "sight": 47.0, "reach": 4.1, "damage": 8, "rest": 18,
+            "hit_from": 6.4
         },
         "figure": {
             "size": 2.85,

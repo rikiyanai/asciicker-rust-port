@@ -1439,6 +1439,31 @@ fn whoever_beats_a_wild_creature_can_ride_it() {
     );
 }
 
+/// Its bite reaches farther than a sword reaches a person.
+#[test]
+fn whoever_stands_still_can_hit_the_creature_that_bites() {
+    let (mut server, mut client, id) = with_creature(WILD_SPIDER, 12.0);
+    let player = server.player_mut(0).unwrap();
+    let sword = catalog::item(item_id::SWORD).unwrap();
+    player.body.look.wear(Entry::worn(sword));
+    player.safe_until = 0;
+    while server.player(0).unwrap().body.hp == player::MAX_HP {
+        assert!(server.tick < 300, "it does not bite");
+        server.tick();
+    }
+    let player = server.player_mut(0).unwrap();
+    // As if they had walked back.
+    player.body.teleport(START);
+    player.body.actor.state.impulse = [0.0; 2];
+    client.send(ClientMessage::Swing {
+        target: 0,
+        debug: false,
+    });
+    server.tick();
+    server.tick();
+    assert!(!npc(&server, id).is_enemy(), "the sword does not reach it");
+}
+
 #[test]
 fn arrows_beat_a_wild_creature_as_well() {
     let (mut server, mut client, id) = with_creature(WILD_SPIDER, 30.0);

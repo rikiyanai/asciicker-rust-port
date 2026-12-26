@@ -65,6 +65,8 @@ pub struct Wild {
     pub damage: i16,
     /// Ticks from the end of one attack to the next.
     pub rest: u32,
+    /// From how far away every weapon hits it at least. It is larger than a person.
+    pub hit_from: f32,
     /// Its weapon, with the reach. Its id is 0, as that of bare hands.
     pub bite: Item,
 }
@@ -206,6 +208,7 @@ struct WildEntry {
     reach: f32,
     damage: i16,
     rest: u32,
+    hit_from: f32,
 }
 
 impl WildEntry {
@@ -223,6 +226,7 @@ impl WildEntry {
             sight: self.sight,
             damage: self.damage,
             rest: self.rest,
+            hit_from: self.hit_from,
             bite: Item {
                 swing_range: self.reach,
                 ..catalog::wearable(0, 0, "", "")
@@ -389,6 +393,7 @@ mod tests {
             }
             // Players on foot get away from it, and see it come.
             assert!(wild.is_none_or(|w| w.gait.pace < 1.0 && w.sight > w.bite.swing_range));
+            assert!(wild.is_none_or(|w| w.hit_from > w.bite.swing_range));
         }
     }
 

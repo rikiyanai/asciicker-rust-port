@@ -464,3 +464,70 @@ fn a_cpp_player_answers_pings_and_is_refused_and_dropped() {
         }
     }
 }
+
+/// The C++ game knows no creatures. It shows one that hunts as an enemy, and goes on with one that
+/// lives after it was beaten.
+#[test]
+#[ignore = "needs the C++ client"]
+fn a_cpp_player_beats_a_wild_spider() {
+    const WILD_SPIDER: u16 = 433;
+    let [x, y, z] = BLOCK;
+    let item = |definition, pos| MapItem {
+        definition,
+        style: 0,
+        pos,
+        story_id: -1,
+    };
+    let map = MapData {
+        items: vec![
+            item(item_id::SWORD, [x, y - 4.6, z]),
+            item(WILD_SPIDER, [x + 40.0, y, z]),
+        ],
+        ..MapData::default()
+    };
+    let mut host = Host::start(4, Limits::default(), map, Arc::new(Flat));
+    let mut ann = CppClient::start(&host, "Ann", "adventurer", "blocks.a3d");
+    let is_wild = |(state, _): &([i64; 2], [f32; 3])| *state == [i64::from(life::ALIVE), 10];
+    let begins = |cpp: &[&mut CppClient], _: Option<&RustClient>| {
+        cpp[0].is_playing() && cpp[0].report.npcs.values().any(is_wild)
+    };
+    play_until(&mut host, &mut [&mut ann], None, 90, "Ann joins", begins);
+    let npcs = &ann.report.npcs;
+    let (&spider, _) = npcs.iter().find(|(_, npc)| is_wild(npc)).unwrap();
+
+    // Her health, and that of the spider.
+    let mut seen = vec![[100, 10]];
+    let mut look = |cpp: &CppClient| {
+        let ([alive, hp], _) = cpp.report.npcs[&spider];
+        assert_eq!(alive, i64::from(life::ALIVE));
+        let now = [cpp.report.me[3], hp];
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+        now
+    };
+    let bite = |cpp: &[&mut CppClient], _: Option<&RustClient>| look(cpp[0])[0] < 100;
+    play_until(&mut host, &mut [&mut ann], None, 20, "a bite", bite);
+    let sword = |item: &&[u16; 3]| item[0] == item_id::SWORD;
+    assert_eq!(ann.report.items.values().find(sword).unwrap()[1], 0);
+
+    let begin = Instant::now();
+    while look(&ann)[1] == 10 {
+        assert!(begin.elapsed().as_secs() < 30, "it is not beaten");
+        ann.press("enter");
+        let step = Instant::now();
+        play_until(&mut host, &mut [&mut ann], None, 5, "a blow", |cpp, _| {
+            look(cpp[0]);
+            step.elapsed() > Duration::from_millis(100)
+        });
+    }
+    let [health, _] = look(&ann);
+    // Three times as long as it takes from one bite to the next.
+    let step = Instant::now();
+    play_until(&mut host, &mut [&mut ann], None, 5, "peace", |cpp, _| {
+        assert_eq!(look(cpp[0]), [health, 50]);
+        step.elapsed() > Duration::from_secs(3)
+    });
+    assert!(ann.is_playing() && ann.end.is_none());
+    println!("health of Ann and the spider: {seen:?}");
+}

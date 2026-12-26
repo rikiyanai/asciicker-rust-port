@@ -164,7 +164,11 @@ pub(super) fn describe_situation(
                 && state.state_flags & snapshot_state::ALIVE != 0
                 && surroundings.is_some_and(|map| {
                     let blocks = placed_blocks(client);
-                    is_in_reach(map, blocks, swung, me.state.pos, actor.id, state.pos)
+                    let look = client.world().appearance(actor.id);
+                    let wild = look.and_then(|look| {
+                        creatures::with_skin(look.skin)?.wild_with_skin(look.skin)
+                    });
+                    is_in_reach(map, blocks, swung, me.state.pos, actor.id, wild, state.pos)
                 })
         });
         *situation = Situation {

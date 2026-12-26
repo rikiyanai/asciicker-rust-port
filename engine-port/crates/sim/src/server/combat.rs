@@ -61,16 +61,17 @@ pub fn range(weapon: Weapon, to_npc: bool) -> f32 {
 }
 
 /// Whether a swing from `from` hits the character `target` at `pos`: near enough and not behind a
-/// wall. `blocks` are all placed ones.
+/// wall. `blocks` are all placed ones, and `wild` is what the target is if it is a wild creature.
 pub fn is_in_reach(
     map: &dyn Surroundings,
     blocks: impl Iterator<Item = Block>,
     weapon: Weapon,
     from: [f32; 3],
     target: u16,
+    wild: Option<&Wild>,
     pos: [f32; 3],
 ) -> bool {
-    let range = range(weapon, target >= NPC_ID_BASE);
+    let range = range(weapon, target >= NPC_ID_BASE).max(wild.map_or(0.0, |wild| wild.hit_from));
     is_level_with(pos, from, REACH_UP)
         && distance_squared(pos, from) <= range * range
         && wall_between(map, blocks, from, pos).is_none()
@@ -234,7 +235,16 @@ impl Server {
         let hit = |target: u16| {
             let pos = self.target(target)?.pos();
             let (map, blocks) = (&*self.surroundings, self.standing_blocks());
-            is_in_reach(map, blocks, order.weapon, from, target, pos).then(|| Hit {
+            is_in_reach(
+                map,
+                blocks,
+                order.weapon,
+                from,
+                target,
+                self.hunting(target),
+                pos,
+            )
+            .then(|| Hit {
                 target,
                 pos,
                 distance_squared: distance_squared(pos, from),
