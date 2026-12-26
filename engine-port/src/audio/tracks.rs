@@ -38,6 +38,7 @@ impl Mute {
 
 #[derive(Resource)]
 pub(super) struct Samples {
+    forest: Handle<AudioSource>,
     footsteps: Handle<AudioSource>,
     /// Left and right foot for every surface, empty until the file is loaded.
     slices: Vec<Handle<AudioSource>>,
@@ -56,6 +57,7 @@ struct Playing {
 #[derive(Resource, Default)]
 pub(super) struct Tracks {
     playing: [Option<Playing>; TRACKS],
+    pending: [Option<(Handle<AudioSource>, f32)>; TRACKS],
     next: usize,
     forest: Option<Playing>,
     /// Whether the last step was a right one.
@@ -91,33 +93,19 @@ fn decibels(volume: f32) -> f32 {
     }
 }
 
-pub(super) fn load_samples(
-    mut commands: Commands,
-    assets: Option<Res<AssetServer>>,
-    audio: Res<Audio>,
-    mute: Res<Mute>,
-    mut tracks: ResMut<Tracks>,
-) {
+pub(super) fn load_samples(mut commands: Commands, assets: Option<Res<AssetServer>>) {
     let Some(assets) = assets else {
         return;
     };
     let load = |name: &str| assets.load(format!("samples/{name}.ogg"));
     commands.insert_resource(Samples {
+        forest: load("forest"),
         footsteps: load("footsteps"),
         slices: Vec::new(),
         jump: load("jump"),
         attack: load("attack"),
         hurt: load("hurt"),
         die: load("die"),
-    });
-    let instance = audio
-        .play(load("forest"))
-        .looped()
-        .with_volume(decibels(mute.master_volume()))
-        .handle();
-    tracks.forest = Some(Playing {
-        instance,
-        volume: 1.0,
     });
 }
 
@@ -147,6 +135,7 @@ pub(super) fn cut_footsteps(
 pub(super) fn play_cues(
     mut cues: MessageReader<SoundCue>,
     samples: Option<Res<Samples>>,
+    sources: Res<Assets<AudioSource>>,
     audio: Res<Audio>,
     mute: Res<Mute>,
     mut tracks: ResMut<Tracks>,
@@ -155,6 +144,19 @@ pub(super) fn play_cues(
     let Some(samples) = samples else {
         return;
     };
+    // Kira retries missing sources with the original volume. A mute change
+    // cannot reach those commands because their instances don't exist yet.
+    if tracks.forest.is_none() && sources.contains(&samples.forest) {
+        let instance = audio
+            .play(samples.forest.clone())
+            .looped()
+            .with_volume(decibels(mute.master_volume()))
+            .handle();
+        tracks.forest = Some(Playing {
+            instance,
+            volume: 1.0,
+        });
+    }
     for cue in cues.read() {
         let source = match cue.sound {
             Sound::Step(surface) => {
@@ -170,14 +172,22 @@ pub(super) fn play_cues(
             Sound::Die => &samples.die,
         };
         let volume = cue.volume as f32 / u16::MAX as f32;
-        let instance = audio
-            .play(source.clone())
-            .with_volume(decibels(volume * mute.master_volume()))
-            .handle();
         let track = tracks.take_track();
-        let old = tracks.playing[track].replace(Playing { instance, volume });
+        tracks.pending[track] = Some((source.clone(), volume));
+        let old = tracks.playing[track].take();
         if let Some(old) = old.and_then(|old| instances.get_mut(&old.instance)) {
             old.stop(AudioTween::default());
+        }
+    }
+    for track in 0..TRACKS {
+        if let Some((source, volume)) =
+            tracks.pending[track].take_if(|(source, _)| sources.contains(source.id()))
+        {
+            let instance = audio
+                .play(source)
+                .with_volume(decibels(volume * mute.master_volume()))
+                .handle();
+            tracks.playing[track] = Some(Playing { instance, volume });
         }
     }
 }
@@ -199,6 +209,65 @@ pub(super) fn change_volume(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_sounds_wait_for_the_current_mute_setting() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<AudioSource>()
+            .init_asset::<AudioInstance>()
+            .init_resource::<Audio>()
+            .init_resource::<Mute>()
+            .init_resource::<Tracks>()
+            .add_message::<SoundCue>()
+            .add_systems(Startup, load_samples)
+            .add_systems(PostUpdate, play_cues);
+        app.update();
+        // No audio backend or asset loader. Simulate a slow download while
+        // the saved settings take effect and an actor emits a sound.
+        app.world_mut().resource_mut::<Mute>().0 = true;
+        app.world_mut().write_message(SoundCue {
+            sound: Sound::Jump,
+            volume: super::super::FULL_VOLUME / 2,
+        });
+        app.update();
+        let tracks = app.world().resource::<Tracks>();
+        assert!(tracks.forest.is_none(), "forest queued before decoding");
+        assert!(tracks.playing[0].is_none(), "jump queued before decoding");
+        assert!(tracks.pending[0].is_some());
+
+        let samples = app.world().resource::<Samples>();
+        let ids = [samples.forest.id(), samples.jump.id()];
+        let mut sources = app.world_mut().resource_mut::<Assets<AudioSource>>();
+        for id in ids {
+            let sound = StaticSoundData {
+                sample_rate: 44100,
+                frames: vec![Frame::ZERO; 8].into(),
+                settings: StaticSoundSettings::default(),
+                slice: None,
+            };
+            sources.insert(id, AudioSource { sound }).unwrap();
+        }
+        app.update();
+        let tracks = app.world().resource::<Tracks>();
+        let forest = tracks.forest.as_ref().unwrap().instance.clone();
+        let jump = tracks.playing[0].as_ref().unwrap();
+        let instance = jump.instance.clone();
+        assert!(tracks.pending[0].is_none());
+        assert_eq!(
+            decibels(jump.volume * app.world().resource::<Mute>().master_volume()),
+            -60.0
+        );
+
+        // Unmuting should keep the same sounds and restore their relative levels.
+        app.world_mut().resource_mut::<Mute>().0 = false;
+        app.update();
+        let tracks = app.world().resource::<Tracks>();
+        assert_eq!(tracks.forest.as_ref().unwrap().instance, forest);
+        let jump = tracks.playing[0].as_ref().unwrap();
+        assert_eq!(jump.instance, instance);
+        assert!((jump.volume - 0.5).abs() < 0.001);
+    }
 
     #[test]
     fn sixteen_tracks_take_turns() {

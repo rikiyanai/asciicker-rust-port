@@ -68,15 +68,16 @@ impl Plugin for AsciickerAudioPlugin {
             .init_resource::<Mute>()
             .init_resource::<tracks::Tracks>()
             .add_systems(Startup, tracks::load_samples)
+            .add_systems(Update, (actors::hear_actors, tracks::cut_footsteps))
+            // Settings apply in Update, and Kira consumes play commands in PostUpdate.
             .add_systems(
-                Update,
+                PostUpdate,
                 (
-                    actors::hear_actors,
-                    tracks::cut_footsteps,
                     tracks::play_cues,
                     tracks::change_volume.run_if(resource_changed::<Mute>),
                 )
-                    .chain(),
+                    .chain()
+                    .before(bevy_kira_audio::AudioSystemSet::PlayTypedChannels),
             );
     }
 }
