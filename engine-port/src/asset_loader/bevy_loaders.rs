@@ -5,17 +5,17 @@ use bevy::asset::{AssetLoader, LoadContext};
 use bevy::tasks::ConditionalSendFuture;
 
 use super::error::AssetError;
-use super::xp_sprite::{XpSprite, parse_xp};
+use super::xp_sprite::{PackedSprite, parse_xp};
 
 /// Bevy asset loader for `.xp` sprite files.
 ///
 /// Reads gzip-compressed REXPaint sprite data and returns a typed
-/// [`XpSprite`] asset accessible via `Handle<XpSprite>`.
+/// [`PackedSprite`] asset.
 #[derive(Default, bevy::reflect::TypePath)]
 pub struct XpSpriteLoader;
 
 impl AssetLoader for XpSpriteLoader {
-    type Asset = XpSprite;
+    type Asset = PackedSprite;
     type Settings = ();
     type Error = AssetError;
 
@@ -31,7 +31,7 @@ impl AssetLoader for XpSpriteLoader {
                 .read_to_end(&mut bytes)
                 .await
                 .map_err(AssetError::Io)?;
-            parse_xp(&bytes)
+            parse_xp(&bytes).map(PackedSprite::new)
         }
     }
 

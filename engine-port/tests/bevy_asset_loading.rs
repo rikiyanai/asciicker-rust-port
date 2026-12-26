@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 
 use asciicker_engine::asset_loader::AssetLoaderPlugin;
-use asciicker_engine::asset_loader::xp_sprite::XpSprite;
+use asciicker_engine::asset_loader::xp_sprite::PackedSprite;
 
 /// Build a Bevy App with minimal plugins and the AssetLoaderPlugin.
 ///
@@ -43,15 +43,18 @@ fn test_xp_sprite_loads_via_asset_server() {
     let mut app = build_test_app();
 
     let asset_server = app.world().resource::<AssetServer>().clone();
-    let handle: Handle<XpSprite> = asset_server.load("xp/item-apple.xp");
+    let handle: Handle<PackedSprite> = asset_server.load("xp/item-apple.xp");
 
     assert!(
         wait_for_load(&mut app, &handle, 200),
         "XpSprite should load within 200 frames"
     );
 
-    let sprites = app.world().resource::<Assets<XpSprite>>();
-    let sprite = sprites.get(&handle).expect("XpSprite should be accessible");
+    let sprites = app.world().resource::<Assets<PackedSprite>>();
+    let sprite = sprites
+        .get(&handle)
+        .expect("the sprite should be accessible");
+    let sprite = sprite.unpack();
     assert_eq!(sprite.width, 2);
     assert_eq!(sprite.height, 2);
     assert!(sprite.layers.len() >= 3);

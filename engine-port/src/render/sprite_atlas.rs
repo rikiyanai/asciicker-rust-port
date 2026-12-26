@@ -17,7 +17,7 @@ use crate::asset_loader::constants::{
     SPRITE_TRANSPARENT_INDEX,
 };
 use crate::asset_loader::error::AssetError;
-use crate::asset_loader::xp_sprite::{XpCell, XpSprite};
+use crate::asset_loader::xp_sprite::{PackedSprite, XpCell, XpSprite};
 use crate::render::glyph_coverage::{average_glyph_transparent, lighten_color};
 use crate::render::quantize::rgb2pal;
 use crate::render::sprite_blit::is_invisible;
@@ -407,7 +407,7 @@ fn palette_rgb(index: u8) -> [u8; 3] {
 #[derive(Resource, Default)]
 pub struct SpriteRegistry {
     /// Handles of sprites that are still loading.
-    pub pending: HashMap<String, Handle<XpSprite>>,
+    pub pending: HashMap<String, Handle<PackedSprite>>,
     pub loaded: HashMap<String, SpriteAtlas>,
 }
 

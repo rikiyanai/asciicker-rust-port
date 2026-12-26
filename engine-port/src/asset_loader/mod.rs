@@ -12,13 +12,13 @@ pub mod xp_sprite;
 pub use error::AssetError;
 
 use bevy_loaders::XpSpriteLoader;
-use xp_sprite::XpSprite;
+use xp_sprite::PackedSprite;
 
 pub struct AssetLoaderPlugin;
 
 impl Plugin for AssetLoaderPlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<XpSprite>();
+        app.init_asset::<PackedSprite>();
         app.register_asset_loader(XpSpriteLoader);
     }
 }

@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use super::Actor;
 use super::compose::{Canvas, Piece};
 use super::rig::{Land, Rig};
-use crate::asset_loader::xp_sprite::XpSprite;
+use crate::asset_loader::xp_sprite::PackedSprite;
 use crate::render::effects::SAUCER;
 use crate::render::figure;
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
@@ -31,7 +31,7 @@ impl Default for ActorSkins {
 /// What sheets are put together from.
 #[derive(Resource, Default)]
 pub struct Pieces {
-    pending: HashMap<String, (Handle<XpSprite>, Kind)>,
+    pending: HashMap<String, (Handle<PackedSprite>, Kind)>,
     loaded: HashMap<String, Piece>,
     swooshes: HashMap<String, SpriteAtlas>,
 }
@@ -107,7 +107,7 @@ pub fn compose(
     skins: Res<ActorSkins>,
     mut pieces: ResMut<Pieces>,
     sprites: Option<ResMut<SpriteRegistry>>,
-    files: Option<Res<Assets<XpSprite>>>,
+    files: Option<Res<Assets<PackedSprite>>>,
     asset_server: Option<Res<AssetServer>>,
 ) {
     let (Some(mut sprites), Some(files)) = (sprites, files) else {
@@ -142,7 +142,7 @@ impl Pieces {
         !self.pending.is_empty()
     }
 
-    fn take_loaded(&mut self, files: &Assets<XpSprite>, asset_server: Option<&AssetServer>) {
+    fn take_loaded(&mut self, files: &Assets<PackedSprite>, asset_server: Option<&AssetServer>) {
         let Self {
             pending,
             loaded,
@@ -153,11 +153,12 @@ impl Pieces {
                 let failed = asset_server.is_some_and(|s| s.load_state(&*handle).is_failed());
                 return !failed;
             };
+            let file = file.unpack();
             let result = match kind {
-                Kind::Part(role) => Piece::read(file, *role).map(|piece| {
+                Kind::Part(role) => Piece::read(&file, *role).map(|piece| {
                     loaded.insert(name.clone(), piece);
                 }),
-                Kind::Swoosh { is_drawn } => SpriteAtlas::swoosh(file, *is_drawn).map(|atlas| {
+                Kind::Swoosh { is_drawn } => SpriteAtlas::swoosh(&file, *is_drawn).map(|atlas| {
                     swooshes.insert(name.clone(), atlas);
                 }),
             };

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use crate::asset_loader::akm_mesh::AkmMesh;
-use crate::asset_loader::xp_sprite::XpSprite;
+use crate::asset_loader::xp_sprite::PackedSprite;
 use crate::render::material::Material;
 use crate::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 
@@ -25,7 +25,7 @@ pub struct RuntimeMaterials(pub Vec<Material>);
 /// are dropped.
 pub fn poll_sprites(
     mut registry: ResMut<SpriteRegistry>,
-    files: Option<Res<Assets<XpSprite>>>,
+    files: Option<Res<Assets<PackedSprite>>>,
     asset_server: Option<Res<AssetServer>>,
 ) {
     let (Some(files), false) = (files, registry.pending.is_empty()) else {
@@ -34,7 +34,7 @@ pub fn poll_sprites(
     let SpriteRegistry { pending, loaded } = &mut *registry;
     pending.retain(|name, handle| {
         if let Some(file) = files.get(&*handle) {
-            match SpriteAtlas::from_xp(file) {
+            match SpriteAtlas::from_xp(&file.unpack()) {
                 Ok(atlas) => {
                     loaded.insert(name.clone(), atlas);
                 }
