@@ -11,12 +11,13 @@ pub mod sheets;
 pub mod shots;
 
 use asciicker_sim::appearance::{Appearance, Life, Presentation};
+use asciicker_sim::catalog::kind;
 use asciicker_sim::creatures::{self, Creature};
 use asciicker_sim::movement::HEIGHT_SCALE;
 use asciicker_sim::rapture::timeline;
 use bevy::prelude::*;
 
-use self::rig::{Land, Rig};
+use self::rig::{Land, Mood, Rig};
 use crate::game::state::GameState;
 use crate::render::WaterConfig;
 use crate::render::camera::GameCamera;
@@ -76,6 +77,21 @@ impl Actor {
         }
     }
 
+    /// What it shows as a creature.
+    fn mood(&self, now: GameTick) -> Mood {
+        let wild = self.creature().filter(|_| !self.is_player);
+        let is_wild = wild.is_some_and(|c| c.wild_with_skin(self.appearance.skin).is_some());
+        let is_biting = is_wild && self.presentation.kind == kind::ATTACK;
+        Mood {
+            is_wild,
+            lunge: if is_biting {
+                creatures::lunge(self.presentation.elapsed(now.0))
+            } else {
+                [0.0; 2]
+            },
+        }
+    }
+
     /// Ticks since death if a saucer comes for this actor.
     fn ticks_since_death(&self, now: GameTick) -> Option<u32> {
         let is_taken = self.is_player && self.life == Life::Dead;
@@ -97,6 +113,7 @@ pub fn move_creatures(
     terrain: Option<Res<RuntimeTerrain>>,
     water: Option<Res<WaterConfig>>,
     time: Res<Time>,
+    tick: Res<GameTick>,
 ) {
     let land = Land {
         ground: &|[x, y]| {
@@ -108,6 +125,7 @@ pub fn move_creatures(
     for (actor, mut rig) in &mut actors {
         match actor.creature() {
             Some(creature) => {
+                rig.mood = actor.mood(*tick);
                 rig.follow(creature, actor.pos, actor.yaw, time.delta_secs(), &land);
             }
             None if rig.pose().is_some() => *rig = Rig::default(),
@@ -252,7 +270,6 @@ mod tests {
     use std::time::Duration;
 
     use asciicker_sim::appearance::Locomotion;
-    use asciicker_sim::catalog::kind;
     use asciicker_sim::skins::Skins;
 
     use super::*;

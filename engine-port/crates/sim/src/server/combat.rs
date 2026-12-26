@@ -7,7 +7,7 @@ use super::npc::is_target;
 use super::player::{Body, Phase};
 use super::{Server, WATER, distance_squared, is_level_with};
 use crate::catalog::{self, Item};
-use crate::creatures;
+use crate::creatures::{self, Wild};
 use crate::movement::{Block, HEIGHT_SCALE, Mount, Surroundings, first_obstacle, height};
 use crate::protocol::{Damage, MAX_PLAYERS, NOBODY, NPC_ID_BASE, ServerMessage, Swing};
 
@@ -131,6 +131,12 @@ impl Server {
     }
 
     fn resolve_swing(&mut self, order: &SwingOrder) {
+        // Somebody has beaten it in this tick.
+        let npc = order.attacker.checked_sub(NPC_ID_BASE).map(usize::from);
+        let npc = npc.and_then(|index| self.npcs.get(index));
+        if npc.is_some_and(|npc| npc.roaming.is_some() && npc.hunting.is_none()) {
+            return;
+        }
         let Some(attacker) = self.living(order.attacker) else {
             return;
         };
@@ -254,12 +260,15 @@ impl Server {
         }
     }
 
-    fn damage(&mut self, attacker: u16, from: [f32; 3], target: u16, distance: f32) {
+    pub(super) fn damage(&mut self, attacker: u16, from: [f32; 3], target: u16, distance: f32) {
         let is_safe = self.player(target).is_some_and(|p| p.is_safe(self.tick));
         if is_safe || self.target(target).is_none() {
             return;
         }
-        let amount = DAMAGE + self.rng.below(DAMAGE_SPREAD) as i16;
+        let amount = match self.hunting(attacker) {
+            Some(wild) => wild.damage,
+            None => DAMAGE + self.rng.below(DAMAGE_SPREAD) as i16,
+        };
         let radius = 0.6 + self.rng.below(20) as f32 * 0.1;
         let Some(body) = self.body_mut(target) else {
             return;
@@ -282,7 +291,10 @@ impl Server {
         self.events.push(&ServerMessage::Damage(damage), None);
         self.add_blood(pos[0], pos[1], radius);
         if hp <= 0 {
-            self.kill(target, attacker);
+            match target.checked_sub(NPC_ID_BASE) {
+                Some(index) if self.hunting(target).is_some() => self.tame(index.into()),
+                _ => self.kill(target, attacker),
+            }
         }
     }
 
@@ -311,6 +323,12 @@ impl Server {
             killer,
         };
         self.events.push(&death, None);
+    }
+
+    /// What this is, if it is a wild creature.
+    fn hunting(&self, id: u16) -> Option<&'static Wild> {
+        let npc = self.npcs.get(usize::from(id.checked_sub(NPC_ID_BASE)?))?;
+        Some(npc.hunting.as_ref()?.wild)
     }
 
     /// The body with this protocol id.

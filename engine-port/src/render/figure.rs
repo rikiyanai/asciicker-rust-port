@@ -1,6 +1,8 @@
 //! Draws creatures as lines of characters, one for each cell of the screen. Ported from
 //! `BugCellDrawing.gd` of the Y92 repository.
 //!
+//! Spiders are drawn as in `spiderFigures` of its `WebCellPaint.js`.
+//!
 //! Each cell has one glyph of code page 437, one ink and one paper, or the paper of the world
 //! behind it. The pose is solved in the world and drawn anew with the camera of the frame.
 
@@ -37,6 +39,7 @@ const DARK: f32 = 0.2;
 /// What reflections keep of their color.
 const IN_WATER: f32 = 255.0 / 400.0;
 const MIDDLE_DOT: u8 = 250;
+const UPRIGHT: u8 = 179;
 /// A line at the upper edge of the cell, which code page 437 does not have. It becomes a line at
 /// the lower edge of the cell above.
 const OVERLINE: u8 = 0;
@@ -52,6 +55,8 @@ enum Ink {
     Head,
     Horn,
     Eye,
+    /// Of one that nobody has beaten.
+    WildEye,
     Feeler,
 }
 
@@ -66,6 +71,7 @@ impl Ink {
             Self::Head => inks.head,
             Self::Horn => inks.horn,
             Self::Eye => inks.eye,
+            Self::WildEye => creature.wild.as_ref().map_or(inks.eye, |wild| wild.eye),
             Self::Feeler => inks.feeler,
         }
     }
@@ -261,7 +267,8 @@ impl<'a> ProjectedFigure<'a> {
         let rows = atlas.frames[0].chunks(atlas.frame_size[0]).rev();
         let line = |row: &[AnsiCell]| {
             let text: String = row.iter().map(|cell| cell.gl as char).collect();
-            text.trim_end().replace(MIDDLE_DOT as char, "·") + "\n"
+            let text = text.replace(MIDDLE_DOT as char, "·");
+            text.replace(UPRIGHT as char, "│").trim_end().to_owned() + "\n"
         };
         rows.map(line).collect()
     }
@@ -351,6 +358,7 @@ impl Pen<'_> {
         match pose.creature.figure.body {
             BodyPlan::Beetle => self.beetle(),
             BodyPlan::Centipede => self.centipede(),
+            BodyPlan::Spider => return self.spider(),
         }
         for is_near in [false, true] {
             for leg in &pose.legs {
@@ -762,6 +770,93 @@ impl Pen<'_> {
         }
     }
 
+    /// Eight legs, a head and an abdomen of characters, without paper. The bones carry it all.
+    fn spider(&mut self) {
+        let pose = self.pose;
+        for leg in &pose.legs {
+            self.bone(leg.hip, leg.knee);
+            self.bone(leg.knee, leg.foot);
+        }
+        for leg in &pose.legs {
+            let points = [leg.hip, leg.knee, leg.foot].map(|point| self.project(point));
+            if let [Some(hip), Some(knee), Some(foot)] = points.map(|at| at.map(place))
+                && knee[1] < hip[1]
+                && knee[1] < foot[1]
+            {
+                self.put_seen(knee, b'^', Ink::Leg, self.height(leg.knee));
+            }
+        }
+
+        let body = pose.segments[0];
+        let ahead = body.ahead.with_y(0.0).normalize_or_zero();
+        let points = [
+            body.pos,
+            body.pos + Vec3::Y,
+            body.pos + ahead * 0.7,
+            body.pos - ahead * 0.8 + Vec3::Y * 0.15,
+        ];
+        let [Some(at), Some(above), Some(front), Some(rear)] = points.map(|p| self.project(p))
+        else {
+            return;
+        };
+        let height = self.height(body.pos);
+        let eye = if pose.is_wild { Ink::WildEye } else { Ink::Eye };
+        let mut part = |[x, y]: Place, left: i32, text: &[u8]| {
+            for (i, &glyph) in text.iter().enumerate() {
+                let ink = if b"o@".contains(&glyph) && text.len() > 1 {
+                    eye
+                } else {
+                    Ink::Head
+                };
+                self.put_seen([x + left + i as i32, y], glyph, ink, height);
+            }
+        };
+        // Cells for a length of 1.
+        let scale = at.distance(above);
+        if scale < 1.4 {
+            part(place(at), 0, b"@");
+        } else if scale < 3.0 {
+            part(place(at), -1, b"(@)");
+        } else {
+            part(place(rear), -1, b"(_)");
+            part(place(at), -2, b"(oo)");
+            let aside = (front.x - at.x).round();
+            if aside != 0.0 {
+                part(place(at), if aside > 0.0 { 2 } else { -3 }, b"v");
+            }
+        }
+    }
+
+    /// A bone of a spider: one character for all of it, which is never a level line.
+    fn bone(&mut self, from: Vec3, to: Vec3) {
+        let (Some(a), Some(b)) = (self.project(from), self.project(to)) else {
+            return;
+        };
+        let way = b - a;
+        let glyph = match way.x.abs() < 0.4 * way.y.abs() {
+            true => UPRIGHT,
+            false if (way.x > 0.0) == (way.y > 0.0) => b'\\',
+            false => b'/',
+        };
+        let (first, last) = (place(a), place(b));
+        let run = [last[0] - first[0], last[1] - first[1]];
+        let count = run[0].abs().max(run[1].abs());
+        let heights = [from, to].map(|point| self.height(point));
+        for step in 1..=count {
+            let t = step as f32 / count as f32;
+            // As JavaScript rounds.
+            let along = |axis: usize| (first[axis] as f32 + run[axis] as f32 * t + 0.5).floor();
+            let height = heights[0] + (heights[1] - heights[0]) * t;
+            self.put_seen([along(0) as i32, along(1) as i32], glyph, Ink::Leg, height);
+        }
+    }
+
+    fn put_seen(&mut self, place: Place, glyph: u8, ink: Ink, height: f32) {
+        if (0..2).all(|axis| self.seen(axis).contains(&place[axis])) {
+            self.put(place, glyph, ink, height);
+        }
+    }
+
     /// The wing cases: a seam, and pits that thin out towards the rim.
     fn hull(&mut self, center: Vec3, axes: [Vec3; 3]) {
         let mine = self.shell(center, axes, Ink::Shell, 0);
@@ -791,6 +886,7 @@ impl Pen<'_> {
         let head = match self.pose.creature.figure.body {
             BodyPlan::Beetle => segment.pos + ahead * 1.28 - up * 0.1,
             BodyPlan::Centipede => segment.pos,
+            BodyPlan::Spider => return,
         };
         for s in [-1.0, 1.0] {
             let way = (side * s * 0.62 + ahead * 0.62 + up * 0.5).normalize_or_zero();
@@ -855,7 +951,8 @@ mod tests {
             }
             let picture = item_picture(&pose(i, 90.0)).unwrap();
             let [width, height] = picture.frame_size;
-            assert!((6..=24).contains(&width) && (4..=14).contains(&height));
+            let is_small = (6..=24).contains(&width) && (4..=14).contains(&height);
+            assert!(is_small, "{}: {width} x {height}", creature.name);
         }
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/creatures.txt");
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
@@ -872,11 +969,14 @@ mod tests {
                 let pose = pose(i, facing as f32);
                 let figure = ProjectedFigure::new(&pose, &camera(30.0), SIZE, None).unwrap();
                 let is_known = |cell: &Cell| {
-                    b"_.,-'|/\\()<>oO@v^=: ".contains(&cell.glyph) || cell.glyph == MIDDLE_DOT
+                    let is_drawn = [MIDDLE_DOT, UPRIGHT].contains(&cell.glyph);
+                    b"_.,-'|/\\()<>oO@v^=: ".contains(&cell.glyph) || is_drawn
                 };
                 assert!(figure.cells.values().all(is_known), "{i} {facing}");
                 // The body is drawn, whichever way it looks.
-                let body = figure.cells.values().filter(|cell| cell.paper.is_some());
+                let is_spider = CREATURES[i].figure.body == BodyPlan::Spider;
+                let is_body = |cell: &&Cell| cell.paper.is_some() || is_spider;
+                let body = figure.cells.values().filter(is_body);
                 assert!(body.count() > 20, "{i} {facing}");
             }
         }
@@ -947,6 +1047,25 @@ mod tests {
             }
         }
         assert!(cut > 10, "{cut}");
+    }
+
+    #[test]
+    fn only_wild_spiders_have_red_eyes() {
+        let wild = CREATURES.iter().position(|c| c.wild.is_some()).unwrap();
+        let mut pose = (*pose(wild, 45.0)).clone();
+        for is_wild in [false, true] {
+            pose.is_wild = is_wild;
+            let figure = ProjectedFigure::new(&pose, &camera(0.0), SIZE, None).unwrap();
+            let eyes = figure.cells.values().filter(|c| b"o@".contains(&c.glyph));
+            let colors: Vec<_> = eyes.map(|c| c.ink.color(figure.creature).0).collect();
+            assert!(!colors.is_empty());
+            let expected = if is_wild {
+                [255, 92, 77]
+            } else {
+                [179, 148, 219]
+            };
+            assert!(colors.iter().all(|&color| color == expected), "{colors:?}");
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@
         "skin": 110,
         "profile": 210,
         "ridden": {"pace": 1.23, "turn": 9.17},
-        "roaming": {"pace": 0.173, "turn": 2.29},
+        "roaming": {"pace": 0.074, "turn": 2.29},
         "rider_fights": false,
         "lives_on": ["original_game_map_y8", "castle_island"],
         "from_start": [-24, 0],
@@ -36,7 +36,7 @@
         "skin": 111,
         "profile": 211,
         "ridden": {"pace": 1.46, "turn": 7.45},
-        "roaming": {"pace": 0.231, "turn": 1.72},
+        "roaming": {"pace": 0.099, "turn": 1.72},
         "rider_fights": false,
         "lives_on": ["original_game_map_y8", "castle_island"],
         "from_start": [-40, 0],
@@ -52,6 +52,70 @@
                 "horn": "ff7a5c", "eye": "fffde8", "feeler": "fff0c0"
             },
             "papers": {"shell": "6b2416", "mark": "431410", "head": "8a2a14", "horn": "8a2a14"}
+        }
+    },
+    {
+        "name": "silver_spider",
+        "item": 432,
+        "mount": 954,
+        "skin": 112,
+        "profile": 212,
+        "ridden": {"pace": 1.31, "turn": 180.0},
+        "rider_fights": false,
+        "lives_on": ["original_game_map_y8", "castle_island"],
+        "from_start": [-8, 0],
+        "figure": {
+            "size": 2.85,
+            "body": "spider",
+            "segments": 1, "spacing": 0.0, "seat": 0, "body_height": 0.95,
+            "radii": [0.62, 0.62, 0.90], "saddle": 0.15, "saddle_behind": 0.48,
+            "reach": 0.0, "upper_leg": 1.15, "lower_leg": 1.35, "knee_out": 0.0, "knee_ahead": 0.3,
+            "stride": [0.40, 1.10], "step_height": 0.30,
+            "legs": [
+                [-1.0, 0.78, 1.612, 0.78, 0], [1.0, 0.78, 1.612, 0.78, 1],
+                [-1.0, 0.27, 1.976, 0.27, 1], [1.0, 0.27, 1.976, 0.27, 0],
+                [-1.0, -0.27, 1.976, -0.27, 0], [1.0, -0.27, 1.976, -0.27, 1],
+                [-1.0, -0.78, 1.612, -0.78, 1], [1.0, -0.78, 1.612, -0.78, 0]
+            ],
+            "inks": {
+                "shell": "dbe6f7", "mark": "dbe6f7", "leg": "dbe6f7", "far_leg": "dbe6f7", "head": "dbe6f7",
+                "horn": "dbe6f7", "eye": "dbe6f7", "feeler": "dbe6f7"
+            },
+            "papers": {"shell": "000000", "mark": "000000", "head": "000000", "horn": "000000"}
+        }
+    },
+    {
+        "name": "dark_spider",
+        "item": 433,
+        "mount": 955,
+        "skin": 113,
+        "profile": 213,
+        "ridden": {"pace": 1.31, "turn": 180.0},
+        "rider_fights": false,
+        "lives_on": ["original_game_map_y8", "castle_island"],
+        "from_start": [8, 0],
+        "wild": {
+            "skin": 114, "profile": 214, "eye": "ff5c4d",
+            "health": 10, "pace": 0.346, "sight": 47.0, "reach": 4.1, "damage": 8, "rest": 18
+        },
+        "figure": {
+            "size": 2.85,
+            "body": "spider",
+            "segments": 1, "spacing": 0.0, "seat": 0, "body_height": 0.95,
+            "radii": [0.62, 0.62, 0.90], "saddle": 0.15, "saddle_behind": 0.48,
+            "reach": 0.0, "upper_leg": 1.15, "lower_leg": 1.35, "knee_out": 0.0, "knee_ahead": 0.3,
+            "stride": [0.40, 1.10], "step_height": 0.30,
+            "legs": [
+                [-1.0, 0.78, 1.612, 0.78, 0], [1.0, 0.78, 1.612, 0.78, 1],
+                [-1.0, 0.27, 1.976, 0.27, 1], [1.0, 0.27, 1.976, 0.27, 0],
+                [-1.0, -0.27, 1.976, -0.27, 0], [1.0, -0.27, 1.976, -0.27, 1],
+                [-1.0, -0.78, 1.612, -0.78, 1], [1.0, -0.78, 1.612, -0.78, 0]
+            ],
+            "inks": {
+                "shell": "b394db", "mark": "b394db", "leg": "b394db", "far_leg": "b394db", "head": "b394db",
+                "horn": "b394db", "eye": "b394db", "feeler": "b394db"
+            },
+            "papers": {"shell": "000000", "mark": "000000", "head": "000000", "horn": "000000"}
         }
     }
 ]

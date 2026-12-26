@@ -1139,10 +1139,14 @@ fn shutting_down_tells_everybody() {
 
 /// A server on level ground with a beetle some way off and a player.
 fn with_beetle(distance: f32) -> (Server, Client, u16) {
+    with_creature(430, distance)
+}
+
+fn with_creature(definition: u16, distance: f32) -> (Server, Client, u16) {
     let [x, y, z] = START;
     let map = MapData {
         items: vec![MapItem {
-            definition: 430,
+            definition,
             style: 0,
             pos: [x + distance, y, z],
             story_id: 7,
@@ -1315,10 +1319,21 @@ fn creatures_live_only_where_they_are_settled() {
         tame.map(|npc| npc.body.pos()).collect()
     };
     let before = places(&server);
-    assert_eq!(before.len(), 2);
+    assert_eq!(before.len(), 4);
     let apart = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[1] - b[1]);
-    assert!(apart(before[0], before[1]) >= 16.0, "{before:?}");
-    assert!(before.iter().all(|&pos| apart(pos, START) >= 20.0));
+    let tame = server.npcs.iter().filter(|npc| npc.roaming.is_some());
+    let mut wild = 0;
+    for (i, (npc, &a)) in tame.zip(&before).enumerate() {
+        assert!(
+            before[..i].iter().all(|&b| apart(a, b) >= 16.0),
+            "{before:?}"
+        );
+        // Nobody who starts is hunted at once.
+        let sight = npc.hunting.as_ref().map(|hunting| hunting.wild.sight);
+        wild += usize::from(sight.is_some());
+        assert!(apart(a, START) >= sight.unwrap_or(20.0), "{before:?}");
+    }
+    assert_eq!(wild, 1);
 
     let client = Client::join(&connector, "one", "");
     server.tick();
@@ -1326,5 +1341,142 @@ fn creatures_live_only_where_they_are_settled() {
     for _ in 0..5 {
         server.tick();
     }
-    assert_eq!(places(&server).len(), 2, "also after the world starts anew");
+    assert_eq!(places(&server).len(), 4, "also after the world starts anew");
+}
+
+const WILD_SPIDER: u16 = 433;
+
+#[test]
+fn a_wild_creature_hunts_players_on_foot() {
+    let (mut server, _client, id) = with_creature(WILD_SPIDER, 30.0);
+    let hp = |server: &Server| server.player(0).unwrap().body.hp;
+    let mut bites = Vec::new();
+    let mut before = hp(&server);
+    let mut fastest = 0.0f32;
+    server.player_mut(0).unwrap().safe_until = 0;
+    for _ in 0..300 {
+        server.tick();
+        let vel = npc(&server, id).body.actor.state.vel;
+        fastest = fastest.max(vel[0].hypot(vel[1]));
+        let now = hp(&server);
+        if now != before {
+            assert_eq!(before - now, 8);
+            bites.push(server.tick);
+            // Whoever is hit stays, as if they walked back.
+            server.player_mut(0).unwrap().body.actor.state.impulse = [0.0; 2];
+        }
+        before = now;
+    }
+    let pace = movement::FULL_SPEED * 0.346;
+    assert!((fastest - pace).abs() < 0.3, "{fastest} {pace}");
+    assert!(bites.len() > 4, "{bites:?}");
+    // 0.9 s from one to the next, as in Y92.
+    let apart = |pair: &[u32]| (26..=29).contains(&(pair[1] - pair[0]));
+    assert!(bites.windows(2).all(apart), "{bites:?}");
+    assert!(npc(&server, id).is_enemy());
+}
+
+#[test]
+fn a_wild_creature_leaves_riders_and_those_far_away_alone() {
+    for (distance, mount) in [(30.0, movement::Mount::Wolf), (60.0, movement::Mount::None)] {
+        let (mut server, _client, id) = with_creature(WILD_SPIDER, distance);
+        let player = server.player_mut(0).unwrap();
+        player.safe_until = 0;
+        player.body.mount = mount;
+        let before = npc(&server, id).body.pos();
+        (0..200).for_each(|_| server.tick());
+        let after = npc(&server, id).body.pos();
+        assert!((after[0] - before[0]).abs() < 0.5, "{distance}");
+    }
+}
+
+#[test]
+fn whoever_beats_a_wild_creature_can_ride_it() {
+    let (mut server, mut client, id) = with_creature(WILD_SPIDER, 2.0);
+    let looks = |server: &Server| {
+        let npc = npc(server, id);
+        let look = &npc.body.look;
+        (look.skin, look.profile, npc.body.hp, npc.max_hp())
+    };
+    let mount = |server: &Server| server.player(0).unwrap().body.look.mount;
+    assert_eq!(looks(&server), (114, 214, 10, 10));
+    client.act(item_action::PICKUP, 7);
+    server.tick();
+    assert_eq!(mount(&server), 0, "nobody mounts a wild one");
+
+    // It is beaten in the tick in which it bites.
+    server.player_mut(0).unwrap().safe_until = 0;
+    while server.swings.is_empty() {
+        assert!(server.tick < 200);
+        server.think();
+        server.tick += 1;
+    }
+    let body = &server.player(0).unwrap().body;
+    let (pos, hp) = (body.pos(), body.hp);
+    server.damage(0, pos, id, 2.0);
+    server.resolve_swings();
+    assert_eq!(server.player(0).unwrap().body.hp, hp);
+    assert_eq!(looks(&server), (113, 213, 50, 50));
+    let beaten = npc(&server, id);
+    assert!(beaten.is_alive() && !beaten.is_enemy(), "it does not die");
+    (0..100).for_each(|_| server.tick());
+    assert_eq!(
+        server.player(0).unwrap().body.hp,
+        hp,
+        "it bites nobody any more"
+    );
+
+    client.act(item_action::PICKUP, 7);
+    server.tick();
+    assert_eq!(mount(&server), 955);
+    client.act(item_action::USE, 7);
+    server.tick();
+    assert_eq!(mount(&server), 0);
+    let free = server.npcs.iter().find(|npc| npc.is_active).unwrap();
+    assert!(
+        free.hunting.is_none() && free.body.look.skin == 113,
+        "it stays tame"
+    );
+}
+
+#[test]
+fn a_silver_spider_waits_for_a_rider() {
+    let (mut server, _client, id) = with_creature(432, 200.0);
+    let before = npc(&server, id).body.pos();
+    (0..600).for_each(|_| server.tick());
+    let after = npc(&server, id);
+    assert!((after.body.pos()[0] - before[0]).abs() < 0.5 && !after.is_enemy());
+}
+
+#[test]
+fn creatures_are_as_fast_as_they_say() {
+    for creature in crate::creatures::CREATURES.iter() {
+        let wild = creature.wild.as_ref().map(|wild| wild.gait);
+        for gait in [Some(creature.ridden), creature.roaming, wild]
+            .into_iter()
+            .flatten()
+        {
+            let world = movement::StepWorld {
+                map: &Flat(100),
+                blocks: &[],
+                sphere: None,
+                water: 55.0,
+                time_us: 0,
+            };
+            let input = movement::MoveInput {
+                force: [1.0, 0.0, 0.0],
+                ..movement::MoveInput::default()
+            };
+            let mut actor = movement::Actor::standing(START);
+            for _ in 0..200 {
+                actor.step_creature(&input, gait, movement::Mount::Wolf, &world);
+            }
+            let pace = actor.state.vel[0] / movement::FULL_SPEED;
+            assert!(
+                (pace - gait.pace).abs() < 0.02,
+                "{}: {pace} {gait:?}",
+                creature.name
+            );
+        }
+    }
 }

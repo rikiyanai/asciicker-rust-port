@@ -1,13 +1,20 @@
 //! A player or NPC between the steps. Port of the physics part of C++ `ServerTick`.
 
 use super::facing::{facing_towards, local_force, world_direction, wrap_degrees};
-use super::{Gait, Mount, MoveInput, MoveState, STEPS_PER_TICK, StepWorld, Support, SupportSource};
+use super::{
+    FULL_SPEED, Gait, Mount, MoveInput, MoveState, STEPS_PER_TICK, StepWorld, Support,
+    SupportSource,
+};
 use super::{height, radius, step};
 
 /// Forces and knockback up to this do nothing.
 const NO_FORCE: f32 = 0.001;
 /// The part of its height that an animal goes into the water.
 const WADING: f32 = 0.15;
+/// Of a step on level ground with a mount: the speed for each unit of pace, and what is lost of it
+/// at any pace, which would stop the slow ones. In C++ nobody is that slow.
+const PACE_GAIN: f32 = 9.044;
+const PACE_LOSS: f32 = 1.639;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Actor {
@@ -110,7 +117,7 @@ impl Actor {
         let input = MoveInput {
             force: [x, y, up],
             jump: false,
-            pace: gait.pace * slowdown,
+            pace: (gait.pace * slowdown * FULL_SPEED + PACE_LOSS) / PACE_GAIN,
             ..*input
         };
         self.advance(&input, mount, world);

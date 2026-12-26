@@ -76,10 +76,10 @@ impl WorldView {
         !self.is_player(id) && is_companion || self.creature(id).is_some()
     }
 
-    /// What roams under this id, if it is a creature that nobody rides.
+    /// What roams under this id, if it is a tame creature that nobody rides.
     pub fn creature(&self, id: u16) -> Option<&'static Creature> {
         let look = self.appearance(id).filter(|_| !self.is_player(id))?;
-        creatures::with_skin(look.skin)
+        creatures::with_skin(look.skin).filter(|creature| creature.skin == look.skin)
     }
 
     /// Items that players can pick up, with their places. The item of a creature that nobody rides

@@ -1,6 +1,6 @@
 //! Tells every client in every tick where everybody is.
 
-use super::npc::{self, Npc};
+use super::npc::Npc;
 use super::player::{Body, MAX_HP, Player};
 use super::{Server, distance_squared};
 use crate::appearance::Life;
@@ -173,7 +173,7 @@ fn player_entity(slot: u16, player: &Player, tick: u32) -> SnapshotEntity {
 fn npc_entity(id: u16, npc: &Npc, tick: u32) -> SnapshotEntity {
     let mut entity = SnapshotEntity {
         yaw: npc.body.actor.state.facing,
-        ..entity(id, &npc.body, npc::MAX_HP, tick)
+        ..entity(id, &npc.body, npc.max_hp(), tick)
     };
     if npc.is_walking() {
         entity.state_flags |= snapshot_state::NPC_NEEDS_PHYSICS;

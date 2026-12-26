@@ -12,7 +12,7 @@
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-use asciicker_sim::creatures::{Creature, Figure};
+use asciicker_sim::creatures::{BodyPlan, Creature, Figure};
 use asciicker_sim::movement::HEIGHT_SCALE;
 use bevy::prelude::*;
 
@@ -35,12 +35,23 @@ const WADE_DEPTH: f32 = 0.25;
 /// the outline flicker.
 const POSE_HOLD: f32 = 0.1;
 const POSE_STEP: f32 = 0.22;
+/// Feet of a spider are this many times as far out as the hips.
+const FOOT_SPREAD: f32 = 2.6;
 
 /// What the legs of an actor do. Only those of creatures are used.
 #[derive(Component, Default)]
 pub struct Rig {
+    pub mood: Mood,
     walk: Option<Walk>,
     pose: Option<Arc<Pose>>,
+}
+
+/// What a wild creature shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mood {
+    pub is_wild: bool,
+    /// How far forward and up the front feet reach.
+    pub lunge: [f32; 2],
 }
 
 struct Walk {
@@ -77,6 +88,7 @@ pub struct Pose {
     pub segments: Vec<Segment>,
     pub legs: Vec<Leg>,
     pub saddle: Vec3,
+    pub is_wild: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -202,12 +214,14 @@ impl Rig {
         }
         (walk.at, walk.yaw) = (at, yaw);
         let segments = walk.solve_spine(dt, is_fresh, &height);
-        let legs = walk.solve_legs(&segments, moved, dt, is_fresh, &height);
+        let lunge = self.mood.lunge;
+        let legs = walk.solve_legs(&segments, moved, lunge, dt, is_fresh, &height);
         let seat = segments[figure.seat];
         let pose = Arc::new(Pose {
             creature,
             time: walk.time,
-            saddle: seat.pos + seat.up * figure.saddle,
+            saddle: seat.pos + seat.up * figure.saddle - seat.ahead * figure.saddle_behind,
+            is_wild: self.mood.is_wild,
             segments,
             legs,
         });
@@ -323,12 +337,18 @@ impl Walk {
             let body = segments[0];
             let ahead = flat(body.ahead);
             let across = side_of(ahead);
-            let place = |&(side, hip, x, z, group): &(f32, f32, f32, f32, usize)| Place {
-                hip: body.pos + body.ahead * hip + across * side * 0.76 - body.up * 0.22,
-                home: body.pos + ahead * z + across * side * x,
-                group,
-                side,
-                segment: 0,
+            let place = |&(side, hip, x, z, group): &(f32, f32, f32, f32, usize)| {
+                let (out, below) = match figure.body {
+                    BodyPlan::Spider => (x / FOOT_SPREAD, 0.0),
+                    _ => (0.76, 0.22),
+                };
+                Place {
+                    hip: body.pos + body.ahead * hip + across * side * out - body.up * below,
+                    home: body.pos + ahead * z + across * side * x,
+                    group,
+                    side,
+                    segment: 0,
+                }
             };
             return figure.legs.iter().map(place).collect();
         }
@@ -355,6 +375,7 @@ impl Walk {
         &mut self,
         segments: &[Segment],
         moved: Vec3,
+        lunge: [f32; 2],
         dt: f32,
         is_fresh: bool,
         height: &dyn Fn(f32, f32) -> f32,
@@ -395,6 +416,7 @@ impl Walk {
         let length = figure.upper_leg + figure.lower_leg;
         let mut lifted = feet.iter().filter(|foot| foot.swing < 1.0).count();
         let mut legs = Vec::with_capacity(count);
+        let front = figure.legs.iter().map(|leg| leg.3).fold(f32::MIN, f32::max);
         for (n, place) in places.iter().enumerate() {
             let Place { hip, home, .. } = *place;
             if hip.distance(feet[n].pos) > length * LOST {
@@ -460,13 +482,22 @@ impl Walk {
                 };
             }
             let ahead = segments[place.segment].ahead;
+            let is_front = figure.legs.get(n).is_some_and(|leg| leg.3 == front);
+            let is_striking = is_front && lunge != [0.0; 2];
+            let reach = if is_striking {
+                flat(ahead) * lunge[0] + Vec3::Y * lunge[1]
+            } else {
+                Vec3::ZERO
+            };
+            let end = foot.pos + reach;
             let outward = side_of(ahead).normalize_or_zero() * place.side;
-            let pole = (Vec3::Y + outward * figure.knee_out).normalize_or_zero();
+            let pole = Vec3::Y + outward * figure.knee_out + flat(ahead) * figure.knee_ahead;
+            let pole = pole.normalize_or_zero();
             legs.push(Leg {
                 hip,
-                knee: knee(hip, foot.pos, [figure.upper_leg, figure.lower_leg], pole),
-                foot: foot.pos,
-                is_standing: foot.swing >= 1.0,
+                knee: knee(hip, end, [figure.upper_leg, figure.lower_leg], pole),
+                foot: end,
+                is_standing: foot.swing >= 1.0 && !is_striking,
                 segment: place.segment,
             });
         }
@@ -501,7 +532,7 @@ fn knee(hip: Vec3, foot: Vec3, [upper, lower]: [f32; 2], pole: Vec3) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
-    use asciicker_sim::creatures::CREATURES;
+    use asciicker_sim::creatures::{CREATURES, STRIKE_TICKS, lunge};
 
     use super::*;
 
@@ -590,6 +621,34 @@ mod tests {
         let turns: Vec<f32> = turns.collect();
         assert!(turns.iter().sum::<f32>() > 0.3, "{turns:?}");
         assert!(turns.iter().all(|t| t.abs() <= MAX_BEND + 0.01));
+    }
+
+    #[test]
+    fn a_spider_bites_with_its_front_legs() {
+        let spider = CREATURES.iter().position(|c| c.wild.is_some()).unwrap();
+        let mut rig = Rig::default();
+        let mut feet = |lunge: [f32; 2]| {
+            let is_wild = true;
+            rig.mood = Mood { is_wild, lunge };
+            let pose = run(&mut rig, spider, [0.0; 2], 1).pop().unwrap();
+            assert!(pose.is_wild);
+            pose.legs.iter().map(|leg| leg.foot).collect::<Vec<_>>()
+        };
+        let before = feet([0.0; 2]);
+        for ticks in 0..STRIKE_TICKS.iter().sum() {
+            let [forward, up] = lunge(ticks);
+            let moved = feet([forward, up]).into_iter().zip(&before);
+            for (n, (after, before)) in moved.enumerate() {
+                // It faces south, and the first two are the front legs.
+                let expected = if n < 2 {
+                    Vec3::new(0.0, up, forward)
+                } else {
+                    Vec3::ZERO
+                };
+                assert!((after - before).distance(expected) < 1e-3, "{ticks}: {n}");
+            }
+        }
+        assert_eq!(feet([0.0; 2]), before);
     }
 
     #[test]

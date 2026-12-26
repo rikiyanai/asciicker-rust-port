@@ -41,10 +41,14 @@ struct Walker {
     facing: f32,
 }
 
-fn animal(creature: &Creature, end: [f32; 2], facing: f32) -> Walker {
+/// The `i`th of some, of which every second one is wild if it can be.
+fn animal(creature: &Creature, i: usize, end: [f32; 2], facing: f32) -> Walker {
+    let tame = (creature.profile, creature.skin);
+    let wild = creature.wild.as_ref().filter(|_| i % 2 == 1);
+    let (profile, skin) = wild.map_or(tame, |wild| (wild.profile, wild.skin));
     let look = Appearance {
-        profile: creature.profile,
-        skin: creature.skin,
+        profile,
+        skin,
         ..default()
     };
     Walker {
@@ -99,7 +103,7 @@ fn scenes() -> Vec<(String, f32, Vec<Walker>)> {
             let quarter = |i: usize| (i as f32) * 90.0;
             let places = [[-19.0, 8.0], [-19.0, -12.0], [19.0, -12.0], [19.0, 8.0]];
             let mut alone: Vec<_> = (0..4)
-                .map(|i| animal(creature, places[i], quarter(i)))
+                .map(|i| animal(creature, i, places[i], quarter(i)))
                 .collect();
             alone.push(person("", &[], 0, [0.0; 2], 0.0));
             scenes.push((format!("{name}-{yaw}"), yaw, alone));

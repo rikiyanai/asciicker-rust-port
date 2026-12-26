@@ -381,7 +381,7 @@ impl Server {
             player.refresh_presentation(self.tick);
         }
         for npc in self.npcs.iter_mut().filter(|npc| npc.is_active) {
-            npc.body.refresh_presentation(self.tick, false);
+            npc.refresh_presentation(self.tick);
         }
     }
 

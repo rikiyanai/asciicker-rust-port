@@ -186,7 +186,7 @@ impl Server {
         match item.creature {
             Some(index) => {
                 let npc = self.npcs.get(index)?;
-                npc.is_active.then(|| npc.body.pos())
+                (npc.is_active && npc.hunting.is_none()).then(|| npc.body.pos())
             }
             None => item.owner.is_none().then_some(item.pos),
         }

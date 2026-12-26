@@ -146,6 +146,8 @@
         {"kind": "idle_walk", "mount": "bee_mountable", "weapon": "any", "family": "bee-rider", "playback": "loop", "walks": true},
         {"kind": "idle_walk", "mount": "beetle_mountable", "weapon": "any", "family": "wolf-rider", "playback": "loop", "walks": true, "hides_mount": true},
         {"kind": "idle_walk", "mount": "centipede_mountable", "weapon": "any", "family": "wolf-rider", "playback": "loop", "walks": true, "hides_mount": true},
+        {"kind": "idle_walk", "mount": "silver_spider_mountable", "weapon": "any", "family": "wolf-rider", "playback": "loop", "walks": true, "hides_mount": true},
+        {"kind": "idle_walk", "mount": "dark_spider_mountable", "weapon": "any", "family": "wolf-rider", "playback": "loop", "walks": true, "hides_mount": true},
         {"kind": "attack", "mount": "none", "weapon": "none", "family": "stand", "playback": "clamp"},
         {"kind": "attack", "mount": "wolf_mountable", "weapon": "none", "family": "wolf-rider", "playback": "clamp"},
         {"kind": "attack", "mount": "bee_mountable", "weapon": "none", "family": "bee-rider", "playback": "clamp"},
@@ -154,6 +156,8 @@
         {"kind": "attack", "mount": "bee_mountable", "weapon": "normal_sword", "family": "bee-rider", "playback": "loop", "swoosh": {"family": "attack", "animation": 1}},
         {"kind": "attack", "mount": "beetle_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
         {"kind": "attack", "mount": "centipede_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
+        {"kind": "attack", "mount": "silver_spider_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
+        {"kind": "attack", "mount": "dark_spider_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
         {"kind": "death", "mount": "any", "weapon": "any", "family": "death", "playback": "reverse_clamp"}
     ]
 }

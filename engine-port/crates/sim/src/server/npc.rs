@@ -4,8 +4,8 @@ use super::combat::{REACH_UP, SwingOrder};
 use super::player::{Body, LookOrigin, Phase, Player};
 use super::{MAX_NPCS, Server, TICKS_PER_SECOND, WATER, distance_squared, is_level_with};
 use crate::appearance::Entry;
-use crate::catalog::{self, item_id, profile_id};
-use crate::creatures::{Creature, Roaming, WAIT_RADIUS};
+use crate::catalog::{self, item_id, kind, profile_id};
+use crate::creatures::{Creature, Roaming, STRIKE_TICKS, WAIT_RADIUS, Wild};
 use crate::movement::{self, Actor, Block, MAX_STEP_UP, Mount, MoveInput, StepWorld};
 use crate::protocol::NPC_ID_BASE;
 use crate::rapture::standoff::{self, facing_degrees};
@@ -50,6 +50,8 @@ pub struct Npc {
     pub owner: Option<u16>,
     /// Set for creatures. While somebody rides one it is not active.
     pub roaming: Option<(&'static Creature, Roaming)>,
+    /// Set for creatures that nobody has beaten yet.
+    pub hunting: Option<Hunting>,
     pub body: Body,
     /// In world directions.
     pub force: [f32; 2],
@@ -61,12 +63,21 @@ pub struct Npc {
     stuck_steps: u32,
 }
 
+/// What a wild creature is up to.
+pub struct Hunting {
+    pub wild: &'static Wild,
+    /// Ticks into an attack. It stays there while its prey is out of reach.
+    strike: Option<u32>,
+    rest: u32,
+}
+
 impl Npc {
     fn new(pos: [f32; 3], spawn: [f32; 3], owner: Option<u16>, respawn_ticks: u32) -> Self {
         Self {
             is_active: true,
             owner,
             roaming: None,
+            hunting: None,
             body: Body::new(pos, MAX_HP),
             force: [0.0; 2],
             facing: 0.0,
@@ -82,7 +93,21 @@ impl Npc {
     }
 
     pub fn is_enemy(&self) -> bool {
-        self.owner.is_none() && self.roaming.is_none()
+        self.owner.is_none() && (self.roaming.is_none() || self.hunting.is_some())
+    }
+
+    pub fn max_hp(&self) -> i16 {
+        self.hunting.as_ref().map_or(MAX_HP, |h| h.wild.health)
+    }
+
+    /// Shows the attack of a wild creature, which has no weapon that would.
+    pub fn refresh_presentation(&mut self, tick: u32) {
+        self.body.refresh_presentation(tick, false);
+        if let Some(ticks) = self.hunting.as_ref().and_then(|hunting| hunting.strike) {
+            let presentation = &mut self.body.presentation;
+            presentation.kind = kind::ATTACK;
+            presentation.started_tick = tick.saturating_sub(ticks);
+        }
     }
 
     /// Whether the next step moves it. Clients are told, but do not need it.
@@ -98,6 +123,11 @@ impl Npc {
         let Some((creature, roaming)) = &mut self.roaming else {
             return;
         };
+        let gait = match &self.hunting {
+            Some(hunting) => Some(hunting.wild.gait),
+            None => creature.roaming,
+        };
+        let gait = gait.unwrap_or(creature.ridden);
         let actor = &mut self.body.actor;
         let is_walking = is_anybody_there && self.force != [0.0; 2];
         let [x, y] = if is_walking { self.force } else { [0.0; 2] };
@@ -105,7 +135,11 @@ impl Npc {
             force: [x, y, 0.0],
             ..MoveInput::default()
         };
-        let is_free = actor.step_creature(&input, creature.roaming, self.body.mount, world);
+        let is_free = actor.step_creature(&input, gait, self.body.mount, world);
+        if self.hunting.is_some() {
+            actor.state.facing = self.facing;
+            return;
+        }
         let state = &actor.state;
         if !is_walking {
             self.stuck_steps = 0;
@@ -113,7 +147,7 @@ impl Npc {
         }
         let speed = state.vel[0].hypot(state.vel[1]);
         // Slopes and turns make it slow, but not that slow.
-        let is_slow = speed < movement::FULL_SPEED * creature.roaming.pace * 0.3;
+        let is_slow = speed < movement::FULL_SPEED * gait.pace * 0.3;
         self.stuck_steps = if is_slow { self.stuck_steps + 1 } else { 0 };
         if !is_free || state.slope > STEEPEST || self.stuck_steps > PATIENCE {
             let turn = movement::turn_between(state.facing, roaming.heading);
@@ -290,12 +324,21 @@ impl Server {
             return None;
         }
         let mut npc = Npc::new(pos, pos, None, 0);
+        let look = match &creature.wild {
+            Some(wild) => (wild.profile, wild.skin),
+            None => (creature.profile, creature.skin),
+        };
         npc.body.look.contract_version = catalog::CONTRACT_VERSION;
-        npc.body.look.profile = creature.profile;
-        npc.body.look.skin = creature.skin;
+        (npc.body.look.profile, npc.body.look.skin) = look;
         npc.body.look.revision = 1;
         npc.body.mount = Mount::Wolf;
         npc.roaming = Some((creature, Roaming::around([pos[0], pos[1]], 0.0)));
+        npc.hunting = creature.wild.as_ref().map(|wild| Hunting {
+            wild,
+            strike: None,
+            rest: 0,
+        });
+        npc.body.hp = npc.max_hp();
         self.npcs.push(npc);
         let index = self.npcs.len() - 1;
         self.free_creature(index, pos, 0.0);
@@ -317,15 +360,32 @@ impl Server {
         npc.body.refresh_presentation(self.tick, false);
     }
 
-    /// Dry and open ground for a creature near the start.
+    /// A wild creature that has been beaten can be ridden from now on.
+    pub(super) fn tame(&mut self, index: usize) {
+        let npc = &mut self.npcs[index];
+        let Some((creature, _)) = npc.roaming else {
+            return;
+        };
+        npc.hunting = None;
+        npc.body.hp = MAX_HP;
+        npc.body.look.profile = creature.profile;
+        npc.body.look.skin = creature.skin;
+        npc.body.look.revision += 1;
+        let (pos, facing) = (npc.body.pos(), npc.body.actor.state.facing);
+        self.free_creature(index, pos, facing);
+    }
+
+    /// Dry and open ground for a creature near the start. Wild ones do not see those who start.
     pub(super) fn place_for(&self, creature: &Creature) -> Option<[f32; 3]> {
         let [x, y, _] = self.map.player_start?.pos;
         let middle = [x + creature.from_start[0], y + creature.from_start[1]];
         let others = self.npcs.iter().filter(|npc| npc.roaming.is_some());
         let others: Vec<_> = others.map(|npc| npc.body.pos()).collect();
+        let from_start = creature.wild.as_ref().map_or(ROOM, |wild| wild.sight + 8.0);
         let is_apart = |pos: [f32; 3]| {
-            let mut near = others.iter().copied().chain([[x, y, 0.0]]);
-            near.all(|other| distance_squared(other, pos) >= ROOM * ROOM)
+            let mut near = others.iter();
+            distance_squared([x, y, 0.0], pos) >= from_start * from_start
+                && near.all(|&other| distance_squared(other, pos) >= ROOM * ROOM)
         };
         (0..=PLACE_STEPS).find_map(|ring| {
             let square = (-ring..=ring).flat_map(|dy| (-ring..=ring).map(move |dx| [dx, dy]));
@@ -398,6 +458,7 @@ impl Server {
         for index in 0..self.npcs.len() {
             if self.npcs[index].is_alive() {
                 match self.npcs[index].owner {
+                    _ if self.npcs[index].hunting.is_some() => self.stalk(index),
                     _ if self.npcs[index].roaming.is_some() => self.roam(index),
                     Some(owner) => self.follow(index, owner),
                     None => self.hunt(index),
@@ -422,12 +483,68 @@ impl Server {
         if !is_awaited {
             roaming.go_on(creature.name, [pos[0], pos[1]]);
         }
-        npc.force = if roaming.is_walking && !is_awaited {
+        let is_walking = roaming.is_walking && creature.roaming.is_some();
+        npc.force = if is_walking && !is_awaited {
             let (sin, cos) = roaming.heading.to_radians().sin_cos();
             [sin, -cos]
         } else {
             [0.0; 2]
         };
+    }
+
+    /// A wild creature goes for the nearest player on foot and bites.
+    fn stalk(&mut self, index: usize) {
+        let tick = self.tick;
+        let npc = &mut self.npcs[index];
+        let Some(hunting) = &mut npc.hunting else {
+            return;
+        };
+        let wild = hunting.wild;
+        let pos = npc.body.pos();
+        hunting.rest = hunting.rest.saturating_sub(1);
+        let players = self.players.iter().enumerate();
+        let prey = players.filter_map(|(slot, player)| {
+            let is_prey =
+                |p: &&Player| is_target(p) && !p.is_safe(tick) && p.body.mount == Mount::None;
+            let goal = player.as_deref().filter(is_prey)?.body.pos();
+            Some((slot as u16, goal, distance_squared(goal, pos).sqrt()))
+        });
+        let nearest = prey.min_by(|(.., a), (.., b)| a.total_cmp(b));
+        let Some((target, goal, distance)) = nearest.filter(|(.., d)| *d <= wild.sight) else {
+            hunting.strike = None;
+            npc.stand();
+            return;
+        };
+        let offset = [goal[0] - pos[0], goal[1] - pos[1]];
+        if distance > 0.0 {
+            npc.facing = facing_degrees(offset[0], offset[1]);
+        }
+        let blocks = self.blocks.iter().flatten().copied();
+        let is_out_of_reach = distance > wild.bite.swing_range
+            || !is_level_with(goal, pos, REACH_UP)
+            || super::combat::wall_between(&*self.surroundings, blocks, pos, goal).is_some();
+        if is_out_of_reach && distance > 0.1 {
+            let straight = offset.map(|d| d / distance);
+            npc.force = way_around(&self.blocks, pos, offset, distance).unwrap_or(straight);
+            return;
+        }
+        npc.force = [0.0; 2];
+        let [draw_back, strike, recover] = STRIKE_TICKS;
+        hunting.strike = match hunting.strike {
+            None => (hunting.rest == 0).then_some(0),
+            Some(ticks) if ticks + 1 == draw_back + strike + recover => {
+                hunting.rest = wild.rest;
+                None
+            }
+            Some(ticks) => Some(ticks + 1),
+        };
+        if hunting.strike == Some(draw_back) {
+            self.swings.push(SwingOrder {
+                attacker: NPC_ID_BASE + index as u16,
+                target: Some(target),
+                weapon: Some(&wild.bite),
+            });
+        }
     }
 
     fn follow(&mut self, index: usize, owner: u16) {
