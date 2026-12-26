@@ -91,7 +91,13 @@ impl Read for Incoming<'_> {
         let mut stream = &self.link.stream;
         // Windows does not wake a thread that waits for data when another one shuts the socket
         // down, and may lose data when `read` itself runs into its time limit.
-        while let Err(error) = stream.peek(&mut [0]) {
+        loop {
+            let error = match stream.peek(&mut [0]) {
+                // Linux does wake it, and it looks as if the other side had ended.
+                Ok(0) if self.link.abandoned.get().is_some() => io::ErrorKind::NotConnected.into(),
+                Ok(_) => break,
+                Err(error) => error,
+            };
             let is_waiting = matches!(
                 error.kind(),
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
@@ -325,6 +331,28 @@ mod tests {
         assert_eq!(end_after(&[0x82, 5, 1]), gone);
         let too_large = Closed::Lost("a frame that is too large".into());
         assert_eq!(end_after(&[0x82, 126, 0, 200]), too_large);
+    }
+
+    #[test]
+    fn a_connection_that_takes_no_more_data_tells_so() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        // Reads nothing, so that the connection fills up.
+        let _server = listener.accept().unwrap();
+        let limits = Limits {
+            stall: Duration::from_millis(200),
+            ..Limits::default()
+        };
+        let link = Link::new(stream, Side::Client, true, limits).unwrap();
+        link.lock().frames = vec![0; 50_000_000];
+        let end = std::thread::scope(|scope| {
+            scope.spawn(|| link.run_writer(&Clock::new()));
+            link.read(Vec::new(), 100, |_| ())
+        });
+        let Closed::Lost(reason) = end else {
+            panic!("{end:?}");
+        };
+        assert!(reason.starts_with("nothing can be sent: "), "{reason}");
     }
 
     #[test]
