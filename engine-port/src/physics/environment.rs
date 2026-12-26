@@ -16,6 +16,8 @@ use crate::world::instance::RuntimeInstance;
 const RAISED: f32 = 16.0;
 /// Bit of a material that marks raised cells.
 const RAISED_BIT: u16 = 1 << 15;
+/// Visual cells along a height cell.
+const STEP: usize = VISUAL_CELLS / HEIGHT_CELLS;
 
 /// The parts of a map that block the way, copied from the resources of the game.
 pub struct MapSurroundings {
@@ -29,8 +31,11 @@ pub struct MapSurroundings {
 struct Patch {
     corner: [i32; 2],
     heights: [[u16; HEIGHT_CELLS_PLUS_ONE]; HEIGHT_CELLS_PLUS_ONE],
-    visual: [[u16; VISUAL_CELLS]; VISUAL_CELLS],
     diag: u16,
+    /// Materials of the visual cells at the corners of the height cells, which count for those.
+    materials: [[u8; HEIGHT_CELLS]; HEIGHT_CELLS],
+    /// A bit for every visual cell.
+    raised: u64,
 }
 
 impl MapSurroundings {
@@ -43,8 +48,18 @@ impl MapSurroundings {
             patches.push(Patch {
                 corner: [patch.x, patch.y].map(|p| p * VISUAL_CELLS as i32),
                 heights: patch.height,
-                visual: patch.visual,
                 diag: patch.diag,
+                materials: std::array::from_fn(|y| {
+                    std::array::from_fn(|x| patch.visual[STEP * y][STEP * x] as u8)
+                }),
+                raised: patch
+                    .visual
+                    .as_flattened()
+                    .iter()
+                    .rev()
+                    .fold(0, |bits, cell| {
+                        bits << 1 | u64::from(cell & RAISED_BIT != 0)
+                    }),
             });
         });
         Self {
@@ -65,6 +80,22 @@ fn patch_coords(point: [f64; 2]) -> [i32; 2] {
 }
 
 impl Patch {
+    fn is_raised(&self, x: usize, y: usize) -> bool {
+        self.raised >> (x + y * VISUAL_CELLS) & 1 != 0
+    }
+
+    /// The visual cells as in the map, without what does not matter here.
+    fn visual(&self) -> [[u16; VISUAL_CELLS]; VISUAL_CELLS] {
+        std::array::from_fn(|y| {
+            std::array::from_fn(|x| {
+                let raised = if self.is_raised(x, y) { RAISED_BIT } else { 0 };
+                let is_corner = x % STEP == 0 && y % STEP == 0;
+                let material = is_corner.then(|| self.materials[y / STEP][x / STEP]);
+                raised | u16::from(material.unwrap_or(0))
+            })
+        })
+    }
+
     /// Raw height at the place `[fx, fy]` of a cell. C++ calculates in the precision of the caller.
     fn height<T>(&self, [col, row]: [usize; 2], [fx, fy]: [T; 2]) -> T
     where
@@ -102,7 +133,7 @@ impl Surroundings for MapSurroundings {
             soup.add_patch(&TerrainPatch {
                 corner: patch.corner,
                 heights: &patch.heights,
-                visual: &patch.visual,
+                visual: &patch.visual(),
                 diag: patch.diag,
             });
         }
@@ -116,8 +147,11 @@ impl Surroundings for MapSurroundings {
         let rest = [0, 1].map(|i| place[i] * 0.5 - cell[i] as f32);
         let height = patch.height(cell, rest);
         let [vx, vy] = place.map(|v| (v as usize).min(VISUAL_CELLS - 1));
-        let is_raised = patch.visual[vy][vx] & RAISED_BIT != 0;
-        Some(if is_raised { height + RAISED } else { height })
+        Some(if patch.is_raised(vx, vy) {
+            height + RAISED
+        } else {
+            height
+        })
     }
 
     fn ground_below(&self, x: f64, y: f64) -> Option<f32> {
@@ -343,6 +377,10 @@ mod tests {
     fn slope(diag: u16) -> MapSurroundings {
         let mut visual = [[0; VISUAL_CELLS]; VISUAL_CELLS];
         visual[0][1] = RAISED_BIT;
+        slope_with(diag, visual)
+    }
+
+    fn slope_with(diag: u16, visual: [[u16; VISUAL_CELLS]; VISUAL_CELLS]) -> MapSurroundings {
         let terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain {
             patches: vec![ParsedPatch {
                 x: -1,
@@ -361,6 +399,24 @@ mod tests {
             assert_eq!(map.terrain_height(-8.0, 0.0), Some(100.0));
             assert_eq!(map.terrain_height(-5.0, 6.5), Some(115.0));
             assert_eq!(map.terrain_height(0.0, 0.0), None, "beside the map");
+        }
+    }
+
+    #[test]
+    fn patches_keep_the_cells_that_count() {
+        let cell = |x: usize, y: usize| {
+            let raised = if (x * y + x) % 3 == 1 { RAISED_BIT } else { 0 };
+            raised | (x * 29 + y * 31) as u16 & 0xFF
+        };
+        let map = slope_with(
+            0,
+            std::array::from_fn(|y| std::array::from_fn(|x| cell(x, y))),
+        );
+        let visual = map.patches[0].visual();
+        for (y, x) in (0..VISUAL_CELLS).flat_map(|y| (0..VISUAL_CELLS).map(move |x| (y, x))) {
+            let is_corner = x % 2 == 0 && y % 2 == 0;
+            let kept = if is_corner { !0 } else { RAISED_BIT };
+            assert_eq!(visual[y][x], cell(x, y) & kept, "{x}, {y}");
         }
     }
 

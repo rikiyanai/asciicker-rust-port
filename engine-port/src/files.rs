@@ -112,14 +112,20 @@ mod store {
 
 #[cfg(target_arch = "wasm32")]
 mod store {
+    use std::collections::HashMap;
     use std::io::{self, ErrorKind};
     use std::path::{Path, PathBuf};
-    use std::sync::LazyLock;
+    use std::sync::{Arc, LazyLock, Mutex};
     use std::time::Duration;
 
     use bevy::asset::io::memory::{Dir, MemoryAssetReader};
 
+    use crate::web_pack::{PackedFile, files_in};
+
     static FILES: LazyLock<Dir> = LazyLock::new(Dir::default);
+    /// Files that are unpacked each time they are read, with their packs.
+    static PACKED: LazyLock<Mutex<HashMap<PathBuf, (Arc<Vec<u8>>, PackedFile)>>> =
+        LazyLock::new(Mutex::default);
 
     /// The folder that contains `assets`.
     pub fn base_path() -> PathBuf {
@@ -127,12 +133,16 @@ mod store {
     }
 
     pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-        let file = FILES.get_asset(path).ok_or(ErrorKind::NotFound)?;
-        Ok(file.value().to_vec())
+        if let Some(file) = FILES.get_asset(path) {
+            return Ok(file.value().to_vec());
+        }
+        let packed = PACKED.lock().unwrap().get(path).cloned();
+        let (pack, file) = packed.ok_or(ErrorKind::NotFound)?;
+        file.unpack(&pack)
     }
 
     pub fn is_file(path: &Path) -> bool {
-        FILES.get_asset(path).is_some()
+        FILES.get_asset(path).is_some() || PACKED.lock().unwrap().contains_key(path)
     }
 
     /// Hand a file to the player.
@@ -149,8 +159,19 @@ mod store {
         FILES.insert_asset(Path::new(path), content);
     }
 
-    pub fn remove(path: &str) {
-        FILES.remove_asset(Path::new(path));
+    /// Adds the files of a pack, which stay packed until [`drop_pack`]. Only
+    /// [`read`] finds them.
+    pub fn use_pack(pack: Vec<u8>) -> io::Result<()> {
+        let files = files_in(&pack)?;
+        let pack = Arc::new(pack);
+        let files = files.into_iter();
+        let files = files.map(|(path, file)| (path.into(), (pack.clone(), file)));
+        *PACKED.lock().unwrap() = files.collect();
+        Ok(())
+    }
+
+    pub fn drop_pack() {
+        PACKED.lock().unwrap().clear();
     }
 
     /// Where Bevy finds the assets.

@@ -389,7 +389,11 @@ impl<'a> Reader<'a> {
                     what: "patches",
                     count: count.into(),
                 })?;
-        let patches = (0..count).map(|i| self.patch(i)).collect::<Result<_>>()?;
+        // Without a size, the list of a large map would take three times as much while it grows.
+        let mut patches = Vec::with_capacity(count);
+        for i in 0..count {
+            patches.push(self.patch(i)?);
+        }
         Ok((geometry, patches))
     }
 

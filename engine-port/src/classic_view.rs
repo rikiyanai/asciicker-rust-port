@@ -156,8 +156,11 @@ impl ClassicView {
         let Some(shadows) = &mut self.shadows else {
             return 0;
         };
-        let mut terrain = self.world.resource_mut::<RuntimeTerrain>();
-        shadows.advance(&mut terrain, patches);
+        self.world
+            .resource_scope(|world, mut terrain: Mut<RuntimeTerrain>| {
+                let meshes = &world.resource::<MeshRegistry>().loaded;
+                shadows.advance(&mut terrain, meshes, patches);
+            });
         let pending = shadows.pending();
         if pending == 0 {
             self.shadows = None;

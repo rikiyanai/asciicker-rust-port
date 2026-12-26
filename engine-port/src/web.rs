@@ -105,14 +105,14 @@ pub fn save(name: &str, content: &[u8]) {
     PAGE.with_borrow(|page| page.iter().for_each(|page| page.save(name, content)));
 }
 
-/// The files of a pack, by path.
-pub fn add_files(pack: &[u8]) -> Result<Vec<String>, String> {
-    let files = unpack(pack).map_err(|error| format!("a pack is damaged: {error}"))?;
-    let add = |(path, content): (String, _)| {
-        files::add(&path, content);
-        path
-    };
-    Ok(files.into_iter().map(add).collect())
+pub fn add_files(pack: &[u8]) -> Result<(), String> {
+    let files = unpack(pack).map_err(is_damaged)?.into_iter();
+    files.for_each(|(path, content)| files::add(&path, content));
+    Ok(())
+}
+
+fn is_damaged(error: io::Error) -> String {
+    format!("a pack is damaged: {error}")
 }
 
 /// The maps that can be downloaded.
@@ -134,7 +134,7 @@ pub fn load_aside(
 ) {
     spawn_local(async move {
         let loaded = match download_map(&mut choice, progress.clone()).await {
-            Ok(pack) => load_in_steps(&choice, &pack, &progress).await,
+            Ok(pack) => load_in_steps(&choice, pack, &progress).await,
             Err(error) => Err(LoadError::Download(error)),
         };
         // Nobody listens any more if another map was chosen.
@@ -145,19 +145,20 @@ pub fn load_aside(
 /// Lets the page go on between the steps.
 async fn load_in_steps(
     choice: &MapChoice,
-    pack: &[u8],
+    pack: Vec<u8>,
     progress: &Progress,
 ) -> Result<LoadedMap, LoadError> {
     const STEP: Duration = Duration::from_millis(30);
     progress.restart();
     pause().await;
-    let paths = add_files(pack).map_err(LoadError::Download)?;
+    files::use_pack(pack).map_err(|error| LoadError::Download(is_damaged(error)))?;
     let loaded = load_without_shadows(choice, progress);
-    paths.iter().for_each(|path| files::remove(path));
+    files::drop_pack();
     let (mut loaded, mut shadows) = loaded?;
     let mut started = Instant::now();
     while shadows.pending() > 0 {
-        shadows.advance(&mut loaded.terrain, PATCHES_PER_STEP);
+        let meshes = &loaded.meshes.loaded;
+        shadows.advance(&mut loaded.terrain, meshes, PATCHES_PER_STEP);
         progress.step();
         if started.elapsed() > STEP {
             pause().await;

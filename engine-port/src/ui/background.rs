@@ -67,8 +67,8 @@ impl Gamma {
 struct Picture {
     width: i32,
     height: i32,
-    /// Linear, the bottom row first.
-    pixels: Vec<Rgb>,
+    /// Bytes of sRGB, the bottom row first.
+    pixels: Vec<[u8; 3]>,
     /// For colors in steps of 3: the nearest half-tone of two palette colors in the
     /// low bytes, then the nearest palette color, then the density of the half-tone.
     palette: Vec<[u8; 4]>,
@@ -80,7 +80,8 @@ impl Picture {
         let image = image::load_from_memory(png).expect("the picture of the menu is broken");
         let image = image.into_rgb8();
         let rows = image.rows().rev();
-        let pixels = rows.flat_map(|row| row.map(|pixel| GAMMA.decode(pixel.0.map(i32::from))));
+        let mut pixels = Vec::with_capacity((image.width() * image.height()) as usize);
+        rows.for_each(|row| pixels.extend(row.map(|pixel| pixel.0)));
 
         let mut table = Vec::new();
         GzDecoder::new(&include_bytes!("../../assets/palettes/palette.gz")[..])
@@ -89,7 +90,7 @@ impl Picture {
         Self {
             width: image.width() as i32,
             height: image.height() as i32,
-            pixels: pixels.collect(),
+            pixels,
             // The first four bytes are the size of a step.
             palette: table[4..].as_chunks().0.to_vec(),
         }
@@ -141,7 +142,8 @@ impl Picture {
                 let i = x + 1;
                 let error = errors[0][i];
                 let sample = |x: i32, y: i32| {
-                    let pixel = self.pixels[(y * self.width + x) as usize];
+                    let pixel = self.pixels[(y * self.width + x) as usize].map(i32::from);
+                    let pixel = GAMMA.decode(pixel);
                     std::array::from_fn(|c| {
                         let value = (pixel[c] + error[c]).clamp(0, LIGHT);
                         (value * BRIGHTER).min(LIGHT)

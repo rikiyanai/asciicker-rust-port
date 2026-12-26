@@ -61,7 +61,8 @@ pub struct FaceGroup {
 }
 
 impl AkmMesh {
-    pub fn new(vertices: Vec<AkmVertex>, faces: Vec<AkmFace>, edges: Vec<AkmEdge>) -> Self {
+    pub fn new(vertices: Vec<AkmVertex>, mut faces: Vec<AkmFace>, edges: Vec<AkmEdge>) -> Self {
+        faces.shrink_to_fit(); // The list grew when quads were split.
         let group = |faces: &[AkmFace]| {
             let used = faces.iter().flat_map(|face| face.indices);
             let used = used.map(|i| i as usize).filter(|&i| i < vertices.len());

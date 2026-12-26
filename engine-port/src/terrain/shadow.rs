@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::asset_loader::akm_mesh::AkmMesh;
+use crate::asset_loader::akm_mesh::{AkmMesh, FACES_PER_GROUP};
 use crate::asset_loader::constants::SPRITE_TRANSPARENT_INDEX;
 use crate::asset_loader::constants::{HEIGHT_CELLS, HEIGHT_SCALE, VISUAL_CELLS};
 use crate::render::parallel::par_fill_cells;
@@ -15,7 +15,7 @@ use crate::render::sprite_blit::SPRITE_CELL_HEIGHT;
 use crate::render::types::AnsiCell;
 use crate::world::RuntimeWorld;
 use crate::world::bsp::ray_intersects_bbox;
-use crate::world::instance::{Bbox, RuntimeInstance};
+use crate::world::instance::{Bbox, RuntimeInstance, transformed_bbox};
 
 use super::RuntimeTerrain;
 use super::patch_runtime::RuntimePatch;
@@ -35,8 +35,12 @@ struct Occluder {
 }
 
 enum Shape {
-    /// In world space, with raw heights.
-    Mesh(Vec<Triangle>),
+    /// Its triangles are only placed for the patches near them. Those of all meshes of the town
+    /// of Numabe took 118 MB.
+    Mesh {
+        name: String,
+        tm: Box<[f64; 16]>,
+    },
     Sprite(SpriteOccluder),
     /// Items are boxes for the light (C++ `ItemInst::Hit`).
     Item,
@@ -56,7 +60,7 @@ pub fn update_terrain_dark(
 ) {
     let mut pass = ShadowPass::new(terrain, world, meshes, sprites, light_dir);
     while pass.pending() > 0 {
-        pass.advance(terrain, PATCHES_PER_STEP);
+        pass.advance(terrain, meshes, PATCHES_PER_STEP);
         on_step();
     }
 }
@@ -101,15 +105,21 @@ impl ShadowPass {
         self.patches.len() - self.done
     }
 
-    /// Put the shadows on the next patches, computed on all processors.
-    pub fn advance(&mut self, terrain: &mut RuntimeTerrain, patches: usize) {
+    /// Put the shadows on the next patches, computed on all processors. `meshes` are those that
+    /// [`Self::new`] got.
+    pub fn advance(
+        &mut self,
+        terrain: &mut RuntimeTerrain,
+        meshes: &HashMap<String, AkmMesh>,
+        patches: usize,
+    ) {
         let patches = &self.patches[self.done..][..patches.min(self.pending())];
         let mut dark = vec![0; patches.len()];
         par_fill_cells(&mut dark, 1, |_, i| {
             let (x, y) = patches[i];
             terrain
                 .get_patch_at(x, y)
-                .map_or(0, |patch| patch_dark(terrain, patch, self))
+                .map_or(0, |patch| patch_dark(terrain, patch, self, meshes))
         });
         for (&(x, y), dark) in patches.iter().zip(dark) {
             if let Some(patch) = terrain.patch_at_mut(x, y) {
@@ -177,7 +187,9 @@ fn collect_occluders(
         .filter_map(|instance| {
             let shape = match instance {
                 RuntimeInstance::Mesh { mesh_id, tm, .. } => {
-                    Shape::Mesh(mesh_triangles(meshes.get(mesh_id)?, tm))
+                    meshes.get(mesh_id)?;
+                    let (name, tm) = (mesh_id.clone(), Box::new(*tm));
+                    Shape::Mesh { name, tm }
                 }
                 RuntimeInstance::Sprite {
                     sprite_name,
@@ -200,15 +212,28 @@ fn collect_occluders(
         .collect()
 }
 
-fn mesh_triangles(mesh: &AkmMesh, tm: &[f64; 16]) -> Vec<Triangle> {
-    let vertices = mesh.vertices.iter().map(|v| {
+/// The triangles of a placed mesh whose bounds are needed, in world space with raw heights.
+///
+/// Whoever needs some bounds has to need all that contain them, too.
+fn mesh_triangles(
+    mesh: &AkmMesh,
+    tm: &[f64; 16],
+    is_needed: impl Fn(Bbox) -> bool,
+) -> Vec<Triangle> {
+    let place = |i: u32| {
+        let v = &mesh.vertices[i as usize];
         let [x, y, z] = [v.x, v.y, v.z].map(f64::from);
         std::array::from_fn(|i| tm[i] * x + tm[4 + i] * y + tm[8 + i] * z + tm[12 + i])
+    };
+    let groups = mesh.faces.chunks(FACES_PER_GROUP).zip(&mesh.groups);
+    // Rounding keeps the order of numbers, so that no corner is outside of the box around these.
+    let groups = groups.filter(|(_, group)| {
+        let corner = |i: usize| [0, 1, 2].map(|axis| group.bounds[axis][i >> axis & 1].into());
+        is_needed(transformed_bbox(tm, (0..8).map(corner)))
     });
-    let vertices: Vec<[f64; 3]> = vertices.collect();
-    let faces = mesh.faces.iter();
-    faces
-        .map(|face| face.indices.map(|i| vertices[i as usize]))
+    let triangles = groups.flat_map(|(faces, _)| faces.iter().map(|face| face.indices.map(place)));
+    triangles
+        .filter(|triangle| is_needed(bounds(triangle)))
         .collect()
 }
 
@@ -280,7 +305,12 @@ impl SpriteOccluder {
     }
 }
 
-fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass) -> u64 {
+fn patch_dark(
+    terrain: &RuntimeTerrain,
+    patch: &RuntimePatch,
+    pass: &ShadowPass,
+    meshes: &HashMap<String, AkmMesh>,
+) -> u64 {
     let ShadowPass { occluders, dir, .. } = pass;
     let dir = *dir;
     let inv_dir = dir.map(|d| 1.0 / d);
@@ -312,14 +342,17 @@ fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass)
         .filter(|occluder| is_on_line(occluder.bbox))
         .collect();
     // Among meshes only, the order does not matter, and one above the ground is enough.
-    let has_only_meshes = near.iter().all(|o| matches!(o.shape, Shape::Mesh(_)));
-    let is_needed = |triangle: &&Triangle| match has_only_meshes {
-        true => is_reached(bounds(triangle), 0.0),
-        false => is_on_line(bounds(triangle)),
+    let has_only_meshes = near.iter().all(|o| matches!(o.shape, Shape::Mesh { .. }));
+    let is_needed = |bounds: Bbox| match has_only_meshes {
+        true => is_reached(bounds, 0.0),
+        false => is_on_line(bounds),
     };
     let near = near.into_iter().map(|occluder| {
-        let triangles: Vec<_> = match &occluder.shape {
-            Shape::Mesh(triangles) => triangles.iter().filter(is_needed).collect(),
+        let triangles = match &occluder.shape {
+            Shape::Mesh { name, tm } => {
+                let mesh = meshes.get(name);
+                mesh.map_or_else(Vec::new, |mesh| mesh_triangles(mesh, tm, is_needed))
+            }
             _ => Vec::new(),
         };
         (occluder, triangles)
@@ -333,7 +366,7 @@ fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass)
             if blocks(ground.iter(), center, dir, TERRAIN_TOLERANCE)
                 || if has_only_meshes {
                     let triangles = near.iter().flat_map(|(_, triangles)| triangles);
-                    blocks(triangles.copied(), center, dir, 0.0)
+                    blocks(triangles, center, dir, 0.0)
                 } else {
                     is_in_shadow(&near, center, dir)
                 }
@@ -349,11 +382,7 @@ fn patch_dark(terrain: &RuntimeTerrain, patch: &RuntimePatch, pass: &ShadowPass)
 ///
 /// Each hit counts only if it is nearer to the light than the one before, but C++ does not ask
 /// that of an item: below a roof, an item further down brings the light back.
-fn is_in_shadow(
-    occluders: &[(&Occluder, Vec<&Triangle>)],
-    origin: [f64; 3],
-    dir: [f64; 3],
-) -> bool {
+fn is_in_shadow(occluders: &[(&Occluder, Vec<Triangle>)], origin: [f64; 3], dir: [f64; 3]) -> bool {
     let mut nearest = f64::NEG_INFINITY;
     let mut height = origin[2];
     for (occluder, triangles) in occluders {
@@ -361,7 +390,7 @@ fn is_in_shadow(
             continue;
         };
         match &occluder.shape {
-            Shape::Mesh(_) => {
+            Shape::Mesh { .. } => {
                 for t in triangles.iter().filter_map(|t| line_hit(origin, dir, t)) {
                     if t >= nearest {
                         (nearest, height) = (t, origin[2] + t * dir[2]);
@@ -597,7 +626,9 @@ mod tests {
         let triangles: Vec<_> = occluders
             .into_iter()
             .flat_map(|occluder| match occluder.shape {
-                Shape::Mesh(triangles) => triangles,
+                Shape::Mesh { name, tm } => {
+                    mesh_triangles(&map.meshes.loaded[&name], &tm, |_| true)
+                }
                 _ => Vec::new(),
             })
             .collect();
@@ -677,7 +708,10 @@ mod tests {
         ];
         let mesh = Occluder {
             bbox: bounds(&roof),
-            shape: Shape::Mesh(vec![roof]),
+            shape: Shape::Mesh {
+                name: "roof.akm".into(),
+                tm: Box::new([0.0; 16]),
+            },
         };
         let item = |bbox| Occluder {
             bbox,
@@ -689,7 +723,7 @@ mod tests {
             let near: Vec<_> = order
                 .iter()
                 .map(|occluder| match &occluder.shape {
-                    Shape::Mesh(triangles) => (*occluder, triangles.iter().collect()),
+                    Shape::Mesh { .. } => (*occluder, vec![roof]),
                     _ => (*occluder, Vec::new()),
                 })
                 .collect();

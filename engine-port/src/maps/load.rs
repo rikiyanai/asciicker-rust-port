@@ -106,7 +106,7 @@ pub struct LoadedMap {
 pub fn load_map(choice: &MapChoice, progress: &Progress) -> Result<LoadedMap, LoadError> {
     let (mut loaded, mut shadows) = load_without_shadows(choice, progress)?;
     while shadows.pending() > 0 {
-        shadows.advance(&mut loaded.terrain, PATCHES_PER_STEP);
+        shadows.advance(&mut loaded.terrain, &loaded.meshes.loaded, PATCHES_PER_STEP);
         progress.step();
     }
     Ok(loaded)

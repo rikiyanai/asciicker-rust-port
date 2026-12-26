@@ -61,7 +61,7 @@ const POINT_HALF_EXTENT: f64 = 0.5;
 const ITEM_HALF_EXTENT: f64 = 2.5;
 
 /// Compute the AABB of model-space points transformed by a 4x4 column-major matrix.
-fn transformed_bbox(tm: &[f64; 16], points: impl Iterator<Item = [f64; 3]>) -> Bbox {
+pub(crate) fn transformed_bbox(tm: &[f64; 16], points: impl Iterator<Item = [f64; 3]>) -> Bbox {
     let mut bbox = [f64::MAX, f64::MIN, f64::MAX, f64::MIN, f64::MAX, f64::MIN];
     for [px, py, pz] in points {
         for axis in 0..3 {

@@ -1,9 +1,16 @@
 //! The files of the game as the page downloads them: one pack with what every game needs and
 //! one for each map.
+//!
+//! Every file is compressed by itself, so that a map does not have to be there as a whole before
+//! it is read: the files of the town of Numabe are 231 MB. A pack has for every file the length
+//! of its path, the path, its size, the size compressed and the compressed content, and then a
+//! checksum. Numbers have 32 bits, the lowest first.
 
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
+use std::ops::Range;
 
-use flate2::read::GzDecoder;
+use flate2::Crc;
+use flate2::read::ZlibDecoder;
 use serde::{Deserialize, Serialize};
 
 /// The pack without a map. The page passes it to the game.
@@ -25,32 +32,62 @@ pub struct PackedMap {
     pub pack: String,
 }
 
-/// The files of a pack and their paths.
-pub fn unpack(pack: &[u8]) -> io::Result<Vec<(String, Vec<u8>)>> {
-    let mut pack = GzDecoder::new(pack);
+/// Where a file is in a pack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackedFile {
+    pub size: usize,
+    /// The compressed content.
+    pub place: Range<usize>,
+}
+
+impl PackedFile {
+    pub fn unpack(&self, pack: &[u8]) -> io::Result<Vec<u8>> {
+        let packed = pack.get(self.place.clone());
+        let packed = packed.ok_or(ErrorKind::UnexpectedEof)?;
+        let mut content = Vec::with_capacity(self.size);
+        let mut input = ZlibDecoder::new(packed).take(self.size as u64);
+        match input.read_to_end(&mut content)? == self.size {
+            true => Ok(content),
+            false => Err(ErrorKind::UnexpectedEof.into()),
+        }
+    }
+}
+
+/// Finds the files of a pack, by path. Fails if the pack is not whole.
+pub fn files_in(pack: &[u8]) -> io::Result<Vec<(String, PackedFile)>> {
+    let (body, sum) = pack.split_last_chunk().ok_or(ErrorKind::UnexpectedEof)?;
+    let mut crc = Crc::new();
+    crc.update(body);
+    if crc.sum() != u32::from_le_bytes(*sum) {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let mut at = 0;
+    let mut place = |size: usize| {
+        let place = at..size.checked_add(at)?;
+        at = place.end;
+        body.get(place.clone()).map(|part| (place, part))
+    };
     let mut files = Vec::new();
-    while let Some(path) = read_part(&mut pack)? {
-        let path = String::from_utf8(path).map_err(|_| io::ErrorKind::InvalidData)?;
-        let content = read_part(&mut pack)?.ok_or(io::ErrorKind::UnexpectedEof)?;
-        files.push((path, content));
+    while let Some((_, size)) = place(4) {
+        let number = |part: &[u8]| Some(u32::from_le_bytes(part.try_into().ok()?) as usize);
+        let file = (|| {
+            let path = String::from_utf8(place(number(size)?)?.1.to_vec()).ok()?;
+            let size = number(place(4)?.1)?;
+            let packed_size = number(place(4)?.1)?;
+            let (place, _) = place(packed_size)?;
+            Some((path, PackedFile { size, place }))
+        })();
+        files.push(file.ok_or(ErrorKind::InvalidData)?);
     }
     Ok(files)
 }
 
-/// `None` at the end.
-fn read_part(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
-    let mut size = Vec::new();
-    match input.take(4).read_to_end(&mut size)? {
-        0 => return Ok(None),
-        4 => {}
-        _ => return Err(io::ErrorKind::UnexpectedEof.into()),
-    }
-    let size = u32::from_le_bytes(size.try_into().unwrap());
-    let mut part = Vec::new();
-    if input.take(size.into()).read_to_end(&mut part)? < size as usize {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    Ok(Some(part))
+/// The files of a pack and their paths.
+pub fn unpack(pack: &[u8]) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let files = files_in(pack)?.into_iter();
+    files
+        .map(|(path, file)| Ok((path, file.unpack(pack)?)))
+        .collect()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -66,7 +103,7 @@ mod writer {
     use asciicker_sim::a3d::SPRITE_FOLDERS;
     use asciicker_sim::skins::Skins;
     use flate2::Compression;
-    use flate2::write::GzEncoder;
+    use flate2::write::ZlibEncoder;
 
     use super::*;
     use crate::files;
@@ -83,7 +120,7 @@ mod writer {
         let fonts = FONT_SIZES.map(|size| assets.join(format!("fonts/cp437_{size}x{size}.png")));
         let folders = ["glyphs", "samples", "sprites"].map(|name| assets.join(name));
         let mut base = read_all(fonts)?;
-        base.extend(read_all(files_in(folders))?);
+        base.extend(read_all(files_below(folders))?);
 
         let installed = available_maps();
         let is_installed = |map: &str| {
@@ -154,7 +191,7 @@ mod writer {
         let assets = files::base_path().join("assets");
         let folders = ["glyphs"].into_iter().chain(SPRITE_FOLDERS);
         let folders: Vec<_> = folders.map(|name| assets.join(name)).collect();
-        let files = read_all(files_in(folders))?;
+        let files = read_all(files_below(folders))?;
         fs::create_dir_all(folder)
             .and_then(|()| fs::write(folder.join(EDITOR_PACK), pack(&files)))
             .map_err(|error| format!("{}: {error}", folder.display()))
@@ -173,7 +210,7 @@ mod writer {
     }
 
     /// All files in folders and the folders in them.
-    fn files_in(folders: impl Into<Vec<PathBuf>>) -> Vec<PathBuf> {
+    fn files_below(folders: impl Into<Vec<PathBuf>>) -> Vec<PathBuf> {
         let mut folders = folders.into();
         let mut found = Vec::new();
         while let Some(folder) = folders.pop() {
@@ -200,16 +237,25 @@ mod writer {
     }
 
     pub(super) fn pack(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
-        let mut pack = GzEncoder::new(Vec::new(), Compression::best());
-        for part in files
-            .iter()
-            .flat_map(|(path, content)| [path.as_bytes(), content])
-        {
+        let size = |part: &[u8]| {
             let size = u32::try_from(part.len()).expect("files are small");
-            pack.write_all(&size.to_le_bytes()).expect("memory");
-            pack.write_all(part).expect("memory");
+            size.to_le_bytes()
+        };
+        let mut pack = Vec::new();
+        for (path, content) in files {
+            let mut packed = ZlibEncoder::new(Vec::new(), Compression::best());
+            packed.write_all(content).expect("memory");
+            let packed = packed.finish().expect("memory");
+            pack.extend(size(path.as_bytes()));
+            pack.extend(path.as_bytes());
+            pack.extend(size(content));
+            pack.extend(size(&packed));
+            pack.extend(packed);
         }
-        pack.finish().expect("memory")
+        let mut crc = Crc::new();
+        crc.update(&pack);
+        pack.extend(crc.sum().to_le_bytes());
+        pack
     }
 }
 
@@ -225,7 +271,14 @@ mod tests {
         let files = files.map(|(path, content)| (path.to_string(), content.to_vec()));
         let pack = writer::pack(&BTreeMap::from(files.clone()));
         assert_eq!(unpack(&pack).unwrap(), files);
-        assert!(unpack(&pack[..pack.len() / 2]).is_err());
+        for end in 0..pack.len() {
+            assert!(files_in(&pack[..end]).is_err(), "{end}");
+        }
+        for i in 0..pack.len() {
+            let mut damaged = pack.clone();
+            damaged[i] ^= 4;
+            assert!(files_in(&damaged).is_err(), "{i}");
+        }
     }
 
     #[test]

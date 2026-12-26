@@ -23,14 +23,15 @@ pub enum QuadNode {
     /// Interior node with up to 4 children and height bounds.
     Interior {
         /// Children in order: NW (0), NE (1), SW (2), SE (3).
-        children: [Option<Box<QuadNode>>; 4],
+        children: Box<[Option<QuadNode>; 4]>,
         /// Minimum height across all descendant patches.
         lo: u16,
         /// Maximum height across all descendant patches.
         hi: u16,
     },
-    /// Leaf node containing a single terrain patch.
-    Leaf(RuntimePatch),
+    /// Leaf node containing a single terrain patch. Not in the node itself, or the others
+    /// would be as large.
+    Leaf(Box<RuntimePatch>),
 }
 
 impl QuadNode {
@@ -115,7 +116,8 @@ fn grown_extent(patches: &[TerrainPatch]) -> (i32, [i32; 2]) {
 fn build_node(patches: Vec<&TerrainPatch>, level: i32, bx: i32, by: i32) -> Option<QuadNode> {
     let first = patches.first()?;
     if level == 0 {
-        return Some(QuadNode::Leaf(RuntimePatch::from_terrain_patch(first)));
+        let patch = RuntimePatch::from_terrain_patch(first);
+        return Some(QuadNode::Leaf(Box::new(patch)));
     }
 
     let half = 1i32 << (level - 1);
@@ -127,7 +129,7 @@ fn build_node(patches: Vec<&TerrainPatch>, level: i32, bx: i32, by: i32) -> Opti
     let children = quadrants.map(|patches| {
         let (east, south) = (i % 2, i / 2);
         i += 1;
-        build_node(patches, level - 1, bx + east * half, by + south * half).map(Box::new)
+        build_node(patches, level - 1, bx + east * half, by + south * half)
     });
 
     // Propagate height bounds from children
@@ -135,6 +137,7 @@ fn build_node(patches: Vec<&TerrainPatch>, level: i32, bx: i32, by: i32) -> Opti
     let (lo, hi) = bounds.fold((u16::MAX, u16::MIN), |(lo, hi), (child_lo, child_hi)| {
         (lo.min(child_lo), hi.max(child_hi))
     });
+    let children = Box::new(children);
     Some(QuadNode::Interior { children, lo, hi })
 }
 
@@ -166,7 +169,7 @@ pub fn find_patch(
                 let child = quadrant(x, y, bx + half, by + half);
                 bx += (child % 2) as i32 * half;
                 by += (child / 2) as i32 * half;
-                node = children[child].as_deref()?;
+                node = children[child].as_ref()?;
             }
         }
     }

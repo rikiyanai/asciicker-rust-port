@@ -144,7 +144,7 @@ impl RuntimeTerrain {
             let [east, north] = [x >= origin[0] + half, y >= origin[1] + half];
             origin[0] += half * i32::from(east);
             origin[1] += half * i32::from(north);
-            node = children[usize::from(east) + 2 * usize::from(north)].as_deref_mut()?;
+            node = children[usize::from(east) + 2 * usize::from(north)].as_mut()?;
         }
         match node {
             QuadNode::Leaf(patch) => Some(patch),
