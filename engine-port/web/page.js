@@ -191,7 +191,10 @@ function listen() {
   element("show-help").addEventListener("click", () => showHelp(true));
   element("close-help").addEventListener("click", () => showHelp(false));
   addEventListener("error", ({ error }) => isStarted && crash(error));
-  addEventListener("unhandledrejection", ({ reason }) => isStarted && crash(reason));
+  addEventListener("unhandledrejection", ({ reason }) => {
+    // What the browser refuses is no crash: the game goes on without it.
+    if (isStarted && !(reason instanceof DOMException)) crash(reason);
+  });
 
   for (const name of ["keydown", "keyup"]) {
     addEventListener(name, onKey, { capture: true });
@@ -202,6 +205,7 @@ function listen() {
   }
   screen.addEventListener("pointerdown", () => element("game").focus());
   keepKeys(element("game"));
+  keepMouse(element("game"), screen);
   keepSoundOn();
 }
 
@@ -231,6 +235,32 @@ function onKey(event) {
   if (!element("help").hidden || !element("login").hidden) return;
   if (isBrowserKey(event)) event.stopPropagation();
   else event.preventDefault();
+}
+
+/**
+ * In first person the game takes the mouse. Browsers refuse that to a window in the background
+ * and for a second after Escape, which also gives the mouse back; then a click takes it.
+ */
+function keepMouse(game, screen) {
+  let isWanted = false;
+  const take = async () => {
+    try {
+      await Element.prototype.requestPointerLock.call(game);
+    } catch {
+      // Refused, until the next click.
+    }
+  };
+  game.requestPointerLock = () => {
+    isWanted = true;
+    return take();
+  };
+  document.exitPointerLock = () => {
+    isWanted = false;
+    Document.prototype.exitPointerLock.call(document);
+  };
+  screen.addEventListener("pointerdown", () => {
+    if (isWanted && !document.pointerLockElement) take();
+  });
 }
 
 /** Browsers let sound begin only with a click or a key, and may stop it later. */
