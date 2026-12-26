@@ -1,7 +1,7 @@
 // The page around the game: name and server, download, sound, keys and errors.
 
 import {
-  addressWith, isBrowserKey, originOf, playerName, serverHost, skinName,
+  addressWith, healthOf, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
 import { keepMouse } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
@@ -17,6 +17,8 @@ const packs = new Map(); // Of maps, by name.
 let build;
 let isStarted = false;
 let isBroken = false;
+/** Host of the page if a game server is there, null if none is, undefined if that is not known. */
+let ownHost;
 /** Where the last game was played; undefined for alone. */
 let lastServer;
 
@@ -32,7 +34,7 @@ export async function start(info) {
   if (!document.createElement("canvas").getContext("webgl2")) {
     return fail("This browser shows no WebGL 2, which the game needs.");
   }
-  const ownServer = findOwnServer();
+  const ownServer = findOwnServer(5000);
   try {
     await download(ownServer);
   } catch (error) {
@@ -61,27 +63,18 @@ function remember(changes) {
 }
 
 /** If the game server hands out this page or is behind the same proxy, play there. */
-async function findOwnServer() {
-  try {
-    const answer = await fetch("/health", { signal: AbortSignal.timeout(5000) });
-    const health = answer.ok && (await answer.json());
-    if (health && !element("server").value) element("server").placeholder = location.host;
-    return health?.map;
-  } catch {
-    // No server here.
-  }
+async function findOwnServer(limit) {
+  const health = await healthOf("", limit);
+  ownHost = health && location.host;
+  if (ownHost) element("server").placeholder = ownHost;
+  return health?.map;
 }
 
 /** The map that is played on a server, if it tells; those in C++ do not. */
 async function mapOn(server) {
-  try {
-    const url = `${originOf(server, location.protocol)}/health`;
-    // A busy server may take a while, and without its answer the wrong map would be drawn.
-    const answer = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    return (await answer.json()).map;
-  } catch {
-    // Joining will tell what is wrong.
-  }
+  // A busy server may take a while, and without its answer the wrong map would be drawn. If there
+  // is none, joining will tell what is wrong.
+  return (await healthOf(originOf(server, location.protocol), 15000))?.map;
 }
 
 async function download(ownServer) {
@@ -157,6 +150,24 @@ const page = {
   },
 };
 
+/** Plays where the field says, or else on the server of the page, or alone if it has none. */
+async function join() {
+  const server = serverHost(element("server").value);
+  if (!server && ownHost === undefined) {
+    // It was busy before. Without asking again everybody would play alone and not know why.
+    element("play").disabled = true;
+    showError("");
+    showStatus("Looking for the server");
+    await findOwnServer(15000);
+    showStatus("");
+    element("play").disabled = false;
+    if (ownHost === undefined) {
+      return showError("The server of this page does not answer. Try again, or play alone.");
+    }
+  }
+  return play(server ?? ownHost ?? undefined);
+}
+
 async function play(server) {
   const player = playerName(element("player").value);
   const skin = element("skin").value;
@@ -183,9 +194,7 @@ function listen() {
   element("card").addEventListener("submit", (event) => {
     event.preventDefault();
     if (isBroken) return location.reload();
-    const { value, placeholder } = element("server");
-    const own = placeholder === location.host ? location.host : undefined;
-    if (!element("play").disabled) play(serverHost(value) ?? own);
+    if (!element("play").disabled) join();
   });
   element("alone").addEventListener("click", () => play(undefined));
   element("dismiss").addEventListener("click", () => showLogin(false));

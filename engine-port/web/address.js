@@ -23,6 +23,21 @@ export function originOf(server, protocol) {
   return `${protocol === "https:" && !isHere ? "https:" : "http:"}//${server}`;
 }
 
+/**
+ * What the game server at `origin` tells about itself. Null if there is none, undefined if it cannot
+ * be told, because nothing answers in time or a proxy cannot reach it.
+ */
+export async function healthOf(origin, limit, ask = fetch) {
+  try {
+    const answer = await ask(`${origin}/health`, { signal: AbortSignal.timeout(limit) });
+    const text = await answer.text();
+    if (text.includes('"process_alive"')) return JSON.parse(text);
+    return answer.status < 500 ? null : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The address of the page with what is played, to come back to. */
 export function addressWith(address, { player, server, skin }) {
   const url = new URL(address);

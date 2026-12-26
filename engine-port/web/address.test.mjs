@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addressWith, isBrowserKey, originOf, playerName, serverHost, skinName,
+  addressWith, healthOf, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
 
 test("names are trimmed, limited and never empty", () => {
@@ -21,6 +21,17 @@ test("servers lose scheme and path", () => {
   assert.equal(serverHost("wss://example.org/ws/y8/?a=1"), "example.org");
   assert.equal(serverHost(" 127.0.0.1:8080 "), "127.0.0.1:8080");
   assert.equal(serverHost(""), undefined);
+});
+
+test("a server that is busy is not the same as none", async () => {
+  const answers = (status, text) => healthOf("", 1000, async () => new Response(text, { status }));
+  const health = '{"process_alive":true,"map":"y8.a3d"}';
+  assert.equal((await answers(200, health)).map, "y8.a3d");
+  assert.equal((await answers(503, health)).map, "y8.a3d");
+  assert.equal(await answers(404, "not found"), null);
+  assert.equal(await answers(200, "<html>"), null);
+  assert.equal(await answers(502, "bad gateway"), undefined);
+  assert.equal(await healthOf("", 1000, () => Promise.reject(new TypeError())), undefined);
 });
 
 test("servers are asked as encrypted as the page, but for this computer", () => {
