@@ -13,13 +13,19 @@ class Element extends EventTarget {
     requests += 1;
     await undefined;
     const refusal = answers.shift();
-    if (refusal) throw new DOMException(refusal, "NotAllowedError");
+    if (refusal) throw new DOMException("Mouse refused", refusal);
     document.pointerLockElement = this;
   }
 }
 
-class Document {
+class Document extends EventTarget {
   pointerLockElement = null;
+  hidden = false;
+  focused = true;
+
+  hasFocus() {
+    return this.focused;
+  }
 
   exitPointerLock() {
     this.pointerLockElement = null;
@@ -56,13 +62,47 @@ test("the game takes the mouse and gives it back", async () => {
 });
 
 test("a refused mouse is no error, and a click takes it", async () => {
-  answers = ["in the background", "too soon"];
+  answers = ["WrongDocumentError", "NotAllowedError"];
   await game.requestPointerLock();
   assert.ok(!isTaken());
   await click();
   assert.ok(!isTaken());
   await click();
   assert.ok(isTaken());
+});
+
+test("after losing the mouse, wait for a click in the active tab", async () => {
+  await game.requestPointerLock();
+  document.pointerLockElement = null;
+  document.dispatchEvent(new Event("pointerlockchange"));
+  document.hidden = true;
+  await click();
+  document.hidden = false;
+  document.focused = false;
+  await click();
+  document.focused = true;
+  assert.equal(requests, 1);
+  await click();
+  assert.equal(requests, 2);
+  assert.ok(isTaken());
+});
+
+test("a late grant in a browser without lock promises cannot trap the mouse", async (t) => {
+  t.mock.method(Element.prototype, "requestPointerLock", () => {});
+  await game.requestPointerLock();
+  document.exitPointerLock();
+  document.pointerLockElement = game;
+  document.dispatchEvent(new Event("pointerlockchange"));
+  assert.ok(!isTaken());
+});
+
+test("leaving first person leaves another element's mouse alone", async () => {
+  const other = new Element();
+  document.pointerLockElement = other;
+  await game.requestPointerLock();
+  document.exitPointerLock();
+  assert.equal(requests, 0);
+  assert.equal(document.pointerLockElement, other);
 });
 
 test("a click takes the mouse again after Escape", async () => {

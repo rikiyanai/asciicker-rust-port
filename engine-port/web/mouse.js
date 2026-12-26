@@ -4,10 +4,13 @@
  */
 export function keepMouse(game, screen) {
   let isWanted = false;
-  const release = () => Document.prototype.exitPointerLock.call(document);
+  const release = () => {
+    if (document.pointerLockElement === game) Document.prototype.exitPointerLock.call(document);
+  };
   const take = async () => {
+    if (document.pointerLockElement || document.hidden || !document.hasFocus()) return;
     try {
-      await Element.prototype.requestPointerLock.call(game);
+      await Element.prototype.requestPointerLock?.call(game);
     } catch {
       return; // Refused, until the next click.
     }
@@ -21,7 +24,11 @@ export function keepMouse(game, screen) {
     isWanted = false;
     release();
   };
+  // Some browsers signal a late grant only by this event, without returning a promise.
+  document.addEventListener("pointerlockchange", () => {
+    if (!isWanted) release();
+  });
   screen.addEventListener("pointerdown", () => {
-    if (isWanted && !document.pointerLockElement) take();
+    if (isWanted) take();
   });
 }
