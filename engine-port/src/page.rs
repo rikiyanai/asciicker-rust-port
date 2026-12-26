@@ -11,15 +11,13 @@ use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
 use wasm_bindgen::prelude::*;
 
-/// Enough for every map of the menu but NUMABE TOWN, which needs 783 MB. The original map needs 257.
-const MEMORY: usize = 320 << 20;
-
 /// Memory grows in many small steps otherwise, and some browsers copy all of it each time. Safari
 /// on an iPhone closed the page of Y92 for that. What is freed here stays with the game.
-fn reserve_memory() {
+#[wasm_bindgen]
+pub fn reserve_memory(megabytes: usize) {
     let mut memory = Vec::<u8>::new();
     // If the browser refuses, it grows as before.
-    let _ = memory.try_reserve_exact(MEMORY);
+    let _ = memory.try_reserve_exact(megabytes << 20);
     // Without this the compiler leaves both out.
     std::hint::black_box(memory.as_ptr());
 }
@@ -36,7 +34,6 @@ pub fn play(
     map: Option<String>,
     skin: &str,
 ) -> Result<(), String> {
-    reserve_memory();
     web::add_files(files)?;
     web::set_maps(maps)?;
     let options = LaunchOptions {
