@@ -43,6 +43,7 @@ CELLS = 8  # width of a patch
 HEIGHT_SCALE = 16
 # Drawn, in the tree of the map, no story.
 FLAGS, NO_STORY = 3, -1
+UNSEEN = 2
 
 
 def srgb(*linear: float) -> tuple:
@@ -88,9 +89,16 @@ DOORS = {
 # Buildings with ramps that people walk up, and the height of the strips of these.
 WITH_RAMPS = {"castle_interior"}
 STRIP = 0.5
+# In the units of the house, which is 2.5 times as large on the map.
+WALL_STRIP = 0.8
 # Y92 leaves out all loose rocks of this map. This one closes the ramp to the chapel, the others
 # stay.
 ROCK_ON_RAMP = ("rock-1.akm", (-2.1, 226.5))
+# Y92 lets players into these two houses, which stand in the sea. The stones that lead there are
+# still on this map, but the houses are at an angle, so the boxes around their walls reach far
+# into the rooms. They block no way here. Unseen copies do, whose walls are in strips.
+HOUSE = "house-3.akm"
+HOUSES_IN_THE_SEA = [(-414.7, 148.7), (-404.2, 162.4)]
 # Which way they look, in degrees from the north to the east.
 IN_STATUES = {"mary": 0, "pieta": 0, "hand": 24, "laocoon": -12, "nike": 20}
 LANDMARK_STATUES = {"pieta_statue": 0, "female_hand": 0}
@@ -272,14 +280,41 @@ def ramps_in_steps(points: list, faces: list) -> tuple:
         normal = [u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2] for i in range(3)]
         is_slope = 0.5 < abs(normal[2]) / max(math.hypot(*normal), 1e-9) < 0.99
         (slopes if is_slope else others).append(face)
-    parts, rest = [(points, others)], (points, slopes)
-    bottom, top = (side(place[2] for place, _ in points) for side in (min, max))
-    everywhere = (-math.inf, math.inf)
-    for step in range(math.ceil((top - bottom) / STRIP)):
-        z = bottom + step * STRIP
-        rest, strip = cut(*rest, (everywhere, everywhere, (z, z + STRIP)))
+    return joined([(points, others), in_strips(points, slopes, 2, STRIP)])
+
+
+def in_strips(points: list, faces: list, axis: int, width: float) -> tuple:
+    parts, rest = [], (points, faces)
+    first, last = (side(place[axis] for place, _ in points) for side in (min, max))
+    for step in range(math.ceil((last - first) / width)):
+        bounds = [(-math.inf, math.inf)] * 3
+        bounds[axis] = (first + step * width, first + (step + 1) * width)
+        rest, strip = cut(*rest, bounds)
         parts += [strip]
     return joined(parts + [rest])
+
+
+def walls_in_strips(data: bytes) -> bytes:
+    """The same mesh with its walls in upright strips, whose boxes are not much thicker than the
+    walls even if they stand at an angle."""
+    lines = data.decode("ascii").splitlines()
+    end = lines.index("end_header")
+    count = next(int(line.split()[2]) for line in lines if line.startswith("element vertex"))
+    rows = [line.split() for line in lines[end + 1 :] if line.strip()]
+    points = [
+        (tuple(float(v) for v in row[:3]), tuple(int(v) for v in row[3:6])) for row in rows[:count]
+    ]
+    # Without the lines between two points, which are only drawn.
+    faces = [[int(v) for v in row[1:]] for row in rows[count:] if row[0] == "3"]
+    walls, others = [], []
+    for face in faces:
+        a, b, c = (points[i][0] for i in face)
+        u, v = ([q[i] - a[i] for i in range(3)] for q in (b, c))
+        normal = [u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2] for i in range(3)]
+        is_wall = abs(normal[2]) < 0.1 * max(math.hypot(*normal), 1e-9)
+        (walls if is_wall else others).append(face)
+    walls = in_strips(*in_strips(points, walls, 0, WALL_STRIP), 1, WALL_STRIP)
+    return akm(*joined([(points, others), walls]))
 
 
 def joined(meshes: list) -> tuple:
@@ -492,8 +527,8 @@ def generated(read, middle: list, folder: Path, shallot: Path | None) -> tuple:
     return added, open_ways
 
 
-def without(data: bytes, mesh: str, place: tuple) -> bytes:
-    """The objects of a map without the one that has this mesh and stands there."""
+def find(data: bytes, mesh: str, place: tuple) -> tuple:
+    """Where the object of a map with this mesh at this place begins, its name, its matrix."""
     text = struct.pack("<i", len(mesh)) + mesh.encode()
     at = data.find(text)
     while at >= 0:
@@ -501,9 +536,25 @@ def without(data: bytes, mesh: str, place: tuple) -> bytes:
         matrix_at = name_at + 4 + max(struct.unpack_from("<i", data, name_at)[0], 0)
         found = struct.unpack_from("<2d", data, matrix_at + 12 * 8)
         if math.dist(found, place) < 0.1:
-            return data[:at] + data[matrix_at + 16 * 8 + 2 * 4 :]
+            return at, name_at, matrix_at
         at = data.find(text, name_at)
     raise SystemExit(f"{mesh} is not at {place} any more")
+
+
+def without(data: bytes, mesh: str, place: tuple) -> bytes:
+    """The objects of a map without the one that has this mesh and stands there."""
+    at, _, matrix_at = find(data, mesh, place)
+    return data[:at] + data[matrix_at + 16 * 8 + 2 * 4 :]
+
+
+def with_unseen(data: bytes, mesh: str, place: tuple, name: str, unseen: str) -> tuple:
+    """The objects of a map, where the one that has this mesh and stands there has another name
+    for its mesh, and a copy of it that is not drawn and has a mesh of its own."""
+    at, name_at, matrix_at = find(data, mesh, place)
+    text = lambda text: struct.pack("<i", len(text)) + text.encode()
+    flags_at = matrix_at + 16 * 8
+    copy = text(unseen) + data[name_at:flags_at] + struct.pack("<ii", UNSEEN, NO_STORY)
+    return data[:at] + text(name) + data[name_at:], copy
 
 
 def castle_island(read, shallot: Path | None) -> None:
@@ -538,8 +589,17 @@ def castle_island(read, shallot: Path | None) -> None:
     version, count = struct.unpack_from("<ii", data, world)
     if version != -4:
         raise SystemExit(f"game_map_y8.a3d has version {version}, not -4")
-    head = data[:world] + struct.pack("<ii", version, count + len(added) - 1)
     others = without(data[world + 8 :], *ROCK_ON_RAMP)
+    house = (TARGET.parent / "meshes" / HOUSE).read_bytes()
+    (folder / "sea_house.akm").write_bytes(house)
+    (folder / "sea_house_walls.akm").write_bytes(walls_in_strips(house))
+    open_ways.append("sea_house.akm")
+    for place in HOUSES_IN_THE_SEA:
+        others, walls = with_unseen(
+            others, HOUSE, place, "sea_house.akm", "sea_house_walls.akm"
+        )
+        added.append(walls)
+    head = data[:world] + struct.pack("<ii", version, count + len(added) - 1)
     (TARGET / "castle_island.a3d").write_bytes(head + b"".join(added) + others)
     walk_through = TARGET / "castle_island.collision_passthrough.v1.json"
     walk_through.write_text(json.dumps({"map_id": "castle_island", "meshes": open_ways}, indent=2))

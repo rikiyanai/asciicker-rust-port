@@ -74,6 +74,49 @@ impl Land {
         }
         places
     }
+
+    /// Walks and jumps with dry feet to within `reach` of the goal, without a stop: where somebody
+    /// is then. Of all ways that were begun, the one that has come nearest goes on first.
+    fn go(&self, from: &MoveState, goal: [f32; 3], reach: f32) -> Option<MoveState> {
+        let distance = |state: &MoveState| {
+            let [x, y, z] = [0, 1, 2].map(|i| state.pos[i] - goal[i]);
+            x.hypot(y).max(z.abs() / 24.0 * reach)
+        };
+        let mut places: HashMap<[i32; 3], ()> = HashMap::new();
+        let mut open: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        open.insert(0, vec![from.clone()]);
+        while let Some(mut nearest) = open.first_entry() {
+            let Some(from) = nearest.get_mut().pop() else {
+                nearest.remove();
+                continue;
+            };
+            if distance(&from) < reach {
+                return Some(from);
+            }
+            if places.len() > 1500 {
+                break;
+            }
+            for (way, jump) in (0..8u8).flat_map(|way| [(way, false), (way, true)]) {
+                let angle = f32::from(way) * FRAC_PI_4;
+                let mut end = self.walk(&from, angle, 5, jump);
+                for _ in 0..100 {
+                    if end.is_grounded() {
+                        break;
+                    }
+                    end = self.walk(&end, angle, 1, false);
+                }
+                let [x, y, z] = end.pos;
+                let place = [x, y, z / 16.0].map(|v| v.floor() as i32);
+                let is_dry = end.is_grounded() && z > self.water - 1.0;
+                if is_dry && places.insert(place, ()).is_none() {
+                    open.entry((distance(&end) * 2.0) as i32)
+                        .or_default()
+                        .push(end);
+                }
+            }
+        }
+        None
+    }
 }
 
 /// Every place with its height in world units, north at the top.
@@ -204,9 +247,43 @@ fn players_can_walk_into_the_chapel() {
     check([-14.0, 224.0, 22.7], [-14.0, 200.0]);
 }
 
-/// A house stands in the sea where the map has no ground. Y92 has removed the loose stones that
-/// lead there from its map and means to carry players across instead (`e279d0ee`). Here the
-/// stones are still in place. The walls of the house are closed from outside, as in C++.
+/// Two houses and a ship stand in the sea where the map has no ground. Y92 has removed the loose
+/// stones that lead there from its map and carries players across instead (`5fa8b311`). Here the
+/// stones are still in place, and nobody needs to be carried. The walls of the houses are in
+/// strips, see `walls_in_strips` in `scripts/import_y92_maps.py`.
+fn visit(places: &[(&str, [f32; 3])]) {
+    let Some(land) = load() else { return };
+    let beach = ("beach", [-442.5, 210.9, 84.0]);
+    let mut state = MoveState::standing(beach.1);
+    for (name, goal) in places.iter().chain([&beach]) {
+        let end = land.go(&state, *goal, 2.0);
+        println!("{name}: {:?}", end.as_ref().map(|end| end.pos));
+        state = end.unwrap_or_else(|| panic!("nobody gets to: {name}"));
+    }
+}
+
+#[test]
+fn players_fetch_the_helmet_from_the_first_house_in_the_sea() {
+    let stone = ("last stone", [-427.4, 147.4, 92.0]);
+    let door = ("door", [-417.3, 140.8, 111.0]);
+    let inside = ("inside", [-413.1, 145.8, 111.0]);
+    let helmet = ("helmet", [-416.0, 153.9, 111.0]);
+    visit(&[stone, door, inside, helmet, inside, door, stone]);
+}
+
+#[test]
+fn players_get_into_the_second_house_in_the_sea_and_onto_the_ship() {
+    let pier = ("pier", [-409.2, 181.1, 85.0]);
+    let door = ("door", [-400.0, 169.7, 114.0]);
+    let inside = ("inside", [-405.2, 165.7, 114.0]);
+    let wall = ("western wall", [-409.3, 164.0, 114.0]);
+    let rail = ("rail of the ship", [-377.5, 168.0, 137.0]);
+    let stern = ("stern", [-364.8, 168.5, 176.0]);
+    visit(&[
+        pier, door, inside, wall, inside, door, rail, stern, rail, door, pier,
+    ]);
+}
+
 #[test]
 fn stones_lead_to_the_porch_and_the_sword_of_the_house_in_the_sea() {
     let Some(land) = load() else { return };
