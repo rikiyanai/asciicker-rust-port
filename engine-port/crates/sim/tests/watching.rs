@@ -1,0 +1,413 @@
+//! One player walks and another one watches, over real sockets and in real time. How late is the
+//! walker shown, before and after long frames of the watcher and with a bad network in between?
+//!
+//! The bad network is made here: a relay that keeps the bytes back. For a real one, let something
+//! lead from another machine back to a port of this one, and give both the port and the address
+//! that leads to it: `ASCIICKER_WATCH=8796,127.0.0.1:9102 cargo test -p asciicker-sim --test
+//! watching -- --ignored --nocapture over_a_given_network`.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, sleep};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use asciicker_sim::client::*;
+use asciicker_sim::map_data::MapData;
+use asciicker_sim::movement::{Area, Soup, Surroundings, TerrainPatch};
+use asciicker_sim::protocol::*;
+use asciicker_sim::server::{Rng, Server, ServerConfig};
+use asciicker_sim::skins::Skins;
+use asciicker_sim::transport::*;
+
+const TICK: Duration = Duration::from_micros(TICK_US);
+const FRAME: Duration = Duration::from_micros(16_667);
+const SECOND: Duration = Duration::from_secs(1);
+
+/// Level ground without an end.
+struct Plain;
+
+impl Surroundings for Plain {
+    fn collect(&self, area: &Area, soup: &mut Soup) {
+        let range = |axis: usize| {
+            let patch = |at: f64| (at / 8.0).floor() as i32;
+            patch(area.center[axis] - area.reach[axis])
+                ..=patch(area.center[axis] + area.reach[axis])
+        };
+        for y in range(1) {
+            for x in range(0) {
+                soup.add_patch(&TerrainPatch {
+                    corner: [x * 8, y * 8],
+                    heights: &[[100; 5]; 5],
+                    visual: &[[0; 8]; 8],
+                    diag: 0,
+                });
+            }
+        }
+    }
+
+    fn terrain_height(&self, _x: f32, _y: f32) -> Option<f32> {
+        Some(100.0)
+    }
+
+    fn ground_below(&self, _x: f64, _y: f64) -> Option<f32> {
+        Some(100.0)
+    }
+}
+
+/// Ends its threads.
+#[derive(Clone, Default)]
+struct Ending(Arc<AtomicBool>);
+
+impl Ending {
+    fn is_near(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn serve(port: u16) -> (SocketAddr, Ending) {
+    let transport = WsServer::bind(WsServerConfig {
+        addr: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        max_players: 2,
+        keepalive: true,
+        limits: Limits::default(),
+        page: None,
+    })
+    .unwrap();
+    let address = transport.local_addr();
+    let config = ServerConfig {
+        max_players: 2,
+        contract: Contract::numabe(),
+        sphere: None,
+        fly: false,
+        skins: Skins::built_in(),
+    };
+    let ending = Ending::default();
+    let is_ending = ending.0.clone();
+    thread::spawn(move || {
+        let transport = Box::new(transport);
+        let map = MapData::default();
+        let mut server = Server::new(config, map, Arc::new(Plain), transport, Rng::new(1));
+        let mut updated = Instant::now();
+        while !is_ending.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            server.update(now - updated);
+            updated = now;
+            sleep(TICK.saturating_sub(now.elapsed()));
+        }
+        server.shutdown();
+    });
+    (address, ending)
+}
+
+/// Stands between a client and the server.
+struct Relay {
+    address: SocketAddr,
+    /// Nothing gets through, as while a lost packet is sent again; all of it follows then.
+    is_held: Arc<AtomicBool>,
+}
+
+impl Relay {
+    /// Everything takes `delay` and up to `jitter` more, but keeps its order.
+    fn start(server: SocketAddr, delay: Duration, jitter: Duration) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let is_held = Arc::new(AtomicBool::new(false));
+        let held = is_held.clone();
+        thread::spawn(move || {
+            let (client, _) = listener.accept().unwrap();
+            let server = TcpStream::connect(server).unwrap();
+            for (from, to, seed) in [(&client, &server, 1), (&server, &client, 2)] {
+                let (from, to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
+                to.set_nodelay(true).unwrap();
+                pass_on(from, to, delay, jitter, seed, held.clone());
+            }
+        });
+        Self { address, is_held }
+    }
+}
+
+fn pass_on(
+    mut from: TcpStream,
+    mut to: TcpStream,
+    delay: Duration,
+    jitter: Duration,
+    mut random: u32,
+    is_held: Arc<AtomicBool>,
+) {
+    let (sender, waiting): (_, Receiver<(Instant, Vec<u8>)>) = channel();
+    thread::spawn(move || {
+        let mut buffer = [0; 65_536];
+        while let Ok(length @ 1..) = from.read(&mut buffer) {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let part = f64::from(random >> 8) / f64::from(1 << 24);
+            let due = Instant::now() + delay + jitter.mul_f64(part);
+            if sender.send((due, buffer[..length].to_vec())).is_err() {
+                break;
+            }
+        }
+    });
+    thread::spawn(move || {
+        for (due, bytes) in waiting {
+            sleep(due.saturating_duration_since(Instant::now()));
+            while is_held.load(Ordering::Relaxed) {
+                sleep(Duration::from_millis(1));
+            }
+            if to.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(std::net::Shutdown::Both);
+    });
+}
+
+fn join(address: &str, name: &str) -> ClientSession {
+    let address: ServerAddress = address.parse().unwrap();
+    let connect = move || -> Box<dyn ClientTransport> { Box::new(WsClient::connect(&address)) };
+    ClientSession::new(Box::new(connect), Contract::numabe(), name, "")
+}
+
+fn play_until(
+    session: &mut ClientSession,
+    start: Instant,
+    is_done: impl Fn(&ClientSession) -> bool,
+) {
+    let begin = Instant::now();
+    while !is_done(session) {
+        assert!(begin.elapsed() < 15 * SECOND, "{:?}", session.phase());
+        session.update(start.elapsed().as_micros() as u64);
+        sleep(FRAME);
+    }
+}
+
+fn way(from: [f32; 3], to: [f32; 3]) -> f32 {
+    (to[0] - from[0]).hypot(to[1] - from[1])
+}
+
+/// How far the walker has come and when, by its own connection.
+#[derive(Clone, Default)]
+struct Walk(Arc<Mutex<Vec<(Instant, f32)>>>);
+
+impl Walk {
+    /// When the walker was there.
+    fn time_of(&self, distance: f32) -> Option<Instant> {
+        let walk = self.0.lock().unwrap();
+        let next = walk.partition_point(|&(_, there)| there < distance);
+        let ((from_time, from), (to_time, to)) =
+            (*walk.get(next.checked_sub(1)?)?, *walk.get(next)?);
+        let part = f64::from((distance - from) / (to - from));
+        Some(from_time + (to_time - from_time).mul_f64(part))
+    }
+}
+
+/// Walks straight on. Returns the start.
+fn walk(address: &str, walk: Walk, ending: &Ending) -> [f32; 3] {
+    let start = Instant::now();
+    let mut session = join(address, "Walker");
+    play_until(&mut session, start, |session| session.me().is_some());
+    let from = session.me().unwrap().state.pos;
+    let is_ending = ending.0.clone();
+    thread::spawn(move || {
+        while !is_ending.load(Ordering::Relaxed) {
+            session.update(start.elapsed().as_micros() as u64);
+            session.control(Control {
+                force: [0.0, 1.0, 0.0],
+                ..Control::default()
+            });
+            let is_news = |news: &News| matches!(news, News::Snapshot { .. });
+            if session.take_news().iter().any(is_news) {
+                let distance = way(from, session.me().unwrap().state.pos);
+                walk.0.lock().unwrap().push((Instant::now(), distance));
+            }
+            sleep(Duration::from_millis(2));
+        }
+    });
+    from
+}
+
+/// What is seen of the walker.
+struct Watcher {
+    session: ClientSession,
+    start: Instant,
+    walk: Walk,
+    from: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Seen {
+    /// Of the middle frame: how long ago the walker was where it is shown.
+    late_ms: f64,
+    /// Part of the frames in which it stood still.
+    still: f64,
+}
+
+impl Watcher {
+    fn new(address: &str, walk: Walk, from: [f32; 3]) -> Self {
+        let start = Instant::now();
+        let mut session = join(address, "Watcher");
+        play_until(&mut session, start, |session| {
+            *session.phase() == Phase::Playing && other(session).is_some()
+        });
+        Self {
+            session,
+            start,
+            walk,
+            from,
+        }
+    }
+
+    fn frame(&mut self) -> f32 {
+        self.session.update(self.start.elapsed().as_micros() as u64);
+        assert_eq!(*self.session.phase(), Phase::Playing);
+        way(self.from, other(&self.session).unwrap().shown.pos)
+    }
+
+    fn watch(&mut self, time: Duration) -> Seen {
+        let begin = Instant::now();
+        let mut late = Vec::new();
+        let (mut frames, mut still, mut before) = (0.0, 0.0, None);
+        while begin.elapsed() < time {
+            let distance = self.frame();
+            let now = Instant::now();
+            if let Some(then) = self.walk.time_of(distance) {
+                late.push((now - then).as_secs_f64() * 1000.0);
+            }
+            if before == Some(distance) {
+                still += 1.0;
+            }
+            before = Some(distance);
+            frames += 1.0;
+            sleep(FRAME.saturating_sub(now.elapsed()));
+        }
+        late.sort_by(f64::total_cmp);
+        Seen {
+            late_ms: late[late.len() / 2],
+            still: still / frames,
+        }
+    }
+}
+
+fn other(session: &ClientSession) -> Option<&Actor> {
+    let is_other = |actor: &&Actor| Some(actor.id) != session.id();
+    session.world().actors().find(is_other)
+}
+
+/// What is seen before and after `trouble`, which comes five times.
+fn compare(
+    what: &str,
+    [walker, watcher]: [&str; 2],
+    mut trouble: impl FnMut(&mut Watcher),
+) -> [Seen; 2] {
+    let (ending, path) = (Ending::default(), Walk::default());
+    let from = walk(walker, path.clone(), &ending);
+    let mut watcher = Watcher::new(watcher, path, from);
+    watcher.watch(2 * SECOND);
+    let before = watcher.watch(3 * SECOND);
+    for _ in 0..5 {
+        trouble(&mut watcher);
+        watcher.watch(SECOND);
+    }
+    watcher.watch(2 * SECOND);
+    let after = watcher.watch(3 * SECOND);
+    println!("{what}: before {before:?}, after {after:?}");
+    assert!(!ending.is_near());
+    [before, after]
+}
+
+/// The machine may be busy, so this only finds what is clearly wrong: a delay that stays, or a
+/// walk in jerks.
+fn assert_as_before([before, after]: [Seen; 2]) {
+    let is_kept = after.late_ms - before.late_ms < 28.0 && after.still < 0.1;
+    assert!(is_kept, "{before:?} {after:?}");
+}
+
+const PAUSE: Duration = Duration::from_millis(300);
+
+fn stand_still(_: &mut Watcher) {
+    sleep(PAUSE);
+}
+
+#[test]
+fn long_frames_do_not_delay_what_is_seen_afterwards() {
+    let (server, _ending) = serve(0);
+    let address = server.to_string();
+    let seen = compare("long frames", [&address, &address], stand_still);
+    assert_as_before(seen);
+    // 120 ms, by a clock that may be wrong by 60 ms.
+    assert!((60.0..200.0).contains(&seen[0].late_ms), "{seen:?}");
+}
+
+#[test]
+fn long_frames_on_a_slow_network_do_not_either() {
+    let (server, _ending) = serve(0);
+    let relay = Relay::start(server, Duration::from_millis(80), Duration::from_millis(20));
+    let addresses = [&*server.to_string(), &*relay.address.to_string()];
+    assert_as_before(compare("slow, long frames", addresses, stand_still));
+}
+
+#[test]
+fn a_network_that_stops_for_a_moment_does_not_either() {
+    let (server, _ending) = serve(0);
+    let relay = Relay::start(server, Duration::from_millis(80), Duration::from_millis(20));
+    let addresses = [&*server.to_string(), &*relay.address.to_string()];
+    let is_held = relay.is_held.clone();
+    let seen = compare("slow, stops", addresses, |watcher| {
+        is_held.store(true, Ordering::Relaxed);
+        watcher.watch(PAUSE);
+        is_held.store(false, Ordering::Relaxed);
+    });
+    assert_as_before(seen);
+}
+
+#[test]
+#[ignore = "needs a way over another machine and ASCIICKER_WATCH"]
+fn long_frames_over_a_given_network() {
+    let way = std::env::var("ASCIICKER_WATCH").expect("ASCIICKER_WATCH is not set");
+    let (port, watcher) = way.split_once(',').unwrap();
+    let (server, _ending) = serve(port.parse().unwrap());
+    let mut lags = Vec::new();
+    let seen = compare("given network", [&server.to_string(), watcher], |watcher| {
+        lags.push(watcher.session.lag_ms());
+        stand_still(watcher);
+    });
+    // Such a network changes by itself, so this only tells.
+    println!("{:+.0} ms", seen[1].late_ms - seen[0].late_ms);
+    println!("there and back in ms: {lags:?}");
+}
+
+/// Goes back and forth, a second each, for somebody who watches in the game. Tells the time in
+/// milliseconds since 1970 and the place.
+#[test]
+#[ignore = "needs a server, ASCIICKER_WALK=<address> and ASCIICKER_SECONDS"]
+fn a_walker_to_be_watched() {
+    let address = std::env::var("ASCIICKER_WALK").expect("ASCIICKER_WALK is not set");
+    let seconds = std::env::var("ASCIICKER_SECONDS").map_or(60, |text| text.parse().unwrap());
+    let start = Instant::now();
+    let mut session = join(&address, "Walker");
+    play_until(&mut session, start, |session| session.me().is_some());
+    let begin = Instant::now();
+    while begin.elapsed() < seconds * SECOND {
+        session.update(start.elapsed().as_micros() as u64);
+        let is_back = begin.elapsed().as_secs() % 2 == 1;
+        session.control(Control {
+            force: [if is_back { -1.0 } else { 1.0 }, 0.0, 0.0],
+            ..Control::default()
+        });
+        let is_news = |news: &News| matches!(news, News::Snapshot { .. });
+        if session.take_news().iter().any(is_news) {
+            let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            let [x, y, z] = session.me().unwrap().state.pos;
+            println!("{} {x} {y} {z}", time.as_millis());
+        }
+        sleep(Duration::from_millis(2));
+    }
+    session.leave();
+}
