@@ -38,9 +38,9 @@ Windows only.
 
 Tested again on 2026-12-26 after the wild spider could be reached (`4d7723a5`), at `a87e2fe2`: all tests of the rules, and
 those of the engine that play or have a server. Linux: 613 passed. macOS: 611 passed, and two of `watching.rs` failed,
-which measure how late others are shown. That Mac was busy, and gave these tests the lowest priority: with it they fail
-every time, without it sometimes, by 6 ms. They now measure again before they call a delay lasting, passed three
-times in a row there, and still find a client that never makes up for a delay.
+which measure how late others are shown. Their limits were wrong, not the game: they assumed how late messages come,
+and that Mac is less punctual. Now they measure it, and only find a large delay that stays. A small one cannot be told
+from a slow machine there; the tests of the clock in `client/smoothing.rs`, which need no real time, find it.
 
 ## Deliberate differences
 

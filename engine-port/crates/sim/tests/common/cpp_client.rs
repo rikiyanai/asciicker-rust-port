@@ -104,6 +104,7 @@ impl Host {
     }
 
     /// Puts the creatures of a map on it, as the program does.
+    #[allow(dead_code)]
     pub fn settle(&mut self, map: &str) {
         self.server.settle(creatures::of_map(map));
     }
