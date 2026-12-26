@@ -137,7 +137,12 @@ fn read_devices(
     for event in window_events.read() {
         // Raw mouse motion and key repeats can arrive after focus loss cleared the controls.
         // Resume at the focus event, even when it shares a frame with the first new input.
-        if params.controls.unfocused && !matches!(event, WindowEvent::WindowFocused(_)) {
+        // Clicks and touches count: in a browser they come before the focus that they bring back.
+        let is_stray = matches!(
+            event,
+            WindowEvent::MouseMotion(_) | WindowEvent::KeyboardInput(_)
+        );
+        if params.controls.unfocused && is_stray {
             continue;
         }
         let looks_around = looks_around(&params.ui);
@@ -182,7 +187,9 @@ fn read_devices(
             }
             WindowEvent::WindowFocused(event) => {
                 input.focus(event.focused);
-                pointers.fingers = Default::default();
+                if !event.focused {
+                    pointers.fingers = Default::default();
+                }
             }
             _ => {}
         }

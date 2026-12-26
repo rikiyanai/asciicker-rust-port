@@ -1,9 +1,10 @@
 use bevy::ecs::system::RunSystemOnce;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::MouseMotion;
+use bevy::input::mouse::{MouseButtonInput, MouseMotion};
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, WindowEvent, WindowFocused};
+use bevy::window::{CursorGrabMode, CursorMoved, CursorOptions, WindowEvent, WindowFocused};
 
 use super::action::*;
 use super::controls::{Contact, Controls, Input, KeyEvent, Role, Screen};
@@ -13,6 +14,7 @@ use super::state::*;
 use crate::window::CellLayout;
 
 const FRAME_US: u64 = 16_000;
+const MOUSE: usize = 0;
 const FINGER: usize = 1;
 
 /// Everything `Input` works on, with a window of 100 x 60 cells of 10 x 16 pixels.
@@ -812,6 +814,91 @@ fn background_motion_and_key_repeats_do_not_move_the_player() {
     turn_and_walk(&mut app);
     app.update();
     assert_eq!(movement(&app), (15.0, 3.0, [1.0, 0.0, 0.0]));
+}
+
+/// The game out of focus, after its window had 100 x 60 cells of 10 x 16 pixels.
+fn unfocused_app() -> (App, Entity) {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, super::InputPlugin));
+    app.insert_resource(Game::new().input().screen);
+    let window = app.world_mut().spawn_empty().id();
+    app.update();
+    app.world_mut()
+        .write_message(WindowEvent::WindowFocused(WindowFocused {
+            window,
+            focused: false,
+        }));
+    app.update();
+    (app, window)
+}
+
+#[test]
+fn the_click_that_brings_the_focus_back_counts_where_the_mouse_is() {
+    // A window of the system gets the focus before the click, a page after it.
+    for focus_first in [true, false] {
+        let (mut app, window) = unfocused_app();
+        let focus = WindowEvent::WindowFocused(WindowFocused {
+            window,
+            focused: true,
+        });
+        let button = |state| {
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window,
+            })
+        };
+        // Over the window that is still out of focus.
+        app.world_mut()
+            .write_message(WindowEvent::CursorMoved(CursorMoved {
+                window,
+                position: Vec2::new(700.0, 300.0),
+                delta: None,
+            }));
+        app.update();
+        let press = button(ButtonState::Pressed);
+        let events = if focus_first {
+            [focus, press]
+        } else {
+            [press, focus]
+        };
+        app.world_mut().write_message_batch(events);
+        app.update();
+        let mouse = app.world().resource::<Controls>().contacts[MOUSE];
+        assert_eq!(mouse.button, Some(MouseButton::Left), "{focus_first}");
+        assert_eq!(mouse.from, [700, 300], "{focus_first}");
+        app.world_mut().write_message(button(ButtonState::Released));
+        app.update();
+        let mouse = app.world().resource::<Controls>().contacts[MOUSE];
+        assert_eq!(mouse.button, None, "{focus_first}");
+    }
+}
+
+#[test]
+fn the_touch_that_brings_the_focus_back_ends_with_the_finger() {
+    let (mut app, window) = unfocused_app();
+    let touch = |phase| {
+        WindowEvent::TouchInput(TouchInput {
+            phase,
+            position: Vec2::new(700.0, 300.0),
+            window,
+            force: None,
+            id: 7,
+        })
+    };
+    app.world_mut().write_message_batch([
+        touch(TouchPhase::Started),
+        WindowEvent::WindowFocused(WindowFocused {
+            window,
+            focused: true,
+        }),
+    ]);
+    app.update();
+    let finger = |app: &App| app.world().resource::<Controls>().contacts[FINGER].button;
+    assert!(finger(&app).is_some());
+    app.world_mut().write_message(touch(TouchPhase::Ended));
+    app.update();
+    assert_eq!(finger(&app), None);
 }
 
 #[test]
