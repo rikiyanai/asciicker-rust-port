@@ -187,6 +187,9 @@ pub fn load_without_shadows(
         loaded: meshes,
         walk_through: walk_through(&path)?,
     };
+    // Everything is read. What comes now takes the most memory.
+    #[cfg(target_arch = "wasm32")]
+    files::drop_pack();
     let surroundings = LazyCell::new(|| MapSurroundings::new(&terrain, &world, &meshes));
     let highest = |at, height| standing_height(&*surroundings, at, height);
     let ground = |at| highest(at, height(Mount::None));

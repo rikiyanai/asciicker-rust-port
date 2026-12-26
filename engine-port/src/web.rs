@@ -153,7 +153,7 @@ async fn load_in_steps(
     pause().await;
     files::use_pack(pack).map_err(|error| LoadError::Download(is_damaged(error)))?;
     let loaded = load_without_shadows(choice, progress);
-    files::drop_pack();
+    files::drop_pack(); // If it failed.
     let (mut loaded, mut shadows) = loaded?;
     let mut started = Instant::now();
     while shadows.pending() > 0 {
