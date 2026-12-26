@@ -239,6 +239,10 @@ struct Watcher {
     start: Instant,
     walk: Walk,
     from: [f32; 3],
+    /// Where the walker was shown last.
+    shown: f32,
+    /// The longest way it has ever been set back in one frame.
+    back: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -261,13 +265,18 @@ impl Watcher {
             start,
             walk,
             from,
+            shown: 0.0,
+            back: 0.0,
         }
     }
 
     fn frame(&mut self) -> f32 {
         self.session.update(self.start.elapsed().as_micros() as u64);
         assert_eq!(*self.session.phase(), Phase::Playing);
-        way(self.from, other(&self.session).unwrap().shown.pos)
+        let distance = way(self.from, other(&self.session).unwrap().shown.pos);
+        self.back = self.back.max(self.shown - distance);
+        self.shown = distance;
+        distance
     }
 
     fn watch(&mut self, time: Duration) -> Seen {
@@ -310,6 +319,8 @@ fn compare(
     let from = walk(walker, path.clone(), &ending);
     let mut watcher = Watcher::new(watcher, path, from);
     watcher.watch(2 * SECOND);
+    // The first messages are shown without delay, so there is a step back then.
+    watcher.back = 0.0;
     let before = watcher.watch(3 * SECOND);
     for _ in 0..5 {
         trouble(&mut watcher);
@@ -317,7 +328,11 @@ fn compare(
     }
     watcher.watch(2 * SECOND);
     let after = watcher.watch(3 * SECOND);
-    println!("{what}: before {before:?}, after {after:?}");
+    println!(
+        "{what}: before {before:?}, after {after:?}, back {}",
+        watcher.back
+    );
+    assert!(watcher.back < 0.01, "back by {}", watcher.back);
     assert!(!ending.is_near());
     [before, after]
 }

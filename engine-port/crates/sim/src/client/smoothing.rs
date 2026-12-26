@@ -12,7 +12,8 @@ const MAX_CLOCK_ERROR_US: u64 = DELAY_US / 2;
 const WATCHED_MESSAGES: u32 = 15;
 /// In one tick, so that nobody visibly hurries.
 const MAX_BACK_US: u64 = TICK_US / 4;
-const MAX_SAMPLES: usize = 8;
+/// More are kept only as long as they are still to be shown.
+const KEPT_SAMPLES: usize = 8;
 /// A longer way between two snapshots is a jump.
 const JUMP_DISTANCE: f32 = 50.0;
 
@@ -81,7 +82,9 @@ impl RemoteTrack {
             }
         };
         let time_us = previous.map_or(time_us, |previous| time_us.max(previous.time_us + 1));
-        if self.samples.len() == MAX_SAMPLES {
+        // Many can arrive at once, so it is not their number that tells which ones are over.
+        let shown_us = arrival_us.saturating_sub(DELAY_US);
+        while self.samples.len() >= KEPT_SAMPLES && self.samples[1].time_us <= shown_us {
             self.samples.pop_front();
         }
         self.samples.push_back(Sample {
@@ -112,7 +115,12 @@ impl RemoteTrack {
         let back = shift.spare_us.min(MAX_BACK_US);
         shift.spare_us -= back;
         shift.total_us -= back;
-        let time = (even_us - back).min(arrival_us + MAX_CLOCK_ERROR_US);
+        let latest = arrival_us + MAX_CLOCK_ERROR_US;
+        if even_us - back > latest {
+            // The network has become faster since the first message.
+            shift.total_us = shift.total_us.max(MAX_CLOCK_ERROR_US);
+        }
+        let time = (even_us - back).min(latest);
         let early = time.saturating_sub(arrival_us);
         shift.least_early_us = match shift.watched {
             0 => early,
@@ -269,6 +277,7 @@ mod tests {
             let start = 1_000_000;
             let (mut now, mut tick) = (start, 0);
             let mut latest = Pose::default();
+            let mut shown = [0.0; 2];
             // One unit in each tick. How far both are behind the server in this frame, in ticks.
             let mut frame = |length_us: u64| {
                 now += length_us;
@@ -280,8 +289,18 @@ mod tests {
                     tick += 1;
                 }
                 let present = (now - start) as f32 / TICK_US as f32;
-                let own = own.follow(latest, life::ALIVE, now);
-                [remote.sample(now), own].map(|shown| present - shown.pos[0])
+                let places = [remote.sample(now), own.follow(latest, life::ALIVE, now)];
+                let places = places.map(|pose| pose.pos[0]);
+                let is_new = now < start + 1_000_000;
+                for who in [0, 1] {
+                    let step = places[who] - shown[who];
+                    assert!(
+                        is_new || step >= 0.0,
+                        "{stall_ticks}, {who}: back by {step}"
+                    );
+                }
+                shown = places;
+                places.map(|place| present - place)
             };
             let mut most_behind = |lengths: &[u64]| {
                 lengths.iter().fold([0.0_f32; 2], |most, &length| {
@@ -307,6 +326,55 @@ mod tests {
                     is_kept,
                     "{stall_ticks}, {in_two_frames}, {who}: {before:?} {after:?}"
                 );
+            }
+        }
+    }
+
+    /// After four seconds of an even walk the network or the server changes for good. Two seconds
+    /// later nobody stands still, and nobody is shown later than this network needs.
+    #[test]
+    fn the_clock_follows_the_network_and_the_server() {
+        const FRAME_US: u64 = 16_667;
+        for (what, delay_before, delay_after, stop) in [
+            ("slower", 30_000, 230_000, 0),
+            ("faster", 230_000, 30_000, 0),
+            ("a stop of the server", 30_000, 30_000, 500_000),
+            ("steady", 100_000, 100_000, 0),
+        ] {
+            let change = 4_000_000;
+            let mut track = RemoteTrack::default();
+            let (mut tick, mut shown) = (0, 0.0);
+            for frame in 1..720 {
+                let now = frame * FRAME_US;
+                loop {
+                    let even = u64::from(tick) * TICK_US;
+                    let (stop, delay) = match even <= change {
+                        true => (0, delay_before),
+                        false => (stop, delay_after),
+                    };
+                    if even + stop + delay > now {
+                        break;
+                    }
+                    let pose = Pose {
+                        pos: [tick as f32, 0.0, 0.0],
+                        dir: 0.0,
+                    };
+                    track.push(pose, life::ALIVE, tick, now);
+                    tick += 1;
+                }
+                let next = track.sample(now).pos[0];
+                let step = next - shown;
+                // As in C++, the first messages of somebody are shown without delay.
+                let is_new = now < 1_000_000;
+                assert!(is_new || step >= 0.0, "{what}, {frame}: back by {step}");
+                if now > change + 2_000_000 + delay_after {
+                    // Half a tick in each frame.
+                    assert!((0.3..0.7).contains(&step), "{what}, {frame}: {step}");
+                    let then = (next * TICK_US as f32) as u64 + stop;
+                    let late = (now - delay_after).saturating_sub(then);
+                    assert!(late < DELAY_US + 40_000, "{what}, {frame}: {late}");
+                }
+                shown = next;
             }
         }
     }
