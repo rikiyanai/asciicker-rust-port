@@ -350,30 +350,32 @@ fn turns_with_keys_and_mouse_survive_slow_frames() {
         player.play(count);
     };
     for fast_frames in 40..46 {
-        for with_mouse in [true, false] {
+        for (with_mouse, with_key) in [(true, false), (false, true), (true, true)] {
             frames(&mut player, fast_frames, 7);
             let before = player.get::<Intent>().yaw;
-            let turned = if with_mouse {
+            if with_key {
+                player.hold(KeyCode::KeyE);
+            }
+            if with_mouse {
                 player
                     .0
                     .world_mut()
                     .write_message(WindowEvent::MouseMotion(MouseMotion {
                         delta: Vec2::new(100.0, 0.0),
                     }));
-                frames(&mut player, 1, 260);
-                15.0
-            } else {
-                player.hold(KeyCode::KeyE);
-                frames(&mut player, 1, 260);
+            }
+            frames(&mut player, 1, 260);
+            if with_key {
                 player.release(KeyCode::KeyE);
-                45.0
-            };
+            }
+            // As in C++, mouse look takes precedence over a turn key in the same frame.
+            let turned = if with_mouse { 15.0 } else { 45.0 };
             frames(&mut player, 60, 7);
             let yaw = player.get::<Intent>().yaw;
             let off = |yaw: f32| (yaw - before - turned + 180.0).rem_euclid(360.0) - 180.0;
             let state = player.get::<Game>().client().unwrap().me().unwrap().state;
             println!(
-                "{fast_frames} {with_mouse}: {before} to {yaw}, server {}",
+                "{fast_frames} mouse={with_mouse} key={with_key}: {before} to {yaw}, server {}",
                 state.yaw
             );
             assert!(off(yaw).abs() < 0.5, "from {before} to {yaw}");
