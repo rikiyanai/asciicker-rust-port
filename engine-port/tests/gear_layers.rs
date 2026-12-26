@@ -141,7 +141,7 @@ fn gear_in(whole: &XpCell, below: &XpCell, mount: &XpCell) -> XpCell {
             }
         }
     }
-    if cell.fg == THROUGH && cell.bg == THROUGH || cell.glyph == 32 && cell.bg == THROUGH {
+    if cell.bg == THROUGH && (cell.fg == THROUGH || cell.glyph == 32) {
         NOTHING
     } else {
         cell
