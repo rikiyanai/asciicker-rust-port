@@ -23,7 +23,7 @@ use crossterm::event::{
 };
 use crossterm::{event, execute, queue};
 
-use crate::files::base_path;
+use crate::files::{FilesPlugin, base_path};
 use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::render::camera::camera_update_system;
 use crate::render::config::RenderConfig;
@@ -69,6 +69,7 @@ impl PluginGroup for HeadlessPlugins {
                 ..default()
             })
             .add(TerminalCtrlCHandlerPlugin)
+            .add(FilesPlugin)
             .add(self.assets)
             .add(ImagePlugin::default_nearest())
             .add(GilrsPlugin)

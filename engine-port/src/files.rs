@@ -1,6 +1,19 @@
 //! The files of the game: on the disk, or in a browser those that were downloaded.
 
+use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
+use bevy::prelude::*;
+
 pub use store::*;
+
+/// Lets Bevy read the assets from here. Comes before Bevy's `AssetPlugin`.
+pub struct FilesPlugin;
+
+impl Plugin for FilesPlugin {
+    fn build(&self, app: &mut App) {
+        let source = AssetSourceBuilder::new(|| Box::new(asset_reader()));
+        app.register_asset_source(AssetSourceId::Default, source);
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod store {
@@ -11,6 +24,7 @@ mod store {
     use std::{fs, io};
 
     use bevy::asset::io::file::FileAssetReader;
+    use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader};
 
     static RECORD: Mutex<Option<BTreeSet<PathBuf>>> = Mutex::new(None);
 
@@ -37,6 +51,46 @@ mod store {
 
     pub fn is_file(path: &Path) -> bool {
         path.is_file()
+    }
+
+    /// Where Bevy finds the assets.
+    pub fn asset_reader() -> impl AssetReader {
+        WholeFiles(FileAssetReader::new("assets"))
+    }
+
+    /// Bevy's own reader reserves 8 MB for every open file, which was more than 1 GB when the game
+    /// began and asked for all sprites.
+    struct WholeFiles(FileAssetReader);
+
+    impl AssetReader for WholeFiles {
+        async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+            let path = self.0.root_path().join(path);
+            match fs::read(&path) {
+                Ok(content) => Ok(VecReader::new(content)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    Err(AssetReaderError::NotFound(path))
+                }
+                Err(error) => Err(error.into()),
+            }
+        }
+
+        async fn read_meta<'a>(
+            &'a self,
+            path: &'a Path,
+        ) -> Result<impl Reader + 'a, AssetReaderError> {
+            self.0.read_meta(path).await
+        }
+
+        async fn read_directory<'a>(
+            &'a self,
+            path: &'a Path,
+        ) -> Result<Box<PathStream>, AssetReaderError> {
+            self.0.read_directory(path).await
+        }
+
+        async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
+            self.0.is_directory(path).await
+        }
     }
 
     /// Write a file for the player beside `assets`.

@@ -2,8 +2,10 @@
 
 use bevy::prelude::*;
 use bevy_kira_audio::prelude::*;
+use symphonia::core::errors::Error;
 
-use super::{Sound, SoundCue, Surface};
+use super::{Sound, SoundCue, Surface, ogg};
+use crate::files::{self, base_path};
 
 const TRACKS: usize = 16;
 
@@ -97,7 +99,13 @@ pub(super) fn load_samples(mut commands: Commands, assets: Option<Res<AssetServe
     let Some(assets) = assets else {
         return;
     };
-    let load = |name: &str| assets.load(format!("samples/{name}.ogg"));
+    let load = |name: &str| {
+        let path = base_path().join(format!("assets/samples/{name}.ogg"));
+        assets.add_async(async move {
+            let sound = ogg::unpack(files::read(&path)?.into())?;
+            Ok::<_, Error>(AudioSource { sound })
+        })
+    };
     commands.insert_resource(Samples {
         forest: load("forest"),
         footsteps: load("footsteps"),

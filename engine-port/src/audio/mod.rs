@@ -4,6 +4,7 @@
 //! tracks of `bevy_kira_audio`.
 
 mod actors;
+mod ogg;
 mod tracks;
 
 use bevy::prelude::*;

@@ -2,13 +2,12 @@
 
 use asciicker_engine::app::add_game;
 use asciicker_engine::cli::{Command, LaunchOptions};
-use asciicker_engine::files;
+use asciicker_engine::files::FilesPlugin;
 use asciicker_engine::settings::{MAX_NAME, Settings};
 use asciicker_engine::ui::menu::Session;
 use asciicker_engine::web::{self, Page, Request};
 use asciicker_engine::window::{GridWindowPlugin, primary_window};
 use bevy::asset::AssetMetaCheck;
-use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
 use bevy::prelude::*;
 use wasm_bindgen::prelude::*;
 
@@ -48,10 +47,7 @@ pub fn play(
         ..default()
     };
     let mut app = App::new();
-    app.register_asset_source(
-        AssetSourceId::Default,
-        AssetSourceBuilder::new(|| Box::new(files::asset_reader())),
-    );
+    app.add_plugins(FilesPlugin);
     let assets = AssetPlugin {
         meta_check: AssetMetaCheck::Never,
         ..default()
