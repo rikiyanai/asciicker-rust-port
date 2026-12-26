@@ -103,35 +103,15 @@ fn next_block(
 mod tests {
     use super::*;
 
-    /// Recorded with the loader of `bevy_kira_audio` 0.25 on 2026-12-26: the rate, the number of
-    /// samples and a hash of them.
     #[test]
     fn every_sample_is_that_of_the_library() {
-        const SOUNDS: [(&str, u32, usize, u64); 6] = [
-            ("attack", 48000, 29248, 0x079387d1d03770f5),
-            ("die", 44100, 45760, 0xd31312f39b90b7c9),
-            ("footsteps", 44100, 273536, 0xd6b7c025cd2e9cd6),
-            ("forest", 44100, 3689344, 0x098f16e3fe2603fa),
-            ("hurt", 44100, 23232, 0x0cc5456a030e45d3),
-            ("jump", 44100, 13376, 0x1685c61f65d7f687),
-        ];
-        for (name, rate, length, hash) in SOUNDS {
+        for name in ["attack", "die", "footsteps", "forest", "hurt", "jump"] {
             let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/samples");
             let file = std::fs::read(format!("{folder}/{name}.ogg")).expect("a sound");
-            let sound = unpack(file.into()).expect("sound");
-            assert_eq!(
-                (sound.sample_rate, sound.frames.len()),
-                (rate, length),
-                "{name}"
-            );
-            let parts = sound
-                .frames
-                .iter()
-                .flat_map(|frame| [frame.left, frame.right]);
-            let found = parts.fold(0xcbf29ce484222325_u64, |hash, part| {
-                (hash ^ part.to_bits() as u64).wrapping_mul(0x100000001b3)
-            });
-            assert_eq!(found, hash, "{name}");
+            let expected = StaticSoundData::from_cursor(Cursor::new(file.clone()));
+            let found = unpack(file.into()).expect("sound");
+            assert!(found == expected.expect("sound"), "{name}");
+            assert!(found.frames.iter().any(|frame| *frame != Frame::ZERO));
         }
     }
 
