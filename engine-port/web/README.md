@@ -44,7 +44,8 @@ For nginx:
         root /opt/asciicker/web;           # content of .web
         types {
             text/html html;  text/css css;  text/javascript js;  application/json json;
-            application/wasm wasm;  image/png png;  application/octet-stream pack;
+            application/wasm wasm;  image/png png;  text/plain txt;
+            application/octet-stream pack;
         }
         gzip_static on;                    # the .gz files beside the large ones
 
@@ -98,4 +99,4 @@ name without sign-ins of anything else.
 `scripts/build-web-classic.sh` builds only the renderer, as `index.js`, `index.wasm` and
 `index.data` in `engine-port/.web-classic`. They have the functions of the C++ files of these
 names (`ClassicLoadMap`, `ClassicRender` and so on), so the folder can take the place of
-`numabe/.web-classic`. `web/classic/compare.mjs` compares the pictures of both.
+`numabe/.web-classic`, with the license of the sprites. `web/classic/compare.mjs` compares the pictures of both.

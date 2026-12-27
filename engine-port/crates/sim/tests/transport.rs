@@ -487,6 +487,7 @@ fn the_page_and_nothing_else_is_handed_out() {
     std::fs::create_dir_all(&page).unwrap();
     std::fs::write(folder.join("secret.txt"), "secret").unwrap();
     std::fs::write(page.join("index.html"), "page").unwrap();
+    std::fs::write(page.join("license.txt"), "MIT").unwrap();
     std::fs::write(page.join("game.wasm"), "long").unwrap();
     std::fs::write(page.join("game.wasm.gz"), "gz").unwrap();
     let server = WsServer::bind(WsServerConfig {
@@ -505,6 +506,8 @@ fn the_page_and_nothing_else_is_handed_out() {
     let index = get("/?player=ann", "");
     assert!(index.starts_with("HTTP/1.1 200") && index.ends_with("\r\n\r\npage"));
     assert!(index.contains("Cache-Control: no-cache"));
+    // Shown by the browser, not saved as a file.
+    assert!(get("/license.txt", "").contains("Content-Type: text/plain; charset=utf-8\r\n"));
     assert!(get("/game.wasm?v=1", "").ends_with("\r\n\r\nlong"));
     let packed = get("/game.wasm?v=1", "Accept-Encoding: gzip, br\r\n");
     assert!(packed.contains("Content-Type: application/wasm\r\n"));
