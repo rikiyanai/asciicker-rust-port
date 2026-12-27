@@ -21,7 +21,7 @@ counts as something to write in. Vimium keeps `Esc` for itself; `\` closes the m
 ## On GitHub Pages
 
 <https://rikiworld.com/asciicker-rust-port/> is this page without a server, for playing alone.
-`.github/workflows/pages.yml` builds and publishes it whenever `main` changes. It names the maps
+`.github/workflows/pages.yml` builds and publishes it when it is started by hand. It names the maps
 that are published, always together with the original one: a name such as `big_map.a3d` means the
 maps with this file name in `assets/a3d` and in its folders, and no others. The maps of Y92 that
 `import_y92_maps.py` fetches are not among them; some have statues that are not free for every use.
