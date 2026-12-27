@@ -22,12 +22,13 @@ else
   trap 'rm -rf -- "$scratch"' EXIT
   git clone --quiet --filter=blob:none --no-checkout \
     https://github.com/rikiyanai/AsciickerY92-CP437-runtime.git "$scratch"
+  # Without a slash in front: Git Bash would turn '/numabe/...' into a path of Windows.
   git -C "$scratch" sparse-checkout set --no-cone \
-    '/assets/meshes/*.akm' '/assets/meshes/fixtures/*.akm' \
-    '/numabe/assets/meshes/fl4131_*.akm' '/numabe/assets/meshes/pieta*.akm' \
-    '/numabe/assets/meshes/osm-tree-pole.akm' \
-    '/assets/sprites/*.xp' '/numabe/assets/sprites/*.xp' \
-    '/assets/a3d/*.a3d' '/numabe/assets/a3d/*.a3d' '/numabe/assets/a3d/*.glyph_profile.json'
+    'assets/meshes/*.akm' 'assets/meshes/fixtures/*.akm' \
+    'numabe/assets/meshes/fl4131_*.akm' 'numabe/assets/meshes/pieta*.akm' \
+    'numabe/assets/meshes/osm-tree-pole.akm' \
+    'assets/sprites/*.xp' 'numabe/assets/sprites/*.xp' \
+    'assets/a3d/*.a3d' 'numabe/assets/a3d/*.a3d' 'numabe/assets/a3d/*.glyph_profile.json'
   git -C "$scratch" checkout --quiet "$commit"
   source=$scratch
 fi
@@ -46,6 +47,10 @@ add() {
 mkdir -p "$assets/a3d/numabe" "$assets/more_sprites"
 for file in "$source"/assets/meshes/*.akm "$source"/assets/meshes/fixtures/*.akm \
   "$source"/numabe/assets/meshes/{fl4131_*,pieta*,osm-tree-pole}.akm; do
+  if [ ! -e "$file" ]; then
+    echo "$file is missing" >&2
+    exit 1
+  fi
   # Some meshes are links to those in fixtures. Git on Windows writes a link as a file with the name.
   if [ "$(head -c 3 -- "$file")" = ply ]; then
     add "$file" "$assets/meshes"
