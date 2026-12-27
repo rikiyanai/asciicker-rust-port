@@ -33,6 +33,7 @@ html, body {
 h1, h2 { margin: 0 0 30px; color: #da1e28; font-size: 28px; letter-spacing: 4px; text-align: center; }
 h2 { margin-bottom: 16px; font-size: 22px; }
 h3 { margin: 16px 0 8px; color: #da1e28; font-size: 14px; }
+a { color: #8d8d8d; }
 
 label { display: block; margin-bottom: 8px; color: #8d8d8d; }
 input, select {

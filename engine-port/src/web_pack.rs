@@ -21,6 +21,9 @@ pub const MAP_LIST: &str = "maps.json";
 /// The choice of skins for the page, which `scripts/build-web.sh` puts into it.
 pub const SKIN_OPTIONS: &str = "skins.html";
 
+/// The notices of everything in the packs, for people to read.
+pub const NOTICES: &str = "notices.txt";
+
 /// What the renderer of the map editor needs besides the map, see [`crate::classic_view`].
 pub const EDITOR_PACK: &str = "index.data";
 
@@ -117,6 +120,25 @@ mod writer {
         Path::new(map).ends_with(name)
     }
 
+    /// What has terms of its own in every copy of the game.
+    const GENERAL_NOTICES: &str = include_str!("../assets/NOTICES.txt");
+
+    /// The notices that came with a map: those in `NAME.licenses` beside it, and those of a folder
+    /// that was made for this map, such as the town of Numabe.
+    pub(super) fn notices_of(map: &Path) -> io::Result<String> {
+        let mut paths: Vec<_> = files::list(&map.with_extension("licenses")).collect();
+        paths.sort();
+        paths.extend(["NOTICE.txt", "ATTRIBUTION.md"].map(|name| map.with_file_name(name)));
+        paths.retain(|path| path.is_file());
+        let mut notices = String::new();
+        for path in paths {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let text = fs::read_to_string(&path)?;
+            notices += &format!("\n--- {name} ---\n\n{}\n", text.trim_end());
+        }
+        Ok(notices)
+    }
+
     /// Writes the packs to a folder, with the maps that one of `maps` names, or with all. Returns
     /// what to print.
     pub fn write_packs(folder: &Path, maps: &[String]) -> Result<String, String> {
@@ -138,6 +160,7 @@ mod writer {
         }
 
         let mut list = Vec::new();
+        let mut notices = GENERAL_NOTICES.to_string();
         let mut report = String::new();
         let mut write = |name: &str, files: &BTreeMap<String, Vec<u8>>| {
             let pack = pack(files);
@@ -172,12 +195,18 @@ mod writer {
                 }
             }
             let name = map.trim_start_matches("assets/").trim_start_matches("a3d/");
+            let own = notices_of(&loaded.map.path)
+                .map_err(|error| format!("the notices of {name}: {error}"))?;
+            if !own.is_empty() {
+                notices += &format!("\n\n========== The map {name} ==========\n{own}");
+            }
             let pack = format!("{}.pack", name.trim_end_matches(".a3d").replace('/', "-"));
             write(&pack, &files).map_err(failed)?;
             list.push(PackedMap { map, pack });
         }
         let list = serde_json::to_vec(&list).map_err(|error| error.to_string())?;
         fs::write(folder.join(MAP_LIST), list).map_err(failed)?;
+        fs::write(folder.join(NOTICES), notices).map_err(failed)?;
         write(BASE_PACK, &base).map_err(failed)?;
         fs::write(folder.join(SKIN_OPTIONS), skin_options()).map_err(failed)?;
         Ok(report)
@@ -200,6 +229,7 @@ mod writer {
         let files = read_all(files_below(folders))?;
         fs::create_dir_all(folder)
             .and_then(|()| fs::write(folder.join(EDITOR_PACK), pack(&files)))
+            .and_then(|()| fs::write(folder.join(NOTICES), GENERAL_NOTICES))
             .map_err(|error| format!("{}: {error}", folder.display()))
     }
 
@@ -294,6 +324,38 @@ mod tests {
         }
         assert!(!writer::is_named("/x/assets/a3d/very_big.a3d", "big.a3d"));
         assert!(!writer::is_named("/x/assets/a3d/big.a3d", "numabe/big.a3d"));
+    }
+
+    #[test]
+    fn maps_bring_their_notices() {
+        let folder = std::env::temp_dir().join(format!("asciicker-notices-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("garden.licenses")).unwrap();
+        std::fs::create_dir_all(folder.join("town")).unwrap();
+        for (file, text) in [
+            ("garden.licenses/b.txt", "Thinker\n"),
+            ("garden.licenses/a.txt", "David, © somebody\n\n"),
+            ("town/NOTICE.txt", "OpenStreetMap"),
+        ] {
+            std::fs::write(folder.join(file), text).unwrap();
+        }
+        let notices = |map: &str| writer::notices_of(&folder.join(map)).unwrap();
+        let garden = "\n--- a.txt ---\n\nDavid, © somebody\n\n--- b.txt ---\n\nThinker\n";
+        assert_eq!(notices("garden.a3d"), garden);
+        assert_eq!(
+            notices("town/output.a3d"),
+            "\n--- NOTICE.txt ---\n\nOpenStreetMap\n"
+        );
+        assert_eq!(notices("plain.a3d"), "");
+        // Better no page than one that leaves them out.
+        std::fs::write(folder.join("garden.licenses/c.txt"), b"\xff").unwrap();
+        assert!(writer::notices_of(&folder.join("garden.a3d")).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_page_links_the_notices() {
+        let page = include_str!("../web/index.html");
+        assert!(page.contains(&format!("href=\"{NOTICES}?v=__VERSION__\"")));
     }
 
     #[test]
