@@ -111,8 +111,14 @@ mod writer {
     use crate::maps::{LOCAL_MAP, MapChoice, available_maps};
     use crate::window::FONT_SIZES;
 
-    /// Writes the packs to a folder, with the maps whose paths end like one of `maps`, or with
-    /// all. Returns what to print.
+    /// If a map is meant by a name such as `big_map.a3d` or `numabe/big_map.a3d`. Another map whose
+    /// name only ends like that is not: it could be published by accident.
+    pub(super) fn is_named(map: &str, name: &str) -> bool {
+        Path::new(map).ends_with(name)
+    }
+
+    /// Writes the packs to a folder, with the maps that one of `maps` names, or with all. Returns
+    /// what to print.
     pub fn write_packs(folder: &Path, maps: &[String]) -> Result<String, String> {
         let failed = |error: io::Error| format!("{}: {error}", folder.display());
         fs::create_dir_all(folder).map_err(failed)?;
@@ -125,7 +131,7 @@ mod writer {
         let installed = available_maps();
         let is_installed = |map: &str| {
             let mut paths = installed.iter().filter_map(|entry| entry.map.as_ref());
-            LOCAL_MAP.ends_with(map) || paths.any(|path| path.ends_with(map))
+            is_named(LOCAL_MAP, map) || paths.any(|path| is_named(path, map))
         };
         if let Some(map) = maps.iter().find(|map| !is_installed(map)) {
             return Err(format!("{map} is not one of the installed maps"));
@@ -139,7 +145,7 @@ mod writer {
             fs::write(folder.join(name), pack)
         };
         for entry in installed {
-            let chosen = |map: &String| entry.map.as_ref().is_some_and(|path| path.ends_with(map));
+            let chosen = |map: &String| entry.map.as_ref().is_some_and(|path| is_named(path, map));
             if !maps.is_empty() && entry.map.is_some() && !maps.iter().any(chosen) {
                 continue;
             }
@@ -279,6 +285,15 @@ mod tests {
             damaged[i] ^= 4;
             assert!(files_in(&damaged).is_err(), "{i}");
         }
+    }
+
+    #[test]
+    fn only_maps_with_the_whole_name_are_packed() {
+        for map in ["/x/assets/a3d/big.a3d", "/x/assets/a3d/numabe/big.a3d"] {
+            assert!(writer::is_named(map, "big.a3d"), "{map}");
+        }
+        assert!(!writer::is_named("/x/assets/a3d/very_big.a3d", "big.a3d"));
+        assert!(!writer::is_named("/x/assets/a3d/big.a3d", "numabe/big.a3d"));
     }
 
     #[test]
