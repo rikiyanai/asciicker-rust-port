@@ -112,7 +112,8 @@ pub fn add_files(pack: &[u8]) -> Result<(), String> {
 }
 
 fn is_damaged(error: io::Error) -> String {
-    format!("a pack is damaged: {error}")
+    // Whoever publishes a new version replaces the packs, also for pages that are still open.
+    format!("a pack is damaged or of a newer version ({error}), refresh the page")
 }
 
 /// The maps that can be downloaded.

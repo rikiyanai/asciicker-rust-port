@@ -18,6 +18,17 @@ one. Only servers in C++ do not tell. Choose the map with `server --map FILE`.
 Browser extensions that use single keys, such as Vimium, leave these to the game, because its canvas
 counts as something to write in. Vimium keeps `Esc` for itself; `\` closes the menu as well.
 
+## On GitHub Pages
+
+<https://rikiworld.com/asciicker-rust-port/> is this page without a server, for playing alone.
+`.github/workflows/pages.yml` builds and publishes it whenever `main` changes. It names the maps
+that are published, always together with the original one: a name such as `big_map.a3d` means the
+maps with this file name in `assets/a3d` and in its folders, and no others. The maps of Y92 that
+`import_y92_maps.py` fetches are not among them; some have statues that are not free for every use.
+
+A page that was opened before a new version cannot load further maps if the format of the packs has
+changed, and asks to refresh it.
+
 ## Host it
 
 The server of the game can do it alone (`--web`), but only without encryption. For `https` put it
