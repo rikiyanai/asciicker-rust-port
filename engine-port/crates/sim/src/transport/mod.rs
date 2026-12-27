@@ -124,10 +124,19 @@ pub enum Closed {
     Refused(String),
     #[error("The server cannot be reached: {0}")]
     Unreachable(String),
-    #[error("The server ended the connection ({code} {reason})")]
+    #[error("The server ended the connection{}", why(*code, reason))]
     ByServer { code: u16, reason: String },
     #[error("The connection was lost: {0}")]
     Lost(String),
+}
+
+/// What a player is told about a close frame. 1005 stands for one without a code.
+fn why(code: u16, reason: &str) -> String {
+    match (code, reason) {
+        (1005, "") => String::new(),
+        (_, "") => format!(" (code {code})"),
+        (_, reason) => format!(" ({code} {reason})"),
+    }
 }
 
 /// The client's end.
@@ -170,5 +179,27 @@ impl Clock {
             server_enqueue_epoch_us: epoch,
             ..LagAnswer::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Closed;
+
+    #[test]
+    fn tells_why_the_server_ended_the_connection() {
+        let told = |code, reason: &str| {
+            let reason = reason.to_string();
+            Closed::ByServer { code, reason }.to_string()
+        };
+        assert_eq!(told(1005, ""), "The server ended the connection");
+        assert_eq!(
+            told(1001, ""),
+            "The server ended the connection (code 1001)"
+        );
+        assert_eq!(
+            told(1008, "too many messages"),
+            "The server ended the connection (1008 too many messages)"
+        );
     }
 }
