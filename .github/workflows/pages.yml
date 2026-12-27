@@ -2,8 +2,6 @@ name: Pages
 
 # The game in a browser, for playing alone: https://rikiworld.com/asciicker-rust-port/
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
