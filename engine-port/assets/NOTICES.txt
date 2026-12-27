@@ -36,6 +36,23 @@ copy has any such maps, are at the end.
    The noise that moves the water is a port of it.
 
 
+5. ASCII shapes by Alex Harri
+   Copyright (c) 2025 Alex Harri Jónsson
+   MIT License, with the same terms as in asciicker-license.txt.
+   The table of the shapes of letters (src/render/alphabets/default.json) is the file
+   src/components/AsciiScene/alphabets/default.json, unchanged, and src/render/shape_vector.rs
+   chooses letters by their shapes with the method of Alex Harri.
+
+
+6. Mage Core by Baad C0de
+   https://github.com/baad-c0de/mage-core
+   The font with letters of 10 by 16 pixels (assets/fonts/cp437_10x16.png) is its file
+   src/font1.png, unchanged, and the shader that draws the letters (src/output/shader.wgsl) follows
+   its src/shader.wgsl.
+   Its Cargo.toml names the license MIT. On 2026-12-27 the project had no text of the license and no
+   copyright notice that could be repeated here, and did not say who drew the font.
+
+
 GNU Unifont, one of its two licenses:
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
