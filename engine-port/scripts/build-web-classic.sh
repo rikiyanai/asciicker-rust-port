@@ -18,5 +18,5 @@ mv .web-classic/index_bg.wasm .web-classic/index.wasm
 mv .web-classic/joined.js .web-classic/index.js
 ${ASCIICKER:-cargo run --release --} editor-pack --web .web-classic
 cp web/asciicker-license.txt .web-classic/ # Gumix's sprites
-node web/libraries.mjs .web-classic/libraries.txt --features classic-view
+node web/libraries.mjs .web-classic/libraries.txt $target --features classic-view
 du -sh .web-classic

@@ -1,5 +1,6 @@
-// The licenses of the libraries in the game, for those who get its WebAssembly:
-//   node web/libraries.mjs OUT.txt [CARGO_ARGUMENT...]
+// The licenses of the libraries in the game, for those who get the compiled game:
+//   node web/libraries.mjs OUT.txt TARGET [CARGO_TREE_ARGUMENT...]
+// TARGET is one of Rust, or "host" for this computer.
 // The texts are the files that the libraries bring along. If one brings none, OUT.txt says so.
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -28,11 +29,13 @@ export function licenseFiles(folder, below = "") {
  * that are not built.
  */
 export function librariesOf(metadata, tree) {
-  const name = (one) => `${one.name} ${one.version}`;
-  const built = new Set(tree.split(/\r?\n/).map((line) => line.split(" ").slice(0, 2).join(" ").replace(" v", " ")));
-  return metadata.packages
-    .filter((one) => built.has(name(one)) && one.source !== null)
-    .sort((a, b) => (name(a) < name(b) ? -1 : 1));
+  const packages = new Map(metadata.packages.map((one) => [`${one.name} ${one.version}`, one]));
+  const built = tree.split(/\r?\n/).filter(Boolean)
+    .map((line) => line.split(" ").slice(0, 2).join(" ").replace(" v", " "));
+  return [...new Set(built)].sort().flatMap((name) => {
+    if (!packages.has(name)) throw new Error(`cargo metadata does not know ${name}`);
+    return packages.get(name).source === null ? [] : [packages.get(name)];
+  });
 }
 
 /** The text about these packages. Equal texts are there once. */
@@ -73,14 +76,17 @@ ${list.join("")}`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [out, ...more] = process.argv.slice(2);
-  const cargo = (...command) =>
-    execFileSync("cargo", [...command, "--locked", ...more], { encoding: "utf8", maxBuffer: 2 ** 28 });
-  const target = "wasm32-unknown-unknown";
-  const metadata = JSON.parse(cargo("metadata", "--format-version", "1", "--filter-platform", target));
-  const tree = cargo("tree", "--target", target, "--edges", "normal", "--prefix", "none", "--format", "{p}");
+  const [out, wanted, ...more] = process.argv.slice(2);
+  const run = (...command) => execFileSync(command[0], command.slice(1), { encoding: "utf8", maxBuffer: 2 ** 28 });
+  const target = wanted === "host" ? run("rustc", "-vV").match(/^host: (\S+)/m)[1] : wanted;
+  const metadata = JSON.parse(run(
+    "cargo", "metadata", "--locked", "--all-features", "--format-version", "1", "--filter-platform", target,
+  ));
+  const tree = run(
+    "cargo", "tree", "--locked", "--target", target, "--edges", "normal", "--prefix", "none", "--format", "{p}", ...more,
+  );
   const packages = librariesOf(metadata, tree);
-  const rust = execFileSync("rustc", ["--version"], { encoding: "utf8" }).trim();
+  const rust = run("rustc", "--version").trim();
   writeFileSync(out, `${describe(packages)}
 
 ========== The standard library of Rust ==========

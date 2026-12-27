@@ -36,6 +36,7 @@ test("only what is built counts, in the version that is built", () => {
   const packages = [one("game", "0.1.0", null), one("zip", "1.0.0"), one("zip", "2.0.0"), one("a", "1.0.0"), one("other", "1.0.0")];
   const tree = "game v0.1.0 (C:\\game)\nzip v2.0.0\r\na v1.0.0 (proc-macro)\nzip v2.0.0 (*)\n";
   assert.deepEqual(librariesOf({ packages }, tree), [packages[3], packages[2]]);
+  assert.throws(() => librariesOf({ packages }, "zip v3.0.0\n"), /zip 3\.0\.0/);
 });
 
 test("equal texts are there once, and what is missing is said", () => {
