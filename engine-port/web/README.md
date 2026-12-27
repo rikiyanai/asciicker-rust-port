@@ -6,7 +6,8 @@ packs are only downloaded when they are needed. Browsers need WebGL 2.
 
 `notices.txt` names what has terms of its own: `assets/NOTICES.txt`, and for each map in the packs
 the files of `NAME.licenses`, or `NOTICE.txt` and `ATTRIBUTION.md`, beside the map. The page links it
-in *Controls*. Keep it and `asciicker-license.txt` with the page.
+in *Controls*. Keep it, `asciicker-license.txt` and `libraries.txt`, the licenses
+of the Rust libraries (`web/libraries.mjs`, needs node), with the page.
 
 ## Try it
 
@@ -103,4 +104,4 @@ name without sign-ins of anything else.
 `scripts/build-web-classic.sh` builds only the renderer, as `index.js`, `index.wasm` and
 `index.data` in `engine-port/.web-classic`. They have the functions of the C++ files of these
 names (`ClassicLoadMap`, `ClassicRender` and so on), so the folder can take the place of
-`numabe/.web-classic`, with `notices.txt` and the license of the sprites. `web/classic/compare.mjs` compares the pictures of both.
+`numabe/.web-classic`, with `notices.txt`, `libraries.txt` and the license of the sprites. `web/classic/compare.mjs` compares the pictures of both.
