@@ -13,6 +13,9 @@ use crate::render::types::AnsiCell;
 /// The keys 1 to 9 pick up an item.
 const MAX_ITEMS: usize = 9;
 
+/// Stands over blocks that are taken back.
+const PLACED: &str = "PLACED";
+
 const HORIZONTAL: u8 = 196;
 const VERTICAL: u8 = 179;
 /// Corners at the left end, between items and at the right end.
@@ -45,6 +48,20 @@ impl PickupStrip {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// The row above the strip for a text of this width around column `x` that it would hide.
+    pub fn row_beside(&self, x: i32, y: i32, width: i32) -> i32 {
+        let [bottom, top] = self.rows;
+        let left = x - width / 2;
+        match self.edges[..] {
+            [first, .., last]
+                if left <= last && left + width > first && (bottom..=top).contains(&y) =>
+            {
+                top + 1
+            }
+            _ => y,
+        }
     }
 
     /// Tells input where the items are, and the strip with its lines.
@@ -181,6 +198,13 @@ fn draw_strip(
     let pictures: Vec<_> = items.0.iter().map_while(picture).collect();
     *strip = paint(&mut cells, ui.scene_shift, &pictures, ui.pickup_focus);
     strip.mark(&mut areas);
+    let [bottom, top] = strip.rows;
+    for (edges, item) in strip.edges.windows(2).zip(&items.0) {
+        if item.is_placed && top - bottom > 2 {
+            let middle = (edges[0] + edges[1] + 1) / 2;
+            cells.label(middle - PLACED.len() as i32 / 2, top, PLACED, YELLOW, BLACK);
+        }
+    }
     let last = strip.len().checked_sub(1);
     ui.pickup_focus = ui.pickup_focus.min(last);
 }
@@ -188,6 +212,22 @@ fn draw_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_goes_above_the_strip() {
+        let strip = PickupStrip {
+            edges: vec![10, 14, 20],
+            rows: [5, 9],
+        };
+        assert_eq!(strip.row_beside(15, 7, 7), 10);
+        assert_eq!(strip.row_beside(15, 9, 7), 10);
+        assert_eq!(strip.row_beside(15, 10, 7), 10);
+        assert_eq!(strip.row_beside(15, 3, 7), 3);
+        assert_eq!(strip.row_beside(7, 7, 7), 10);
+        assert_eq!(strip.row_beside(6, 7, 7), 7);
+        assert_eq!(strip.row_beside(24, 7, 7), 7);
+        assert_eq!(PickupStrip::default().row_beside(0, 0, 7), 0);
+    }
 
     #[test]
     fn cells_belong_to_the_items_drawn_there() {

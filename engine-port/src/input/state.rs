@@ -93,6 +93,8 @@ pub struct Situation {
     pub target_in_reach: bool,
     /// An item is equipped that can be placed.
     pub placeable: bool,
+    /// Such an item is in the hand or in the inventory.
+    pub carries_block: bool,
     /// Items in reach, the nearest first.
     pub pickups: Vec<Pickup>,
     /// How many of them the pickup strip shows.

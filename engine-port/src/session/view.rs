@@ -20,15 +20,17 @@ use crate::actors::items::{HeldPreview, WorldItem, WorldItems};
 use crate::actors::shots::{Decal, Decals, Shots};
 use crate::actors::{Actor, GameTick, LocalPlayer, Sample, sheets};
 use crate::audio::ActorSound;
-use crate::input::{self, Intent, UiAreas, UiTarget};
+use crate::input::{self, Intent, Situation, UiAreas, UiTarget};
 use crate::maps::CurrentMap;
 use crate::render::camera::GameCamera;
 use crate::render::spherical::Planet;
 use crate::settings::Settings;
+use crate::ui::cells::color;
 use crate::ui::data::{
     ActorKind, ConnectionState, DamageNumber, DamageNumbers, LocalVitals, MapMarker, MapMarkers,
     OwnedItem, OwnedItems, RemoteActor, RemoteActors, Speech, SpeechFeed,
 };
+use crate::ui::pickup::PickupStrip;
 use crate::ui::{UiCells, UiState};
 
 /// Bubbles that hang over one speaker at a time.
@@ -335,13 +337,33 @@ fn place_for_held_block(
     })
 }
 
-/// Tells input where the block in the hand can be tapped to place it.
+/// Tells input, and by a label the player, where the block in the hand can be tapped to place it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn mark_preview(
     preview: Res<HeldPreview>,
     camera: Res<GameCamera>,
-    cells: Res<UiCells>,
+    situation: Res<Situation>,
+    vitals: Res<LocalVitals>,
+    strip: Res<PickupStrip>,
+    ui: Res<UiState>,
+    mut cells: ResMut<UiCells>,
     mut areas: ResMut<UiAreas>,
 ) {
+    if !situation.placeable || ui.show_inventory || ui.is_talking {
+        return;
+    }
+    let (pos, text) = match &preview.0 {
+        Some(block) => (block.pos, "P:PLACE"),
+        None => (vitals.pos, "NO ROOM FOR BLOCK"),
+    };
+    if let Some([x, y]) = camera.project_to_cell(pos) {
+        let width = text.len() as i32;
+        let (left, y) = (x - width / 2, strip.row_beside(x, y, width));
+        cells.label(left, y, text, color::YELLOW, color::BLACK);
+        if preview.0.is_some() {
+            areas.add(UiTarget::HeldPreview, left, y, width, 2);
+        }
+    }
     if let Some([first, last]) = preview.tap_area(&camera, [cells.width(), cells.height()]) {
         let [width, height] = [0, 1].map(|i| last[i] - first[i] + 1);
         areas.add(UiTarget::HeldPreview, first[0], first[1], width, height);

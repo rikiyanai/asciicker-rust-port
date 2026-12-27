@@ -290,6 +290,9 @@ impl Server {
         };
         let pos = player.body.pos();
         let tick = self.tick;
+        let mut standing = self.blocks.iter().flatten();
+        let is_at_block = !self.surroundings.has_faults_of_cpp()
+            && standing.any(|block| block.item_id == id && blocks::is_in_reach(block, pos));
         let is_near = |item: &WorldItem| {
             let is_regrabbed = item
                 .dropped
@@ -298,7 +301,7 @@ impl Server {
             item.id == id
                 && !is_regrabbed
                 && place.is_some_and(|place| {
-                    distance_squared(place, pos) <= PICKUP_RADIUS * PICKUP_RADIUS
+                    is_at_block || distance_squared(place, pos) <= PICKUP_RADIUS * PICKUP_RADIUS
                 })
         };
         let Some(index) = self.items.iter().position(is_near) else {

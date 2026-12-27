@@ -303,6 +303,31 @@ fn a_block_is_placed_where_the_player_looks() {
     assert!((y - START[1]).abs() <= half, "beside the player: {y}");
 }
 
+/// Wherever one looks when placing a block, it can be taken back from there.
+#[test]
+fn a_block_that_was_just_placed_can_be_taken_back() {
+    for facing in (0..360).step_by(15) {
+        let (mut server, mut client, _) = start_with_items(&[420], facing as f32);
+        client.act(item_action::USE, 1);
+        client.act(item_action::PLACE, 1);
+        server.tick();
+        let changes = client.item_changes();
+        assert!(
+            changes.iter().any(|c| c.kind == item_change::PLACE),
+            "{facing}"
+        );
+        // For a while nobody takes back what they let go of.
+        (0..super::items::REGRAB_TICKS + 1).for_each(|_| server.tick());
+        client.act(item_action::PICKUP, 1);
+        server.tick();
+        let changes = client.item_changes();
+        assert!(
+            changes.iter().any(|c| c.kind == item_change::PICKUP),
+            "{facing}"
+        );
+    }
+}
+
 /// A server with a player at `START` who has these items, numbered from 1, and a watcher.
 fn start_with_items(definitions: &[u16], facing: f32) -> (Server, Client, Client) {
     let item = |(id, &definition): (usize, &u16)| MapItem {

@@ -82,7 +82,8 @@ impl Plugin for SessionPlugin {
             .add_systems(
                 PostUpdate,
                 view::mark_preview
-                    .after(UiSet::Begin)
+                    .after(UiSet::PickupStrip)
+                    .before(UiSet::InventoryList)
                     .run_if(in_state(GameState::Playing)),
             );
     }
@@ -104,6 +105,8 @@ struct Running {
     lift: f32,
     /// Whether the server is known to follow that.
     may_lift: bool,
+    /// Which block goes into the hand next.
+    hand: control::Hand,
     /// Blood was painted on the terrain.
     is_stained: bool,
     /// When the player last wanted to jump, since the start of the program.
@@ -186,6 +189,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
                 surroundings,
                 news: Vec::new(),
                 lift: 0.0,
+                hand: control::Hand::default(),
                 is_stained: false,
                 jumped: None,
             });

@@ -83,6 +83,8 @@ pub struct PickupItems(pub Vec<PickupItem>);
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickupItem {
     pub id: u16,
+    /// A block that stands. Its picture is the same as that of one from a pile.
+    pub is_placed: bool,
     /// Name of the picture in the `SpriteRegistry`.
     pub sprite: String,
 }

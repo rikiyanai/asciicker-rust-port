@@ -672,8 +672,9 @@ fn a_block_is_placed_and_carries_the_player() {
     );
     player.begin();
     player.walk_to([0.0, 10.0], 5.0);
-    hold_the_block(&mut player, (KeyCode::KeyU, "u"));
+    take_the_block(&mut player);
     let place = player.get::<HeldPreview>().0.expect("a preview").pos;
+    assert!(player.sees_text("P:PLACE"));
     player.tap(KeyCode::KeyP, "p");
     player.wait("see the block", 2, |player| {
         player
@@ -716,23 +717,108 @@ fn draw_blocks(player: &mut Player) {
     }
 }
 
-/// Takes the block nearby in hand. Both `U` and `P` do that.
-fn hold_the_block(player: &mut Player, (key, text): (KeyCode, &str)) {
+/// Takes the block nearby, which goes into the hand.
+fn take_the_block(player: &mut Player) {
     draw_blocks(player);
     player.play(30);
     assert!(!player.owns("yy", false), "nobody asked for it");
     player.tap(KeyCode::Digit1, "1");
-    player.wait("take the block", 2, |player| player.owns("yy", false));
-    assert!(player.get::<HeldPreview>().0.is_none());
-
-    let mut owned = player.get::<OwnedItems>().0.iter();
-    let row = owned.position(|item| item.label.contains("yy")).unwrap();
-    player.tap(KeyCode::KeyI, "i");
-    (0..row).for_each(|_| player.tap(KeyCode::ArrowDown, ""));
-    player.tap(key, text);
-    player.tap(KeyCode::KeyI, "i");
+    player.wait("hold the block", 2, |player| player.owns("yy", true));
     player.play(5);
-    assert!(player.owns("yy", true));
+}
+
+/// `U` puts the block away and takes it in hand again, in the inventory.
+#[test]
+fn a_block_is_put_away_and_placed_from_the_inventory() {
+    let map = meadow(vec![item(BLOCK, 0.0, 10.0)], Vec::new());
+    let mut player = Player::new(Session::Single, map);
+    player.begin();
+    player.walk_to([0.0, 10.0], 5.0);
+    take_the_block(&mut player);
+    player.tap(KeyCode::KeyI, "i");
+    player.tap(KeyCode::KeyU, "u");
+    player.wait("put it away", 2, |player| player.owns("yy", false));
+    player.play(40);
+    assert!(player.owns("yy", false), "it stays there");
+    assert!(player.get::<HeldPreview>().0.is_none());
+    assert!(!player.sees_text("PLACE"));
+
+    player.tap(KeyCode::KeyP, "p");
+    player.wait("hold it", 2, |player| player.owns("yy", true));
+    player.tap(KeyCode::KeyP, "p");
+    player.wait("place it", 2, |player| {
+        player.get::<WorldItems>().0.len() == 1
+    });
+    assert!(player.get::<WorldItems>().0[0].is_placed);
+}
+
+/// Like a visitor who has never seen the inventory: only `1` and `P`, or only fingers.
+#[test]
+fn a_pile_is_built_up_without_the_inventory() {
+    let pile = || meadow((0..3).map(|_| item(BLOCK, 0.0, 10.0)).collect(), Vec::new());
+    let placed = |player: &Player| {
+        let items = &player.get::<WorldItems>().0;
+        items.iter().filter(|item| item.is_placed).count()
+    };
+    for has_fingers in [false, true] {
+        let mut player = Player::new(Session::Single, pile());
+        player.0.insert_resource(Screen {
+            size: [812, 652],
+            cells: [100, 80],
+            font: [8, 8],
+            origin: [6, 6],
+        });
+        draw_blocks(&mut player);
+        player.begin();
+        player.walk_to([0.0, 10.0], 5.0);
+        let strip = |player: &Player, slot| player.cell_of(UiTarget::PickupSlot(slot));
+        for count in 1..=3 {
+            assert!(
+                strip(&player, 0).is_some() && strip(&player, 1).is_none(),
+                "one for the pile"
+            );
+            if has_fingers {
+                player.tap_cell(strip(&player, 0).unwrap());
+            } else {
+                player.tap(KeyCode::Digit1, "1");
+            }
+            player.wait("take one", 2, |player| {
+                player.get::<OwnedItems>().0.len() == count
+            });
+            player.play(5);
+        }
+        assert!(strip(&player, 0).is_none());
+        let is_held = |player: &Player| {
+            let items = &player.get::<OwnedItems>().0;
+            items.iter().filter(|item| item.is_equipped).count() == 1
+        };
+        for count in 1..=3 {
+            player.wait("hold one", 2, |player| is_held(player));
+            player.wait("a place", 2, |player| {
+                player.get::<HeldPreview>().0.is_some()
+            });
+            player.play(1);
+            if has_fingers {
+                player.tap_cell(
+                    player
+                        .cell_of(UiTarget::HeldPreview)
+                        .expect("a place to tap"),
+                );
+            } else {
+                player.tap(KeyCode::KeyP, "p");
+            }
+            player.wait("place it", 2, |player| placed(player) == count);
+        }
+        player.play(30);
+        assert!(player.get::<OwnedItems>().0.is_empty());
+
+        // And back, from the same place: a block that is taken goes into the hand again.
+        let cell = strip(&player, 0).expect("the nearest one");
+        assert!(player.sees_text("PLACED"));
+        player.tap_cell(cell);
+        player.wait("take it back", 2, |player| placed(player) == 2);
+        player.wait("hold it", 2, |player| player.owns("yy", true));
+    }
 }
 
 /// A player with a phone, who has just walked to a block and sees it in the strip. The thumb is
@@ -770,7 +856,7 @@ fn one_finger_walks_while_another_one_takes_a_block() {
     player.tap_cell(player.cell_of(UiTarget::PickupSlot(0)).unwrap());
     player.wait("take the block", 2, |player| {
         assert!((player.pos()[2] - GROUND).abs() < 1.0, "it does not jump");
-        player.owns("yy", false)
+        player.owns("yy", true)
     });
     player.play(15);
     assert!(player.pos()[1] > from[1] + 5.0, "it walks on");
@@ -789,16 +875,20 @@ fn fingers_open_the_bag_and_use_what_is_in_it() {
     let mut player = player_with_fingers();
     player.touch(THUMB, TouchPhase::Ended, [500, 350]);
     player.tap_cell(player.cell_of(UiTarget::PickupSlot(0)).unwrap());
-    player.wait("take the block", 2, |player| player.owns("yy", false));
+    player.wait("take the block", 2, |player| player.owns("yy", true));
 
     player.tap_cell(CORNER);
     assert!(player.get::<UiState>().inventory);
     player.play(2);
-    let mut owned = player.get::<OwnedItems>().0.iter();
-    let row = owned.position(|item| item.label.contains("yy")).unwrap();
-    let cell = player.cell_of(UiTarget::InventoryRow(row));
-    player.tap_cell(cell.expect("the block in the bag"));
-    player.wait("take it in hand", 2, |player| player.owns("yy", true));
+    for is_held in [false, true] {
+        let mut owned = player.get::<OwnedItems>().0.iter();
+        let row = owned.position(|item| item.label.contains("yy")).unwrap();
+        let cell = player.cell_of(UiTarget::InventoryRow(row));
+        player.tap_cell(cell.expect("the block in the bag"));
+        player.wait("put it away, take it", 2, |player| {
+            player.owns("yy", is_held)
+        });
+    }
 
     player.tap_cell(CORNER);
     assert!(!player.get::<UiState>().inventory);
@@ -831,7 +921,7 @@ fn steps_rise_ahead_of_the_player_and_break_unless_that_is_off() {
     let mut player = Player::new(Session::Single, map);
     player.begin();
     player.walk_to([0.0, 10.0], 5.0);
-    hold_the_block(&mut player, (KeyCode::KeyP, "p"));
+    take_the_block(&mut player);
     player.face([100.0, player.pos()[1]]);
     player.hold(KeyCode::KeyW);
     player.play(3);
@@ -896,7 +986,7 @@ fn steps_rise_ahead_of_the_player_and_break_unless_that_is_off() {
     // They lie at the feet, to be placed again.
     let lies = player.get::<WorldItems>().0[0].pos;
     assert!(player.distance([lies[0], lies[1]]) < 1.0);
-    hold_the_block(&mut player, (KeyCode::KeyP, "p"));
+    take_the_block(&mut player);
     assert!(player.get::<HeldPreview>().0.is_some());
 }
 
@@ -914,7 +1004,7 @@ fn blocks_can_be_placed_on_the_dead() {
     });
     let (mut player, body) = won.expect("the player wins");
     player.walk_to([0.0, 6.0], 1.0);
-    hold_the_block(&mut player, (KeyCode::KeyU, "u"));
+    take_the_block(&mut player);
     // The companion may stand on one side.
     let is_over_the_body = [[0.0, -12.0], [12.0, 0.0], [0.0, 12.0], [-12.0, 0.0]].map(|[x, y]| {
         player.walk_to([body[0] + x, body[1] + y], 2.0);

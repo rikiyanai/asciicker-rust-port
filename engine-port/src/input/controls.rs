@@ -352,6 +352,8 @@ impl Input<'_> {
             b'u' if self.ui.inventory => self.actions.push(Action::UseFocused),
             b'p' if self.situation.placeable => self.actions.push(Action::PlaceHeld),
             b'p' if self.ui.inventory => self.actions.push(Action::PlaceFocused),
+            // Takes the block in hand first.
+            b'p' if self.situation.carries_block => self.actions.push(Action::PlaceHeld),
             b'k' => self.actions.push(Action::NextSkin),
             digit @ b'1'..=b'9' => self.pick_up((digit - b'1') as usize),
             _ => {}

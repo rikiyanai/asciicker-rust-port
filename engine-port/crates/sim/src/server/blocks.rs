@@ -7,6 +7,9 @@ use crate::protocol::{ItemChange, item_state};
 
 /// Space between the player and the block.
 const GAP: f32 = 0.5;
+/// How far from its side a standing block can be taken back: a little more than the place where a
+/// rider has put it.
+const REACH: f32 = 4.0;
 /// Raw height that players and NPCs need.
 const BODY_HEIGHT: f32 = 2.0 * HEIGHT_SCALE;
 
@@ -29,6 +32,16 @@ pub fn told(change: &ItemChange) -> Option<Block> {
     let turn = (change.state_flags & item_state::TURN) / turn_flags(1);
     (change.state_flags & PLACED == PLACED)
         .then(|| placed(kind, change.item_id, change.pos, turn as u8))
+}
+
+/// Whether a player can take this standing block back. C++ measures to its center, as for things
+/// that lie around, which is out of reach for who stands at a corner of the block or has just
+/// placed it.
+pub fn is_in_reach(block: &Block, player: [f32; 3]) -> bool {
+    block.boxes().any(|[low, high]| {
+        let gap = [0, 1].map(|i| (low[i] - player[i]).max(player[i] - high[i]).max(0.0));
+        gap[0].hypot(gap[1]) <= REACH
+    })
 }
 
 pub(super) fn turn_flags(turn: u8) -> u16 {

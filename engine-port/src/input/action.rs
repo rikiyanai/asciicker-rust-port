@@ -16,7 +16,7 @@ pub enum Action {
     UseFocused,
     DropFocused,
     PlaceFocused,
-    /// Place the item that is held.
+    /// Place the block that is held, or hold one if there is none in the hand.
     PlaceHeld,
     /// Raise or lower where the held item is placed by one height step.
     PlacementHeight(i32),
