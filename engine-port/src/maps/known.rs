@@ -1,5 +1,6 @@
 //! The maps that come with the game.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use asciicker_sim::map_data::{EnemyGenerator, MapItem};
@@ -22,6 +23,8 @@ pub(super) struct KnownMap {
     pub start: Option<[f32; 2]>,
     /// Definition and place on the ground of items that are missing in the map.
     items: &'static [(u16, [f32; 2])],
+    /// `[west, east, south, north]` of ground near the start that players do not get to on foot.
+    pub walled_off: &'static [[f32; 4]],
 }
 
 impl KnownMap {
@@ -44,6 +47,7 @@ const fn known(file: &'static str, title: &'static str) -> KnownMap {
         title,
         start: None,
         items: &[],
+        walled_off: &[],
     }
 }
 
@@ -86,19 +90,34 @@ const KNOWN_MAPS: &[KnownMap] = &[
     known("fl4131_kana_math_demo.a3d", "KANA DEMO"),
     known("big_map.a3d", "BIG MAP"),
     known("game_map_y8_s3_local.a3d", "SPHERE"),
-    known("numabe_town/output.a3d", "NUMABE TOWN"),
+    KnownMap {
+        // The yards south of the start.
+        walled_off: &[[1667.0, 1907.0, 1439.0, 1549.0]],
+        ..known("numabe_town/output.a3d", "NUMABE TOWN")
+    },
     known("sculpture_garden.a3d", "SCULPTURE GARDEN"),
     known("statue_garden.a3d", "STATUE GARDEN"),
 ];
 
 /// Half of the width that a pile covers.
 const FOOTPRINT: i32 = 4;
-/// How far the piles are from other things on the map, so that nobody picks up the wrong one.
-const FROM_ITEMS: f32 = PICKUP_RADIUS + 4.0;
+/// How far the piles are from each other and from other things on the map. The first is so far that
+/// they neither crowd a view nor what players walk to. The others are for maps without the room;
+/// even then nobody picks up the wrong thing.
+const DISTANCES: [(f32, f32); 4] = [
+    (28.0, 24.0),
+    (28.0, 16.0),
+    (28.0, PICKUP_RADIUS + 4.0),
+    (14.0, PICKUP_RADIUS + 4.0),
+];
+/// How far they are from where players appear, so that they do not crowd the first view.
+const FROM_START: f32 = 28.0;
+/// How much the ground below a pile may rise, in raw heights, and how far it may be from its middle,
+/// so that no pile lies half in a slope.
+const EVEN: f32 = 40.0;
+const FROM_MIDDLE: f32 = 28.0;
 /// How far the piles are from where enemies appear.
 const FROM_ENEMIES: f32 = 20.0;
-/// How much the ground below a pile may rise, in raw heights: a step.
-const EVEN: f32 = 24.0;
 /// How much room is above the piles, in raw heights: for the tallest structure and somebody on it.
 pub(super) const ROOM_ABOVE: f32 = 240.0;
 
@@ -109,10 +128,11 @@ pub(super) struct Surroundings<'a> {
     pub terrain: &'a RuntimeTerrain,
     pub items: &'a [MapItem],
     pub generators: &'a [EnemyGenerator],
+    pub walled_off: &'a [[f32; 4]],
 }
 
-/// Blocks to build with: a pile of each kind, on open and level ground around the start, away from
-/// everything else. The start may be on a roof; then they lie below.
+/// Blocks to build with: a pile of each kind on open and level ground around the start, away from
+/// each other and from everything else. The start may be on a roof; then they lie below.
 /// `highest` says how high the ground or a mesh is that is less than [`ROOM_ABOVE`] over it.
 pub(super) fn blocks_around(
     kinds: impl Iterator<Item = u16>,
@@ -120,38 +140,25 @@ pub(super) fn blocks_around(
     highest: impl Fn([f32; 2]) -> Option<f32>,
 ) -> Vec<MapItem> {
     const SPACING: i32 = 2;
-    /// From where players appear and between the piles, so that none hides the others.
-    const LEAST_DISTANCE: f32 = 14.0;
     /// How many spaces from the start and how much higher or lower, in raw heights. The first is
     /// enough for most maps, the others are for narrow and hilly ones.
-    const REACHES: [(i32, f32); 3] = [(30, 32.0), (30, 80.0), (40, 80.0)];
+    const REACHES: [(i32, f32); 5] = [(30, 32.0), (30, 80.0), (40, 80.0), (50, 80.0), (60, 80.0)];
     let start = map.start;
-    let offsets = REACHES.into_iter().flat_map(|(spaces, level)| {
-        let along = || -spaces..=spaces;
-        let square = along().flat_map(|y| along().map(move |x| [x, y]));
-        let distance = |[x, y]: &[i32; 2]| x * x + y * y;
-        let mut circle: Vec<_> = square.filter(|at| distance(at) < spaces * spaces).collect();
-        circle.sort_by_key(distance);
-        circle.into_iter().map(move |offset| (offset, level))
-    });
+    let kinds: Vec<u16> = kinds.collect();
     let ground = |[x, y]: [f32; 2]| {
         let height = map.terrain.interpolate_height(x as f64, y as f64)?;
         Some(height as f32 * HEIGHT_SCALE as f32)
     };
-    let level = ground([start[0], start[1]]).unwrap_or(start[2]);
-    let items = map.items.iter().map(|item| (item.pos, FROM_ITEMS));
-    let enemies = map.generators.iter().map(|g| (g.pos, FROM_ENEMIES));
-    let mut taken: Vec<([f32; 3], f32)> = items.chain(enemies).collect();
-    taken.push((start, LEAST_DISTANCE));
-    let mut places = offsets.filter_map(|(offset, most)| {
-        let [dx, dy] = offset.map(|v| (v * SPACING) as f32);
-        let at = [start[0] + dx, start[1] + dy];
-        let is_apart =
-            |([x, y, _], distance): &([f32; 3], f32)| (at[0] - x).hypot(at[1] - y) >= *distance;
-        let middle = ground(at)?;
-        if (middle - level).abs() >= most || !taken.iter().all(is_apart) {
+    // The height of a place where a pile can lie.
+    let look = |at: [f32; 2]| {
+        let [x, y] = at;
+        let is_inside = |&[west, east, south, north]: &[f32; 4]| {
+            (west..=east).contains(&x) && (south..=north).contains(&y)
+        };
+        if map.walled_off.iter().any(is_inside) {
             return None;
         }
+        let middle = ground(at)?;
         let across = || -FOOTPRINT..=FOOTPRINT;
         let points =
             across().flat_map(|y| across().map(move |x| [at[0] + x as f32, at[1] + y as f32]));
@@ -160,20 +167,60 @@ pub(super) fn blocks_around(
             let height = ground(point)?;
             heights = [heights[0].min(height), heights[1].max(height)];
         }
-        let is_even = heights[1] - heights[0] <= EVEN && heights[0] > map.water;
+        let is_level = heights.iter().all(|h| (h - middle).abs() <= FROM_MIDDLE);
+        let is_even = heights[1] - heights[0] <= EVEN && is_level && heights[0] > map.water;
         let is_open = |point| Some((highest(point)? - ground(point)?).abs() < 4.0);
-        if !is_even || !points.clone().all(|point| is_open(point) == Some(true)) {
-            return None;
+        let is_free = is_even && points.clone().all(|point| is_open(point) == Some(true));
+        is_free.then_some(middle)
+    };
+    let mut looked_at = HashMap::new();
+    let level = ground([start[0], start[1]]).unwrap_or(start[2]);
+    let mut lay_out = |(between, from_items): (f32, f32), (spaces, most): (i32, f32)| {
+        let along = || -spaces..=spaces;
+        let square = along().flat_map(|y| along().map(move |x| [x, y]));
+        let distance = |[x, y]: &[i32; 2]| x * x + y * y;
+        let mut circle: Vec<_> = square.filter(|at| distance(at) < spaces * spaces).collect();
+        circle.sort_by_key(distance);
+        let items = map.items.iter().map(|item| (item.pos, from_items));
+        let enemies = map.generators.iter().map(|g| (g.pos, FROM_ENEMIES));
+        let mut taken: Vec<([f32; 3], f32)> = items.chain(enemies).collect();
+        taken.push((start, FROM_START));
+        let mut places = Vec::new();
+        for offset in circle {
+            if places.len() == kinds.len() {
+                break;
+            }
+            let at: [f32; 2] = std::array::from_fn(|i| start[i] + (offset[i] * SPACING) as f32);
+            let is_apart =
+                |([x, y, _], distance): &([f32; 3], f32)| (at[0] - x).hypot(at[1] - y) >= *distance;
+            if !taken.iter().all(is_apart) {
+                continue;
+            }
+            let height = *looked_at.entry(offset).or_insert_with(|| look(at));
+            if let Some(height) = height.filter(|height| (height - level).abs() < most) {
+                let pos = [at[0], at[1], height];
+                taken.push((pos, between));
+                places.push(pos);
+            }
         }
-        let pos = [at[0], at[1], middle];
-        taken.push((pos, LEAST_DISTANCE));
-        Some(pos)
-    });
-    let mut blocks = Vec::new();
-    for definition in kinds {
-        let Some(pos) = places.next() else {
+        places
+    };
+    let layouts = DISTANCES
+        .into_iter()
+        .flat_map(|distances| REACHES.map(|reach| (distances, reach)));
+    // The first with room for all of them, or else the one with the most.
+    let mut places = Vec::new();
+    for (distances, reach) in layouts {
+        let found = lay_out(distances, reach);
+        if found.len() > places.len() {
+            places = found;
+        }
+        if places.len() == kinds.len() {
             break;
-        };
+        }
+    }
+    let mut blocks = Vec::new();
+    for (definition, pos) in kinds.into_iter().zip(places) {
         blocks.extend(std::iter::repeat_n(
             MapItem {
                 definition,

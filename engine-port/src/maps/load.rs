@@ -208,6 +208,7 @@ pub fn load_without_shadows(
             terrain: &terrain,
             items: &items,
             generators: &generators,
+            walled_off: known.walled_off,
         };
         let blocks = known::blocks_around(kinds, &around, |at| highest(at, known::ROOM_ABOVE));
         items.extend(blocks);
@@ -430,6 +431,9 @@ mod tests {
     use super::*;
     use crate::asset_loader::a3d_terrain::TerrainPatch as A3dPatch;
     use crate::world::instance::RuntimeInstance;
+    use asciicker_sim::movement::{MoveInput, MoveState, StepWorld, step};
+    use asciicker_sim::server::PICKUP_RADIUS;
+    use std::collections::BTreeMap;
 
     fn load(map: Option<&str>, start: StartOptions) -> LoadedMap {
         load_choice(MapChoice {
@@ -545,7 +549,7 @@ mod tests {
                         let items = loaded.map.data.items.iter();
                         let is_near = |item: &&MapItem| {
                             let [dx, dy] = [0, 1].map(|i| item.pos[i] - start[i]);
-                            item.definition == id && dx.hypot(dy) < 80.0
+                            item.definition == id && dx.hypot(dy) < 120.0
                         };
                         items.filter(is_near).count()
                     };
@@ -567,7 +571,8 @@ mod tests {
     }
 
     /// Piles are where nobody picks up something else by mistake, is attacked, or finds them half
-    /// in a slope, in the water, in a wall or below a roof.
+    /// in a slope, in the water, in a wall or below a roof. They do not crowd the first view, and
+    /// players get to all of them from the start.
     fn keep_away(title: &str, loaded: &LoadedMap) {
         let LoadedMap {
             terrain,
@@ -580,16 +585,35 @@ mod tests {
             catalog::item(item.definition).is_some_and(|item| item.block.is_some())
         };
         let surroundings = MapSurroundings::new(terrain, world, meshes);
+        let walker = Walker {
+            map: &surroundings,
+            water: map.water,
+        };
         let mut piles: Vec<&MapItem> = map.data.items.iter().filter(is_block).collect();
         piles.dedup();
+        std::thread::scope(|scope| {
+            for pile in &piles {
+                let walker = &walker;
+                scope.spawn(move || {
+                    let nearest = walker.nearest_to(map.start.pos, pile.pos);
+                    let what = format!("{title}, {} at {:?}", pile.definition, pile.pos);
+                    assert!(nearest < PICKUP_RADIUS, "{what}: players get to {nearest}");
+                });
+            }
+        });
+        // The original map has room enough to keep all piles away from what else lies there.
+        let from_items = if title == "ORIGINAL MAP" { 24.0 } else { 10.0 };
         for pile in piles {
             let distance = |[x, y, _]: [f32; 3]| (pile.pos[0] - x).hypot(pile.pos[1] - y);
             let what = format!("{title}, {} at {:?}", pile.definition, pile.pos);
+            let from_start = distance(map.start.pos);
+            assert!(from_start >= 28.0, "{what}: {from_start} from the start");
             for other in map.data.items.iter() {
                 let is_same = other.definition == pile.definition;
+                let least = if is_block(&other) { 28.0 } else { from_items };
                 let distance = distance(other.pos);
                 assert!(
-                    is_same || distance >= 10.0,
+                    is_same || distance >= least,
                     "{what}: {distance} from {other:?}"
                 );
             }
@@ -630,6 +654,83 @@ mod tests {
         }
         heights.sort_by(f32::total_cmp);
         heights
+    }
+
+    /// Somebody who walks and jumps with dry feet, as in the game.
+    struct Walker<'a> {
+        map: &'a MapSurroundings,
+        water: f32,
+    }
+
+    impl Walker<'_> {
+        fn walk(&self, from: &MoveState, angle: f32, steps: u64, jump: bool) -> MoveState {
+            let mut state = from.clone();
+            for i in 1..=steps {
+                let input = MoveInput {
+                    force: [angle.cos(), angle.sin(), 0.0],
+                    jump: jump && i == 1,
+                    ..MoveInput::default()
+                };
+                let around = StepWorld {
+                    map: self.map,
+                    blocks: &[],
+                    sphere: None,
+                    water: self.water,
+                    time_us: i * 15_000,
+                };
+                state = step(&state, &input, Mount::None, &around).0;
+            }
+            state
+        }
+
+        /// How near they get. Of all ways that were begun, the one that has come nearest goes on
+        /// first.
+        fn nearest_to(&self, start: [f32; 3], goal: [f32; 3]) -> f32 {
+            let distance = |state: &MoveState| {
+                let [x, y, z] = [0, 1, 2].map(|i| state.pos[i] - goal[i]);
+                x.hypot(y).max(z.abs() / 24.0)
+            };
+            let start = MoveState::standing(start);
+            let mut best = distance(&start);
+            let mut seen = HashSet::new();
+            let mut open: BTreeMap<i32, Vec<MoveState>> = BTreeMap::from([(0, vec![start])]);
+            while let Some(mut nearest) = open.first_entry() {
+                let Some(from) = nearest.get_mut().pop() else {
+                    nearest.remove();
+                    continue;
+                };
+                best = best.min(distance(&from));
+                if best < PICKUP_RADIUS - 1.0 || seen.len() > 20_000 {
+                    break;
+                }
+                for way in 0..8u8 {
+                    let angle = f32::from(way) * std::f32::consts::FRAC_PI_4;
+                    // They only jump where they do not get on otherwise.
+                    for jump in [false, true] {
+                        let mut end = self.walk(&from, angle, 12, jump);
+                        for _ in 0..100 {
+                            if end.is_grounded() {
+                                break;
+                            }
+                            end = self.walk(&end, angle, 1, false);
+                        }
+                        let [x, y, z] = end.pos;
+                        let place = [x / 2.0, y / 2.0, z / 24.0].map(|v| v.floor() as i32);
+                        let is_dry = end.is_grounded() && z > self.water - 1.0;
+                        if is_dry && seen.insert(place) {
+                            let distance = (distance(&end) * 2.0) as i32;
+                            open.entry(distance).or_default().push(end);
+                            break;
+                        }
+                        let [dx, dy] = [0, 1].map(|i| end.pos[i] - from.pos[i]);
+                        if dx.hypot(dy) > 2.0 {
+                            break;
+                        }
+                    }
+                }
+            }
+            best
+        }
     }
 
     #[test]
