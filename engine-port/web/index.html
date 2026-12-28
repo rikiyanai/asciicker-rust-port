@@ -14,21 +14,26 @@
 <div id="login" class="overlay">
   <form id="card">
     <h1>ASCIICKER</h1>
+    <h2 id="choose">CHOOSE A MAP</h2>
     <p id="error" class="box" role="alert" hidden></p>
     <p id="status" class="box" role="status" hidden></p>
-    <label for="player">Enter your name:</label>
-    <input id="player" maxlength="30" placeholder="player" autocomplete="off" spellcheck="false">
-    <label for="server">Server (optional):</label>
-    <input id="server" maxlength="100" placeholder="auto-detect" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <label for="skin">Skin:</label>
-    <select id="skin">
-      __SKINS__
-    </select>
-    <button id="play" disabled>LOADING</button>
+    <div id="list" role="radiogroup" aria-labelledby="choose">
+      <p id="wait">Looking for the maps</p>
+    </div>
+    <div id="who">
+      <label>Your name:
+        <input id="player" maxlength="30" placeholder="player" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Skin:
+        <select id="skin">
+          __SKINS__
+        </select>
+      </label>
+    </div>
+    <button id="play" disabled>CHOOSE A MAP</button>
     <p id="links">
-      <button type="button" id="alone" disabled>Play alone</button>
+      <button type="button" id="dismiss" hidden>Back to the game</button>
       <button type="button" id="show-help">? Controls</button>
-      <button type="button" id="dismiss" hidden>Main menu</button>
     </p>
   </form>
 </div>
@@ -64,14 +69,14 @@
           <dt>U, 0</dt><dd>use, drop item in the inventory</dd>
           <dt>Tab</dt><dd>talk, send</dd>
           <dt>M</dt><dd>minimap</dd>
-          <dt>\, Esc</dt><dd>menu, close</dd>
+          <dt>\, Esc</dt><dd>menu, with CHANGE MAP; close</dd>
         </dl>
         <h3>Touch and gamepad</h3>
         <dl>
           <dt>Drag</dt><dd>walk</dd>
           <dt>Second finger</dt><dd>jump</dd>
           <dt>Left, right edge</dt><dd>turn</dd>
-          <dt>Upper corners</dt><dd>inventory, menu</dd>
+          <dt>Upper corners</dt><dd>inventory; menu, with CHANGE MAP</dd>
           <dt>An item</dt><dd>take, use</dd>
           <dt>P:PLACE</dt><dd>place the block ahead</dd>
           <dt>Gamepad</dt><dd>set it up in the menu under CONTROLS</dd>

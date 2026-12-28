@@ -14,11 +14,17 @@ of the Rust libraries (`web/libraries.mjs`, needs node), with the page.
     cargo run --release -- server --bind 127.0.0.1 --port 8765 --web .web
 
 and open <http://127.0.0.1:8765/>. The server hands out the page and the game connects to it.
-Without a server, *Play alone* runs the whole game in the page.
 
-The address of the page can say what to play: `?player=NAME&server=HOST:PORT&map=NAME.a3d&skin=witch`.
-`map` is for playing alone: a server tells which map it plays, and everybody who joins gets that
-one. Only servers in C++ do not tell. Choose the map with `server --map FILE`.
+The page begins with the maps. Nothing is chosen, and no map is downloaded before somebody has
+chosen one and pressed *PLAY*. The maps of the list are played alone, in the page. A server decides
+about its map (`server --map FILE`), so the page shows servers apart from them and says which map is
+played there. If that has changed when somebody wants to join, it says so and waits for *PLAY* again.
+Only servers in C++ do not tell their map. In the game, *CHANGE MAP* in the menu leads back to the
+maps, and *Back to the game* from there.
+
+The address of the page can choose: `?player=NAME&server=HOST:PORT&map=NAME.a3d&skin=witch`. `map` is
+for playing alone, or for a server that does not tell its map; `numabe/NAME.a3d` tells maps of the
+same name apart. Such an address still waits for *PLAY*.
 
 Browser extensions that use single keys, such as Vimium, leave these to the game, because its canvas
 counts as something to write in. Vimium keeps `Esc` for itself; `\` closes the menu as well.

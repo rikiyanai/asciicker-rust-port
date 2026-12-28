@@ -40,6 +40,10 @@ extern "C" {
     #[wasm_bindgen(method, js_name = onState)]
     fn on_state(this: &Page, state: &str, notice: &str);
 
+    /// Shows the maps to choose from. The game goes on until another one is chosen.
+    #[wasm_bindgen(method, js_name = chooseMap)]
+    fn choose_map(this: &Page);
+
     /// Lets the player have a file.
     #[wasm_bindgen(method)]
     fn save(this: &Page, name: &str, content: &[u8]);
@@ -99,6 +103,10 @@ fn report(state: Res<State<GameState>>, notice: Res<MenuNotice>) {
             page.on_state(state, &notice.0);
         }
     });
+}
+
+pub fn choose_map() {
+    PAGE.with_borrow(|page| page.iter().for_each(Page::choose_map));
 }
 
 pub fn save(name: &str, content: &[u8]) {

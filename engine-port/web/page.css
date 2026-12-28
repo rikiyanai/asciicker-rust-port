@@ -21,21 +21,64 @@ html, body {
 .overlay > * { margin: auto; }
 
 #card, #help-card {
+  min-width: 0;
   background: rgba(22, 22, 22, .92);
   border: 2px solid #393939;
   padding: 40px;
   box-shadow: 0 0 40px rgba(218, 30, 40, .15);
 }
-#card { width: min(100%, 420px); text-align: center; }
+#card {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 560px);
+  max-height: 100%;
+  padding: 24px 32px;
+}
 #help { background: rgba(0, 0, 0, .8); }
 #help-card { width: min(100%, 760px); }
 
 h1, h2 { margin: 0 0 30px; color: #da1e28; font-size: 28px; letter-spacing: 4px; text-align: center; }
 h2 { margin-bottom: 16px; font-size: 22px; }
+#card h1 { margin-bottom: 4px; }
+#card h2 { color: #fff; font-size: 16px; letter-spacing: 2px; }
 h3 { margin: 16px 0 8px; color: #da1e28; font-size: 14px; }
 a { color: #8d8d8d; }
 
-label { display: block; margin-bottom: 8px; color: #8d8d8d; }
+/* The maps scroll, so that the button to play stays in view. */
+#list {
+  flex: 1 1 auto;
+  min-height: 150px;
+  margin-bottom: 16px;
+  overflow-y: auto;
+  color-scheme: dark;
+  border: 2px solid #393939;
+  background: #000;
+}
+#wait { padding: 0 12px; }
+#list h3 { margin: 0; padding: 10px 12px 6px; font-weight: normal; }
+.row { display: block; position: relative; cursor: pointer; }
+.row input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 12px; padding: 0; }
+.row span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  padding: 7px 12px 7px 46px;
+  border-left: 4px solid transparent;
+}
+.row span::before { content: "( )"; position: absolute; left: 10px; color: #8d8d8d; }
+.row b { color: #fff; font-size: 16px; letter-spacing: 1px; }
+.row small { color: #8d8d8d; font-size: 12px; overflow-wrap: anywhere; }
+.row:hover span { background: #1c1c1c; }
+.row input:checked + span { border-color: #da1e28; background: #3a0f12; }
+.row input:checked + span::before { content: "(*)"; color: #fff; }
+.row input:checked + span small { color: #c6c6c6; }
+.row input:focus-visible + span { outline: 2px solid #fff; outline-offset: -2px; }
+#list #server { width: calc(100% - 52px); margin: 4px 12px 10px 40px; text-align: left; }
+
+#who { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+#who label { min-width: 0; color: #8d8d8d; }
+#who input, #who select { margin: 6px 0 16px; padding: 10px; }
 input, select {
   width: 100%;
   margin-bottom: 20px;
@@ -85,5 +128,6 @@ dd { margin: 0; }
 ul { margin: 0 0 20px; padding-left: 20px; }
 
 @media (max-width: 480px) {
-  #card, #help-card { padding: 20px; }
+  .overlay { padding: 8px; }
+  #card, #help-card { padding: 16px; }
 }

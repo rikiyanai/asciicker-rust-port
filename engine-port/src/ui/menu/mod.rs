@@ -398,6 +398,11 @@ fn obey(command: Command, entries: &mut Entries, effects: &mut Effects) -> Optio
             effects.next_state.set(GameState::MainMenu);
         }
         Command::ChooseMap(map) => entries.maps.chosen = Some(map),
+        Command::ChangeMap => {
+            entries.ui.menu = false;
+            #[cfg(target_arch = "wasm32")]
+            crate::web::choose_map();
+        }
         Command::ChooseSkin(skin) => settings.skin = skin.into(),
         Command::ZoomIn => {
             effects.display.write(DisplayCommand::ZoomIn);

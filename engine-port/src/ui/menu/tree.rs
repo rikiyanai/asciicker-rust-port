@@ -35,6 +35,8 @@ pub enum Command {
     MainMenu,
     /// By its number in the list.
     ChooseMap(usize),
+    /// The page around the game shows the maps.
+    ChangeMap,
     ChooseSkin(&'static str),
     ZoomIn,
     ZoomOut,
@@ -102,7 +104,10 @@ pub fn main_menu(facts: &Facts) -> Vec<Item> {
     }
     let mut items = vec![
         action("NEW GAME", Command::NewGame),
-        menu("MAP", maps.collect()),
+        match IN_BROWSER {
+            true => action("MAP", Command::ChangeMap),
+            false => menu("MAP", maps.collect()),
+        },
         menu("MULTIPLAYER", multiplayer),
         menu(
             "PLAYER",
@@ -146,8 +151,9 @@ pub fn game_menu(facts: &Facts) -> Vec<Item> {
         menu("CONTROLS", controls(facts)),
         action("MAIN MENU", Command::MainMenu),
     ];
-    if !IN_BROWSER {
-        items.push(exit());
+    match IN_BROWSER {
+        true => items.insert(0, action("CHANGE MAP", Command::ChangeMap)),
+        false => items.push(exit()),
     }
     items
 }

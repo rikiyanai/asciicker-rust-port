@@ -3,6 +3,7 @@
 import {
   addressWith, healthOf, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
+import { aboutServer, findMap, playButton, shortName, wantedBy } from "./maps.js";
 import { keepMouse } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
 
@@ -14,14 +15,21 @@ const parameters = new URLSearchParams(location.search);
 let game; // The module of the game, once it is downloaded.
 let files; // The files that every game needs.
 let maps; // The list of maps, as the game takes it.
-const packs = new Map(); // Of maps, by name.
+let list = []; // The same to read.
 let build;
+let progress = 0; // Of the download of the game, from 0 to 1.
 let isStarted = false;
 let isBroken = false;
+/** `{ map }` of the list to play alone, or `{ isOwn }` or `{ isOther }` for a server. */
+let choice;
+let played; // The choice that was played last. None if the menu of the game started another one.
+let isRequested = false; // The game that begins now, by this page.
+let isLost = false; // The connection of the last game.
+let gameState = "menu";
 /** Host of the page if a game server is there, null if none is, undefined if that is not known. */
 let ownHost;
-/** Where the last game was played; undefined for alone. */
-let lastServer;
+let isAsking = false; // A server for its map, before joining it.
+let hasAskedAgain = false; // The server of the page, since the page was opened.
 
 export async function start(info) {
   build = info;
@@ -30,21 +38,14 @@ export async function start(info) {
   element("player").value = parameters.get("player") ?? remembered.name ?? "";
   const skin = parameters.get("skin") ?? remembered.skin;
   element("skin").value = skinName(skin, [...element("skin").options].map(({ value }) => value));
-  element("server").value = serverHost(parameters.get("server")) ?? "";
   listen();
   if (!document.createElement("canvas").getContext("webgl2")) {
     return fail("This browser shows no WebGL 2, which the game needs.");
   }
-  const ownServer = findOwnServer(5000);
-  try {
-    await download(ownServer);
-  } catch (error) {
-    return fail(`The game cannot be downloaded: ${error.message}. Refresh the page.`);
-  }
-  showStatus("");
-  element("play").textContent = "PLAY";
-  element("play").disabled = false;
-  element("alone").disabled = false;
+  // Only the game itself. A map is not loaded before somebody wants to play it.
+  await Promise.all([showMaps(), download()]).catch((error) =>
+    fail(`The game cannot be downloaded: ${error.message}. Refresh the page.`),
+  );
 }
 
 function settings() {
@@ -63,44 +64,168 @@ function remember(changes) {
   }
 }
 
-/** If the game server hands out this page or is behind the same proxy, play there. */
-async function findOwnServer(limit) {
-  const health = await healthOf("", limit);
-  ownHost = health && location.host;
-  if (ownHost) element("server").placeholder = ownHost;
-  return health?.map;
-}
-
-/** The map that is played on a server, if it tells; those in C++ do not. */
-async function mapOn(server) {
-  // A busy server may take a while, and without its answer the wrong map would be drawn. If there
-  // is none, joining will tell what is wrong.
-  return (await healthOf(originOf(server, location.protocol), 15000))?.map;
-}
-
-async function download(ownServer) {
+/** Fills the list. Nothing is chosen unless the address of the page says what. */
+async function showMaps() {
+  const health = healthOf("", 5000);
   maps = await (await request("maps.json")).text();
-  const ownMap = await ownServer;
-  const wanted = (!element("server").value && ownMap) || parameters.get("map");
-  const map = JSON.parse(maps).find(({ map }) => !wanted || `/${map}`.endsWith(`/${wanted}`));
-  const shares = { "asciicker_bg.wasm": 0.7, "game.pack": 0.2 };
-  if (map) shares[map.pack] = 0.1;
+  list = JSON.parse(maps);
+  // Most servers answer at once. Then the list does not move any more.
+  const late = new Promise((resolve) => setTimeout(resolve, 1500, "late"));
+  const first = await Promise.race([health, late]);
+  if (first !== "late") ownHost = first && location.host;
+
+  const online = [];
+  if (ownHost !== null) {
+    online.push(row({ isOwn: true }, "THE SERVER OF THIS PAGE", "Asking for its map"));
+  }
+  online.push(row({ isOther: true }, "ANOTHER SERVER", "It decides which map is played."));
+  const server = document.createElement("input");
+  Object.assign(server, { id: "server", maxLength: 100, placeholder: "game.example.org:8080" });
+  Object.assign(server, { autocomplete: "off", autocapitalize: "off", spellcheck: false });
+  server.ariaLabel = "Address of the server";
+  server.hidden = true;
+  server.addEventListener("change", askOther);
+  online.push(server);
+  const rows = (maps) => maps.map((map) => row({ map }, map.title, shortName(map.map)));
+  const groups = [
+    ["WITH OTHERS", online],
+    ["ALONE, IN THIS PAGE", rows(list.filter((map) => !map.is_other))],
+    ["ALONE, ON MAPS FOR TESTS", rows(list.filter((map) => map.is_other))],
+  ];
+  // Without a server here the maps are what most want.
+  if (ownHost === null) groups.push(groups.shift());
+  element("list").replaceChildren(...groups.filter(([, rows]) => rows.length).flatMap(
+    ([title, rows]) => [Object.assign(document.createElement("h3"), { textContent: title }), ...rows],
+  ));
+
+  const wanted = wantedBy(
+    { server: serverHost(parameters.get("server")), map: parameters.get("map") }, list,
+  );
+  if (wanted?.missing) showError(`There is no map ${wanted.missing} here. Choose another one.`);
+  if (wanted?.map) choose({ map: wanted.map });
+  if (wanted?.server === location.host && ownHost !== null) {
+    choose({ isOwn: true });
+  } else if (wanted?.server) {
+    server.value = wanted.server;
+    choose({ isOther: true });
+    askOther();
+  }
+  if (ownHost === null) return;
+  const answer = await health;
+  // Who has pressed PLAY meanwhile has a newer one.
+  if (!hasAskedAgain) showOwn(answer);
+}
+
+/** A choice of the list. */
+function row(value, title, note) {
+  const row = document.createElement("label");
+  row.className = "row";
+  const button = Object.assign(document.createElement("input"), { type: "radio", name: "map" });
+  button.choice = value;
+  button.addEventListener("change", () => choose(value));
+  const text = document.createElement("span");
+  text.append(
+    Object.assign(document.createElement("b"), { textContent: title }),
+    Object.assign(document.createElement("small"), { textContent: note }),
+  );
+  row.append(button, text);
+  return row;
+}
+
+const keyOf = (choice) => choice?.map?.map ?? Object.keys(choice ?? {})[0];
+
+function buttonOf(choice) {
+  const buttons = [...element("list").querySelectorAll("input[type=radio]")];
+  return buttons.find((button) => keyOf(button.choice) === keyOf(choice));
+}
+
+function choose(value) {
+  if (keyOf(value) !== keyOf(choice)) isLost = false;
+  choice = value;
+  const button = buttonOf(value);
+  for (const other of element("list").querySelectorAll("input[type=radio]")) other.checked = false;
+  if (button) {
+    button.checked = true;
+    button.parentElement.scrollIntoView({ block: "nearest" });
+  } else {
+    element("list").scrollTop = 0;
+  }
+  element("server").hidden = !choice?.isOther;
+  showButton();
+}
+
+function describe(choice, title, note) {
+  const row = buttonOf(choice)?.parentElement;
+  if (!row) return;
+  if (title) row.querySelector("b").textContent = title;
+  row.querySelector("small").textContent = note;
+}
+
+/** Says which map the server of this page plays, if it answers. */
+function showOwn(health) {
+  if (health === null) {
+    // It answered late, that it is none.
+    ownHost = null;
+    buttonOf({ isOwn: true })?.parentElement.remove();
+    if (choice?.isOwn) choose(undefined);
+    return undefined;
+  }
+  if (!health) {
+    describe({ isOwn: true }, undefined, "It does not answer yet. PLAY asks it again.");
+    return undefined;
+  }
+  ownHost = location.host;
+  const about = aboutServer(ownHost, health, list, drawnWithoutAnswer());
+  describe({ isOwn: true }, about.map?.title, about.text);
+  return about;
+}
+
+/** Servers in C++ do not say which map they play; then the address of the page can. */
+const drawnWithoutAnswer = () => findMap(list, parameters.get("map")) ?? list[0];
+
+async function askOther() {
+  const server = serverHost(element("server").value);
+  if (!server) return undefined;
+  const note = (text) => describe({ isOther: true }, undefined, text);
+  note(`Asking ${server} for its map`);
+  // A busy server may take a while, and without its answer the wrong map would be drawn.
+  const health = await healthOf(originOf(server, location.protocol), 15000);
+  const about = aboutServer(server, health, list, drawnWithoutAnswer());
+  if (server === serverHost(element("server").value)) note(about.text);
+  return { ...about, server };
+}
+
+async function download() {
+  const shares = { "asciicker_bg.wasm": 0.8, "game.pack": 0.2 };
   const done = {};
+  let movedAt = Date.now();
   const fetchPart = (name, size) =>
     load(name, (part) => {
       done[name] = part * shares[name];
-      const sum = Object.values(done).reduce((a, b) => a + b);
-      showStatus(`Loading ${Math.floor(sum * 100)} %`);
+      progress = Math.min(Object.values(done).reduce((a, b) => a + b), 0.99);
+      movedAt = Date.now();
+      showButton();
     }, size);
-  if (map) packs.set(map.pack, fetchPart(map.pack));
-  const [module, wasm, pack] = await Promise.all([
-    import(`./asciicker.js?v=${build.version}`),
-    fetchPart("asciicker_bg.wasm", build.wasmSize),
-    fetchPart("game.pack"),
-    packs.get(map?.pack),
-  ]);
-  await module.default({ module_or_path: wasm });
-  [game, files] = [module, pack];
+  const stopped = "The download has stopped. If it does not go on, refresh the page.";
+  const watch = setInterval(() => {
+    const { textContent } = element("status");
+    if (Date.now() - movedAt > 20000) showStatus(stopped);
+    else if (textContent === stopped) showStatus("");
+  }, 2000);
+  try {
+    const [module, wasm, pack] = await Promise.all([
+      import(`./asciicker.js?v=${build.version}`),
+      fetchPart("asciicker_bg.wasm", build.wasmSize),
+      fetchPart("game.pack"),
+    ]);
+    await module.default({ module_or_path: wasm });
+    [game, files] = [module, pack];
+  } finally {
+    clearInterval(watch);
+  }
+  if (element("status").textContent === stopped) showStatus("");
+  progress = 1;
+  showButton();
 }
 
 async function request(name) {
@@ -128,10 +253,15 @@ async function load(name, onProgress, size) {
 
 /** What the game calls. */
 const page = {
-  async download(name, onProgress) {
-    const pack = packs.get(name) ?? load(name, onProgress);
-    packs.delete(name);
-    return pack;
+  download: (name, onProgress) => load(name, onProgress),
+  chooseMap() {
+    isLost = false;
+    choose(played);
+    showError("");
+    showStatus("");
+    element("dismiss").textContent = gameState === "menu" ? "Main menu" : "Back to the game";
+    element("dismiss").hidden = false;
+    showCard(true);
   },
   save(name, content) {
     const link = document.createElement("a");
@@ -141,51 +271,78 @@ const page = {
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   },
   onState(state, notice) {
-    if (state !== "menu") return showLogin(false);
+    gameState = state;
+    if (state === "loading") {
+      if (!isRequested) played = undefined;
+      isRequested = false;
+    }
+    if (state !== "menu") return showCard(false);
     if (notice) {
-      element("play").textContent = lastServer ? "RECONNECT" : "PLAY";
+      choose(played);
+      isLost = Boolean(played && !played.map);
+      showButton();
+      element("dismiss").textContent = "Main menu";
       element("dismiss").hidden = false;
-      showLogin(true);
+      showCard(true);
+      showStatus("");
       showError(notice);
     }
   },
 };
 
-/** Plays where the field says, or else on the server of the page, or alone if it has none. */
+/** Plays the chosen map alone, or joins the chosen server. */
 async function join() {
-  const server = serverHost(element("server").value);
-  if (!server && ownHost === undefined) {
-    // It was busy before. Without asking again everybody would play alone and not know why.
-    element("play").disabled = true;
-    showError("");
-    showStatus("Looking for the server");
-    await findOwnServer(15000);
-    showStatus("");
-    element("play").disabled = false;
-    if (ownHost === undefined) {
-      return showError("The server of this page does not answer. Try again, or play alone.");
-    }
+  showError("");
+  showStatus("");
+  if (choice.map) return play(undefined, choice.map);
+  const { isOwn } = choice;
+  if (!isOwn && !serverHost(element("server").value)) {
+    element("server").focus();
+    return showError("Enter the address of the server.");
   }
-  return play(server ?? ownHost ?? undefined);
+  const before = describedMap();
+  const asked = choice;
+  isAsking = true;
+  hasAskedAgain ||= Boolean(isOwn);
+  showButton();
+  showStatus("Asking the server for its map");
+  const about = isOwn ? showOwn(await healthOf("", 15000)) : await askOther();
+  isAsking = false;
+  showButton();
+  showStatus("");
+  if (choice !== asked) return undefined; // Something else was chosen meanwhile.
+  if (!about) {
+    return showError("The server of this page does not answer. Try again, or play alone.");
+  }
+  if (!about.map) return showError(about.text);
+  // Nobody shall end up on another map than the page has said.
+  if (before !== describedMap()) return showStatus(`${about.text} Press PLAY to join.`);
+  return play(isOwn ? ownHost : about.server, about.map);
 }
 
-async function play(server) {
+/** What the page says about the chosen server, but for the number of players. */
+function describedMap() {
+  const text = buttonOf(choice)?.parentElement.querySelector("small").textContent;
+  return text?.replace(/\d+\.$/, "");
+}
+
+function play(server, map) {
   const player = playerName(element("player").value);
   const skin = element("skin").value;
-  history.replaceState(null, "", addressWith(location.href, { player, server, skin }));
+  const address = { player, server, skin, map: server ? undefined : shortName(map.map) };
+  history.replaceState(null, "", addressWith(location.href, address));
   remember({ name: player, skin });
-  lastServer = server;
-  showError("");
-  // Everybody has to be on the map of the server.
-  element("play").disabled = true;
-  const map = (server && (await mapOn(server))) || parameters.get("map") || undefined;
-  element("play").disabled = false;
-  showLogin(false);
-  if (isStarted) return game.play_again(player, server, map, skin);
+  played = choice;
+  isRequested = true;
+  isLost = false;
+  showCard(false);
+  // The game knows the first one as its own.
+  const file = map === list[0] ? undefined : map.map;
+  if (isStarted) return game.play_again(player, server, file, skin);
   isStarted = true;
   try {
     game.reserve_memory(MEMORY);
-    game.play(page, files, maps, player, server, map, skin);
+    game.play(page, files, maps, player, server, file, skin);
   } catch (error) {
     crash(error);
   }
@@ -198,8 +355,7 @@ function listen() {
     if (isBroken) return location.reload();
     if (!element("play").disabled) join();
   });
-  element("alone").addEventListener("click", () => play(undefined));
-  element("dismiss").addEventListener("click", () => showLogin(false));
+  element("dismiss").addEventListener("click", () => showCard(false));
   element("show-help").addEventListener("click", () => showHelp(true));
   element("close-help").addEventListener("click", () => showHelp(false));
   addEventListener("error", ({ error }) => isStarted && crash(error));
@@ -244,6 +400,8 @@ function keepKeys(game) {
 
 function onKey(event) {
   if (event.key === "Escape" && !element("help").hidden) return showHelp(false);
+  const canGoBack = !element("login").hidden && !element("dismiss").hidden;
+  if (event.key === "Escape" && canGoBack) return showCard(false);
   if (!element("help").hidden || !element("login").hidden) return;
   if (isBrowserKey(event)) event.stopPropagation();
   else event.preventDefault();
@@ -267,11 +425,18 @@ function keepSoundOn() {
   }
 }
 
-function showLogin(isShown) {
+function showButton() {
+  if (isBroken) return;
+  const { text, isReady } = playButton({ progress, choice, isLost });
+  element("play").textContent = text;
+  element("play").disabled = !isReady || isAsking;
+}
+
+function showCard(isShown) {
   element("login").hidden = !isShown;
   element("rain").hidden = !isShown || isStarted;
   if (isShown) {
-    element("player").focus();
+    (buttonOf(choice) ?? element("play")).focus();
   } else {
     stopRain();
     element("game").focus();
@@ -300,10 +465,9 @@ function crash(error) {
 
 function fail(message) {
   isBroken = true;
-  showLogin(true);
+  showCard(true);
   showStatus("");
   showError(message);
   element("play").textContent = "REFRESH";
   element("play").disabled = false;
-  element("alone").disabled = true;
 }

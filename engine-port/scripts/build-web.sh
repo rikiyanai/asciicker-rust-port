@@ -12,7 +12,7 @@ mkdir .web
 build_wasm asciicker .web asciicker web
 ${ASCIICKER:-cargo run --release --} web-pack --web .web "$@"
 
-cp web/index.html web/page.css web/page.js web/address.js web/mouse.js web/rain.js .web/
+cp web/index.html web/page.css web/page.js web/address.js web/maps.js web/mouse.js web/rain.js .web/
 cp web/asciicker-license.txt .web/ # Gumix's maps, models and sprites
 node web/libraries.mjs .web/libraries.txt $target
 cp assets/icons/app.png .web/icon.png

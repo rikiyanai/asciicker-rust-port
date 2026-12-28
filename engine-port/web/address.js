@@ -38,13 +38,15 @@ export async function healthOf(origin, limit, ask = fetch) {
   }
 }
 
-/** The address of the page with what is played, to come back to. */
-export function addressWith(address, { player, server, skin }) {
+/** The address of the page with what is played, to come back to. Servers choose their map. */
+export function addressWith(address, { player, server, map, skin }) {
   const url = new URL(address);
   url.searchParams.set("player", player);
   url.searchParams.set("skin", skin);
-  if (server) url.searchParams.set("server", server);
-  else url.searchParams.delete("server");
+  for (const [name, value] of Object.entries({ server, map })) {
+    if (value) url.searchParams.set(name, value);
+    else url.searchParams.delete(name);
+  }
   return url.href;
 }
 

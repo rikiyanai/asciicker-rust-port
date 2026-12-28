@@ -21,7 +21,7 @@ use crate::files::base_path;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::sprite_atlas::SpriteRegistry;
 
-pub use known::{LOCAL_MAP, MapEntry, available_maps, find_shared, shared_name};
+pub use known::{LOCAL_MAP, MapEntry, available_maps, find_shared, has_title, shared_name};
 use load::{LoadError, LoadedMap, Progress};
 use trains::{TrainOptions, Trains, move_trains};
 

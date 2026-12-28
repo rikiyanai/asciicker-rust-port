@@ -33,6 +33,10 @@ pub struct PackedMap {
     pub map: String,
     /// Name of the pack.
     pub pack: String,
+    /// As in the menu of the game, for the page to choose from.
+    pub title: String,
+    /// It has no title of its own but is called like its file, as maps for tests are.
+    pub is_other: bool,
 }
 
 /// Where a file is in a pack.
@@ -111,7 +115,7 @@ mod writer {
     use super::*;
     use crate::files;
     use crate::maps::load::{Progress, load_without_shadows};
-    use crate::maps::{LOCAL_MAP, MapChoice, available_maps};
+    use crate::maps::{LOCAL_MAP, MapChoice, available_maps, has_title};
     use crate::window::FONT_SIZES;
 
     /// If a map is meant by a name such as `big_map.a3d` or `numabe/big_map.a3d`. Another map whose
@@ -173,6 +177,7 @@ mod writer {
                 continue;
             }
             let is_default = entry.map.is_none();
+            let title = entry.title;
             let choice = MapChoice {
                 map: entry.map,
                 ..MapChoice::default()
@@ -202,7 +207,12 @@ mod writer {
             }
             let pack = format!("{}.pack", name.trim_end_matches(".a3d").replace('/', "-"));
             write(&pack, &files).map_err(failed)?;
-            list.push(PackedMap { map, pack });
+            list.push(PackedMap {
+                map,
+                pack,
+                title,
+                is_other: !has_title(&loaded.map.path),
+            });
         }
         let list = serde_json::to_vec(&list).map_err(|error| error.to_string())?;
         fs::write(folder.join(MAP_LIST), list).map_err(failed)?;

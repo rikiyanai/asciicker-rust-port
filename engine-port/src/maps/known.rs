@@ -241,6 +241,11 @@ pub(super) fn find(map: &Path) -> Option<&'static KnownMap> {
     KNOWN_MAPS.iter().find(|known| map.ends_with(known.file))
 }
 
+/// Whether a map has a title that somebody gave it.
+pub fn has_title(map: &Path) -> bool {
+    find(map).is_some()
+}
+
 /// A map for the menu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapEntry {
@@ -374,6 +379,13 @@ mod tests {
         assert_eq!(find_shared("mine.a3d", &mine), Some(mine));
         assert_eq!(find_shared("mine.a3d", &None), None);
         assert_eq!(find_shared("", &None), None);
+    }
+
+    #[test]
+    fn maps_for_tests_have_no_title() {
+        assert!(has_title(&map_file(&files::base_path(), None)));
+        assert!(has_title(Path::new("x/assets/a3d/numabe/big_map.a3d")));
+        assert!(!has_title(Path::new("x/assets/a3d/numabe/minimal_1x1.a3d")));
     }
 
     #[test]

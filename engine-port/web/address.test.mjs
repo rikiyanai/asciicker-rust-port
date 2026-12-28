@@ -40,15 +40,15 @@ test("servers are asked as encrypted as the page, but for this computer", () => 
   assert.equal(originOf("127.0.0.1:8080", "https:"), "http://127.0.0.1:8080");
 });
 
-test("the address keeps the map and forgets the last server", () => {
+test("the address says what is played and forgets what was before", () => {
   const address = "https://example.org/?map=a.a3d&server=old";
   assert.equal(
     addressWith(address, { player: "ann b", server: "new:1", skin: "witch" }),
-    "https://example.org/?map=a.a3d&server=new%3A1&player=ann+b&skin=witch",
+    "https://example.org/?server=new%3A1&player=ann+b&skin=witch",
   );
   assert.equal(
-    addressWith(address, { player: "ann", skin: "witch" }),
-    "https://example.org/?map=a.a3d&player=ann&skin=witch",
+    addressWith(address, { player: "ann", map: "numabe/b.a3d", skin: "witch" }),
+    "https://example.org/?map=numabe%2Fb.a3d&player=ann&skin=witch",
   );
 });
 
