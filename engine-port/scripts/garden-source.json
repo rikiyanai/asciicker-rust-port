@@ -1,10 +1,10 @@
 {
   "repository": "rikiyanai/AsciickerY92-CP437-runtime",
-  "revision": "af879db3edae15959fbcefce039ce6be3a66ce8d",
+  "revision": "0c2578a270ba48ed519083a0307d602179baafb5",
   "files": [
     {
       "path": "assets/a3d/sculpture_garden.a3d",
-      "sha256": "fb6cc41d597caeff6ceb39dd98ae2d515a5b70a71796a5415675ac2806e80bb3"
+      "sha256": "4bcc6639d05ebaab5b2052745626738f15ab33843974fd37f907b50523da48d5"
     },
     {
       "path": "assets/meshes/sculpture_garden_bartholomew.akm",
@@ -225,6 +225,10 @@
     {
       "path": "assets/a3d/sculpture_garden.licenses/thinker-license-source.json",
       "sha256": "b053dd9fa5fb8a21dde0ef49ed83035824243ac4f04516fa4918cb37e368c841"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/layout-scale-source.json",
+      "sha256": "7e6c88a89d689d9ff8076141061ec1014037e4b0243acff7f63b8eac3ec82d7c"
     }
   ]
 }
