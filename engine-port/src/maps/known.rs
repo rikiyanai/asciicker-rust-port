@@ -75,7 +75,13 @@ const KNOWN_MAPS: &[KnownMap] = &[
         items: NEW_ITEMS,
         ..known("castle_island.a3d", "CASTLE ISLAND")
     },
-    known("game_map_y8.a3d", "ROCKET"),
+    // The CP437 runtime's Moon demo uses this Y8 map.
+    known("featured/game_map_y8.a3d", "MOON"),
+    known("game_map_y8.a3d", "Y8 LOCAL"),
+    KnownMap {
+        start: CAMPUS_START,
+        ..known("featured/sbu_work.a3d", "SBU CAMPUS")
+    },
     KnownMap {
         start: CAMPUS_START,
         ..known("sbu_work.a3d", "STONY BROOK")
@@ -93,7 +99,7 @@ const KNOWN_MAPS: &[KnownMap] = &[
     KnownMap {
         // The yards south of the start.
         walled_off: &[[1667.0, 1907.0, 1439.0, 1549.0]],
-        ..known("numabe_town/output.a3d", "NUMABE TOWN")
+        ..known("numabe_town/output.a3d", "NUMABE")
     },
     known("sculpture_garden.a3d", "SCULPTURE GARDEN"),
     known("statue_garden.a3d", "STATUE GARDEN"),

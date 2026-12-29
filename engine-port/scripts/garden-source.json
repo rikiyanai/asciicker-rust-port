@@ -1,0 +1,230 @@
+{
+  "repository": "rikiyanai/AsciickerY92-CP437-runtime",
+  "revision": "af879db3edae15959fbcefce039ce6be3a66ce8d",
+  "files": [
+    {
+      "path": "assets/a3d/sculpture_garden.a3d",
+      "sha256": "fb6cc41d597caeff6ceb39dd98ae2d515a5b70a71796a5415675ac2806e80bb3"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_bartholomew.akm",
+      "sha256": "34ca9aa1c73b10022e2954bd40108597956658fecd6fe37c22fe6f7c58f8da55"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_bartholomew_plinth.akm",
+      "sha256": "06b3ec2964f36329f288b9a06a2fcb13dae9a422bba0951ecbd5b285584c8bd3"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_bird_0.akm",
+      "sha256": "b34c37677a91ab81008b35219b57b94907f03b550f94444706082720fd0650f8"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_bird_1.akm",
+      "sha256": "3ddd3267adb77c09b51f2ffb55ce568814e25be6397d791b80cec08c661e6fda"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_bird_2.akm",
+      "sha256": "a91f8ed04a84a44864055f41179c79bf0146a4de244f1783b39a28ac221b31aa"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_bird_3.akm",
+      "sha256": "7d6951d5c8f710ff35aafb8441252b62b7caaeb0a3e06c060e3d6365bb0063d5"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_church_rail.akm",
+      "sha256": "493fcb49ff3cfa9c695c66fdc3ad7290d1a8b56b57b37bef0fff8c136dcded0f"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_church_wall_backing.akm",
+      "sha256": "31453a14f34e3281a683a7a6bacf7e0db40d1d9011a7a29a435dba551badee56"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_church_west_wall.akm",
+      "sha256": "c0e595bc3e5881811c5432e216fafa517e4a6b779ec7adb80d55d7e7d1a37bc1"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_david.akm",
+      "sha256": "ed12fe4317ed0a170365f1fb019fe1480e155544952db606f60731f65c791cc0"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_david_plinth.akm",
+      "sha256": "bd78dae7b230f3db7be369a6e4821c1a4b4d21ca98652d7e5938cc7d9667325b"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_enclosure.akm",
+      "sha256": "a96ce9776fdc9e0cb6519443d478dd741464be265e72590425c4328bd2ed379b"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_hand.akm",
+      "sha256": "55eb2a809ed63e569e016bad438df30ef8043b7b7a5bce16570d4fbd1eca9e35"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_hand_plinth.akm",
+      "sha256": "cc3be3e7c70310f417261f7f93ee1b42997d63cda2b5b7c6b620d21a053711ee"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_laocoon.akm",
+      "sha256": "4be28ac6f7a176d1d1d0f7ee82cfe5edf388c0691d0200e3d2010c27a0117b47"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_laocoon_plinth.akm",
+      "sha256": "8581a7fcfd8db315ee1c41ec17be510b304db128d103ace1a41185d12ca3591c"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_nike.akm",
+      "sha256": "a57fb5a90933e99b35f1f311ed668a9dfeb0a8a5c6acefcb3b3b7b7048124b75"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_nike_plinth.akm",
+      "sha256": "4e55ed2665cfd3fd7f427e764c4ab2f13ab8998e11981fbac050b4a8fc3a0c02"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_pieta.akm",
+      "sha256": "288a6187ec8c886ca646aaf65ff70d04dd26d50f1d6f9f1a4464a5c594cdd7b8"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_pieta_plinth.akm",
+      "sha256": "8a09797f92543a391e6b12fd1567de0fdf4948da38762842199d81d24060be97"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_approach_west.akm",
+      "sha256": "dacc06315e1aa16119b88ccaccdccc8d8e5c357a43e36b3b65edaaf9c9dc2382"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_david_approach.akm",
+      "sha256": "396c7054a9913dab3a1dc983aa63454c699d3d40c2365722835819c28ed64a6c"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_david_west.akm",
+      "sha256": "c146a2472332e3981e95a713c6af74f532573586ae03b590f1c57533403bd5d3"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_entry_west.akm",
+      "sha256": "cf77c72e9250c1da2da501ab56ac7db58605ddb281be796d8f02d5e1759b4059"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_hand_forecourt.akm",
+      "sha256": "922ec88fcf7f5d5d618f2be93a95aa38cf155517b6ded44bc3d41551e71be005"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_laocoon_rear.akm",
+      "sha256": "0a6cf1d23849dbcdec13e84b7cb64825447459a842db2149a138c0856a886aa6"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_nike_west.akm",
+      "sha256": "3ba7b381cd037b3cd29d2df0a4018a1c79257251d9ea76a22baf261ff0c86e79"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_pool_east.akm",
+      "sha256": "bb684ca4de3614344c17c441d3a0bff04284b05e611dfd3b9745cfcd517add57"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_rear_middle.akm",
+      "sha256": "28e5fae1f1bd791cde627e3200adc1f04c1640036f64037084d3528baac0e9f8"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_planting_thinker_west.akm",
+      "sha256": "fc7ad2649a844dc9917961e6ea1cfc0e0d9577cb052b40b62706bf47938517dd"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_pool_basin.akm",
+      "sha256": "ee2c2aef3cb806e9d240b3fe5521846f4f1aadc9df5d3610a530b4ed7fda8618"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_pool_water.akm",
+      "sha256": "800d633ea237589fd23cc90a1299bca7152ca9d023801d16f4b7a2a6643e6357"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_pumpkin_4.akm",
+      "sha256": "8182b5d6d54fac38af44dce9125360eed67c7ab45ece7de510231afc143fec79"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_pumpkin_5.akm",
+      "sha256": "f1324e197d30c5df4d828d7c5227f8d23af05974b66672afc62669e61c509485"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_thinker.akm",
+      "sha256": "894a82f65827e28c063cd1474120d903305037c43b884635a23b1e8fb7a4b1d8"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_thinker_plinth.akm",
+      "sha256": "ffbd8833db3c44182b3d6a74bb3a654f91b939fcb98984de097969e456a2b186"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_garden_back_crown.akm",
+      "sha256": "879eb327d38a22201df9d240050c14ad7267eddefd88beb32fb6b97e28290001"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_garden_back_trunk.akm",
+      "sha256": "86e35f304bd92245bf9e1ae8aae3f1b7772c9002ff00991d14063cd9b8b38e42"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_garden_west_crown.akm",
+      "sha256": "53919ed5b83a066fdc91318b138f8755ae15f3c183da312eb3aabd971ab98d22"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_garden_west_trunk.akm",
+      "sha256": "f237fe5aab02d8bd92c4a773e12018f6b360a92bdf7ddb0b9f450ee3a843456c"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_transition_back_crown.akm",
+      "sha256": "8d14b19e3bc79b7c74f2b98d6bf07fe824b1cea4dab39ce52552617240fcfff1"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_transition_back_trunk.akm",
+      "sha256": "9965164ca9f11ef24289384b0f59af7a0f19ac0fb7233180edbb364e66f48c59"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_transition_front_crown.akm",
+      "sha256": "0e56e871a54c0524c816fd0321a7ee1b05a329f1e0da6752a953f77cd25dcb50"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_transition_front_trunk.akm",
+      "sha256": "ab1516841c364fc7e97edf9e8e97eb5f91b2d31759f221bcb9e90d363a2ad619"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_west_crown.akm",
+      "sha256": "9b33d2bc822977a730865df59a058560dfc0fbc1c3e7a8156438deea51380108"
+    },
+    {
+      "path": "assets/meshes/sculpture_garden_tree_west_trunk.akm",
+      "sha256": "a2ec4b34e7883999c588121134d16e8b9bd8202237a1b3d7bbe6c5c68d22fb31"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/david-license-source.json",
+      "sha256": "fbcc02e77d6672a1fc9044195f44d6be43bfad95ba3b0a037c2bbff3ee126a60"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/hand-license-source.json",
+      "sha256": "539746864ddd19ac01edd7c938e55a3b4aa4815cb398f7db15e2b98966bc380a"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/LICENSE.st-bartholomew-attribution",
+      "sha256": "a8ab15675197a2423728b50ef641f1a5be0be736bfe6737318bacd0c34efb431"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/LICENSE.st-bartholomew-CC-BY-SA-4.0",
+      "sha256": "258ed63e18dedbb7183b2098bdc04e363301ba58bc6aaaf90dd00f4faf198680"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/nike-license-source.json",
+      "sha256": "908cdd09b2d8107f39d4914d15ce637409a846549726037b0a6b4a1e23a55270"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/sculptures.json",
+      "sha256": "fce07a54c83c6a6e0b6b17ad6611e92973bbcff9ec59e518a378d518b37cc5ff"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/source.v1.json",
+      "sha256": "773858bc73ecc7c3f2953a33c8b7eb0a2bc21a221a9bfdce76380c106f1e8b15"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/st-bartholomew-source.json",
+      "sha256": "09b87245841ffc01fbf9728241f120188180ae1dd0191a5ebb873a3f6d011a98"
+    },
+    {
+      "path": "assets/a3d/sculpture_garden.licenses/thinker-license-source.json",
+      "sha256": "b053dd9fa5fb8a21dde0ef49ed83035824243ac4f04516fa4918cb37e368c841"
+    }
+  ]
+}

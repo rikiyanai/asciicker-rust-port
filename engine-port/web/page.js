@@ -3,12 +3,12 @@
 import {
   addressWith, healthOf, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
-import { aboutServer, findMap, playButton, shortName, wantedBy } from "./maps.js";
+import { aboutServer, featuredMaps, findMap, memoryForMap, playButton, shortName, wantedBy } from "./maps.js";
 import { keepMouse } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
 
 const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
-const MEMORY = 140; // Megabytes that the game reserves before it starts.
+let reservedMemory = 0; // Megabytes already reserved by the game.
 
 const element = (id) => document.getElementById(id);
 const parameters = new URLSearchParams(location.search);
@@ -86,11 +86,15 @@ async function showMaps() {
   server.hidden = true;
   server.addEventListener("change", askOther);
   online.push(server);
-  const rows = (maps) => maps.map((map) => row({ map }, map.title, shortName(map.map)));
+  const rows = (maps) => maps.map((map) => row({ map },
+    map.title === "MOON" ? "Moon (Y8 demo)" : map.title, shortName(map.map)));
+  const featured = featuredMaps(list);
+  const isFeatured = (map) => featured.includes(map);
   const groups = [
     ["WITH OTHERS", online],
-    ["ALONE, IN THIS PAGE", rows(list.filter((map) => !map.is_other))],
-    ["ALONE, ON MAPS FOR TESTS", rows(list.filter((map) => map.is_other))],
+    ["MAPS", rows(featured)],
+    ["ALONE, IN THIS PAGE", rows(list.filter((map) => !map.is_other && !isFeatured(map)))],
+    ["ALONE, ON MAPS FOR TESTS", rows(list.filter((map) => map.is_other && !isFeatured(map)))],
   ];
   // Without a server here the maps are what most want.
   if (ownHost === null) groups.push(groups.shift());
@@ -338,10 +342,14 @@ function play(server, map) {
   showCard(false);
   // The game knows the first one as its own.
   const file = map === list[0] ? undefined : map.map;
-  if (isStarted) return game.play_again(player, server, file, skin);
-  isStarted = true;
   try {
-    game.reserve_memory(MEMORY);
+    const memory = memoryForMap(map.map);
+    if (memory > reservedMemory) {
+      game.reserve_memory(memory);
+      reservedMemory = memory;
+    }
+    if (isStarted) return game.play_again(player, server, file, skin);
+    isStarted = true;
     game.play(page, files, maps, player, server, file, skin);
   } catch (error) {
     crash(error);

@@ -1,0 +1,36 @@
+{
+  "repository": "rikiyanai/AsciickerY92-CP437-runtime",
+  "revision": "9d4048936edffb1facb9cdfb33e20f1e452f21ba",
+  "files": [
+    {
+      "path": "assets/a3d/featured/game_map_y8.a3d",
+      "source": "assets/a3d/game_map_y8.a3d",
+      "sha256": "1e17af62b0bbf459a731834f9d363ace3e8309c62539adb7cd2295576a1c5125"
+    },
+    {
+      "path": "assets/a3d/featured/game_map_y8.meshes/toy_rocket_ship.akm",
+      "source": "assets/meshes/toy_rocket_ship.akm",
+      "sha256": "ceb99d7aa06a00a9555f7bef8f6158e1c8857059215571a270ea376e2d714d7f"
+    },
+    {
+      "path": "assets/a3d/featured/sbu_work.a3d",
+      "source": "assets/a3d/sbu_work.a3d",
+      "sha256": "d5c31b3472175a2669e0d918ea50ba56526c048ccc4efd0c4a2616e4cdc1b84c"
+    },
+    {
+      "path": "assets/a3d/featured/sbu_work.meshes/bench.akm",
+      "source": "assets/meshes/fixtures/bench.akm",
+      "sha256": "ede7aed801b1bd31d612a69ff6862538a07619270f1475414068e8b7b0f11c66"
+    },
+    {
+      "path": "assets/a3d/featured/sbu_work.meshes/planter.akm",
+      "source": "assets/meshes/fixtures/planter.akm",
+      "sha256": "032dd8593c21e32f2063dcc979d2e2bbae3c560784531cdf6195d756cea1d6bb"
+    },
+    {
+      "path": "assets/a3d/featured/sbu_work.meshes/street_lamp.akm",
+      "source": "assets/meshes/fixtures/street_lamp.akm",
+      "sha256": "426296c5ad3bd51ab4a6d00ebec66298ea351547ba5a2988b61a6d55c07a6cf8"
+    }
+  ]
+}

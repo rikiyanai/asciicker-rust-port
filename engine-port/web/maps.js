@@ -5,6 +5,16 @@ export function shortName(map) {
   return map.replace(/^assets\//, "").replace(/^a3d\//, "");
 }
 
+/** Requested worlds in menu order. Match full paths to keep unrelated maps distinct. */
+export function featuredMaps(list) {
+  const paths = ["a3d/featured/game_map_y8.a3d", "a3d/featured/sbu_work.a3d", "a3d/numabe_town/output.a3d", "a3d/sculpture_garden.a3d"];
+  return paths.flatMap((path) => list.filter(({ map }) => map === `assets/${path}`));
+}
+
+export function memoryForMap(map) {
+  return map === "assets/a3d/numabe_town/output.a3d" ? 266 : 140;
+}
+
 /** The map that a name means: a whole path, a short name, or only the last part of either. */
 export function findMap(list, name) {
   if (!name) return undefined;

@@ -26,6 +26,24 @@ The address of the page can choose: `?player=NAME&server=HOST:PORT&map=NAME.a3d&
 for playing alone, or for a server that does not tell its map; `numabe/NAME.a3d` tells maps of the
 same name apart. Such an address still waits for *PLAY*.
 
+The featured maps use the same A3D files as the CP437 runtime. Moon is its
+existing Y8 demo. The separate original and local Y8 maps remain available
+when installed. The source SHA-256 values are:
+
+| Map | A3D SHA-256 |
+| --- | --- |
+| Moon (Y8 demo) | `1e17af62b0bbf459a731834f9d363ace3e8309c62539adb7cd2295576a1c5125` |
+| SBU campus | `d5c31b3472175a2669e0d918ea50ba56526c048ccc4efd0c4a2616e4cdc1b84c` |
+| Numabe | `9779fbc2063f793f5547331ff2276f9116b923d879b8eb34e49082e8ff6eeab8` |
+| Sculpture Garden | `fb6cc41d597caeff6ceb39dd98ae2d515a5b70a71796a5415675ac2806e80bb3` |
+
+From `engine-port`, run `bash scripts/fetch_assets.sh`,
+`bash scripts/fetch_numabe.sh`, `python3 scripts/fetch_shared_maps.py --featured`,
+and `python3 scripts/fetch_shared_maps.py` to install them. The last two
+commands verify the downloaded files against their source manifests. Garden
+includes non-commercially licensed source material. Its attribution and license
+records travel with the map in `notices.txt`.
+
 Browser extensions that use single keys, such as Vimium, leave these to the game, because its canvas
 counts as something to write in. Vimium keeps `Esc` for itself; `\` closes the menu as well.
 

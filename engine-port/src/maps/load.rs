@@ -271,9 +271,17 @@ fn mesh_folders(base: &Path, map: &Path, active: Option<&Path>) -> Vec<PathBuf> 
     });
     let active = active.map(|folder| base.join(folder));
     let beside = map.with_file_name("meshes");
-    let mut folders: Vec<_> = active.into_iter().collect();
     let own = map.with_extension("meshes");
-    folders.extend([own, beside, meshes.join("fixtures"), meshes]);
+    let featured = map.parent().is_some_and(|parent| parent.ends_with("featured"));
+    let mut folders = Vec::new();
+    if featured {
+        folders.push(own.clone());
+    }
+    folders.extend(active);
+    if !featured {
+        folders.push(own);
+    }
+    folders.extend([beside, meshes.join("fixtures"), meshes]);
     folders
 }
 

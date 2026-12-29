@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aboutServer, findMap, playButton, shortName, wantedBy } from "./maps.js";
+import { aboutServer, featuredMaps, findMap, memoryForMap, playButton, shortName, wantedBy } from "./maps.js";
 
 const entry = (map, title) => ({ map: `assets/${map}`, title });
+
+test("the town reserves the larger browser heap", () => {
+  assert.equal(memoryForMap("assets/a3d/numabe_town/output.a3d"), 266);
+  assert.equal(memoryForMap("assets/a3d/output.a3d"), 140);
+});
 const LIST = [
   entry("original_game_map_y8.a3d", "ORIGINAL MAP"),
   entry("a3d/numabe/big_map.a3d", "BIG MAP"),
   entry("a3d/big_map.a3d", "BIG MAP"),
   entry("a3d/very_big_map.a3d", "VERY BIG MAP"),
 ];
+
+test("featured maps use actual paths and never substitute similarly named maps", () => {
+  const maps = [entry("a3d/other/output.a3d", "OTHER"), entry("a3d/featured/sbu_work.a3d", "SBU CAMPUS"),
+    entry("a3d/featured/game_map_y8.a3d", "MOON"), entry("a3d/numabe_town/output.a3d", "NUMABE")];
+  assert.deepEqual(featuredMaps(maps), [maps[2], maps[1], maps[3]]);
+});
 
 test("every map is found again by its short name, also those of the same file name", () => {
   for (const map of LIST) {
