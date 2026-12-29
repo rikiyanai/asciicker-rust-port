@@ -270,7 +270,18 @@ fn load_cars(
         }
         meshes.contains_key(name)
     };
-    let consist = find(mesh).and_then(|path| read_json(&path.with_extension("json")).ok());
+    // In browser packs the joined mesh may not be read on the native packer's
+    // path: its sidecar and individual car meshes are all the player needs.
+    let sidecar = find(mesh)
+        .map(|path| path.with_extension("json"))
+        .or_else(|| {
+            let name = Path::new(mesh).with_extension("json");
+            folders
+                .iter()
+                .map(|folder| folder.join(&name))
+                .find(|path| files::is_file(path))
+        });
+    let consist = sidecar.and_then(|path| read_json(&path).ok());
     let Consist { consist } = consist.unwrap_or_default();
     let mut cars: Vec<_> = consist
         .into_iter()
@@ -569,4 +580,28 @@ pub(super) fn move_trains(
     trains.clock = (time.elapsed() - started).as_secs_f64() + trains.time_offset;
     // Whoever waits for a change of the world waits for a new map.
     trains.place(trains.clock, &meshes, world.bypass_change_detection());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consist_loads_when_only_sidecar_and_car_mesh_are_present() {
+        let folder = tempfile::tempdir().unwrap();
+        let car = folder.path().join("car.akm");
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/meshes/old-tree-1.akm");
+        std::fs::copy(sample, car).unwrap();
+        std::fs::write(
+            folder.path().join("train.json"),
+            r#"{"consist":[{"mesh":"car.akm","length_m":18.0}]}"#,
+        )
+        .unwrap();
+        assert!(!folder.path().join("train.akm").exists());
+        let mut meshes = HashMap::new();
+        let cars = load_cars("train.akm", &[folder.path().into()], 1.0, &mut meshes);
+        assert_eq!(cars.len(), 1);
+        assert_eq!(cars[0].mesh, "car.akm");
+        assert!(meshes.contains_key("car.akm"));
+    }
 }

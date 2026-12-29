@@ -160,10 +160,16 @@ async fn load_in_steps(
     const STEP: Duration = Duration::from_millis(30);
     progress.restart();
     pause().await;
+    let loading_started = Instant::now();
     files::use_pack(pack).map_err(|error| LoadError::Download(is_damaged(error)))?;
     let loaded = load_without_shadows(choice, progress);
     files::drop_pack(); // If it failed.
     let (mut loaded, mut shadows) = loaded?;
+    info!(
+        "Map data and collision preparation: {:.2}s",
+        loading_started.elapsed().as_secs_f64()
+    );
+    let shadows_started = Instant::now();
     let mut started = Instant::now();
     while shadows.pending() > 0 {
         let meshes = &loaded.meshes.loaded;
@@ -174,6 +180,10 @@ async fn load_in_steps(
             started = Instant::now();
         }
     }
+    info!(
+        "Map terrain shadows: {:.2}s",
+        shadows_started.elapsed().as_secs_f64()
+    );
     Ok(loaded)
 }
 
