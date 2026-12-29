@@ -14,7 +14,7 @@ use crate::output::ascii_cell_grid::AsciiCellGrid;
 use crate::output::glyph_atlas::{self, with_extended_glyphs};
 use crate::output::gpu_plugin::AsciiGpuPlugin;
 use crate::output::gpu_types::AsciiRenderConfig;
-use crate::render::camera::camera_update_system;
+use crate::render::camera::{GameCamera, camera_update_system};
 use crate::render::config::RenderConfig;
 use crate::screenshot::world_is_loaded;
 use crate::settings::Settings;
@@ -36,6 +36,8 @@ const MIN_GRID: [u32; 2] = [45, 36];
 pub enum DisplayCommand {
     ZoomIn,
     ZoomOut,
+    GlyphIn,
+    GlyphOut,
     ToggleFullscreen,
     TogglePerspective,
     Screenshot,
@@ -290,8 +292,8 @@ fn obey_display_commands(
     for command in commands.read() {
         let size = [window.physical_width(), window.physical_height()];
         match command {
-            DisplayCommand::ZoomIn => zoom.0 = step_zoom(cell_size, size, zoom.0, 1),
-            DisplayCommand::ZoomOut => zoom.0 = step_zoom(cell_size, size, zoom.0, -1),
+            DisplayCommand::GlyphIn => zoom.0 = step_zoom(cell_size, size, zoom.0, 1),
+            DisplayCommand::GlyphOut => zoom.0 = step_zoom(cell_size, size, zoom.0, -1),
             DisplayCommand::ToggleFullscreen => {
                 window.mode = match window.mode {
                     WindowMode::Windowed => {
@@ -300,7 +302,10 @@ fn obey_display_commands(
                     _ => WindowMode::Windowed,
                 }
             }
-            DisplayCommand::TogglePerspective | DisplayCommand::Screenshot => {}
+            DisplayCommand::ZoomIn
+            | DisplayCommand::ZoomOut
+            | DisplayCommand::TogglePerspective
+            | DisplayCommand::Screenshot => {}
         }
     }
 }
@@ -360,18 +365,32 @@ impl Plugin for DisplayCommandsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<DisplayCommand>()
             .add_systems(PreUpdate, display_keys.after(CharacterSet::PreUpdateInput))
-            .add_systems(Update, switch_perspective.before(camera_update_system));
+            .add_systems(
+                Update,
+                (switch_perspective, zoom_world).before(camera_update_system),
+            );
     }
 }
 
 fn display_keys(mut actions: MessageReader<Action>, mut commands: MessageWriter<DisplayCommand>) {
     commands.write_batch(actions.read().filter_map(|action| match action {
-        Action::GlyphSize(1..) => Some(DisplayCommand::ZoomIn),
-        Action::GlyphSize(_) => Some(DisplayCommand::ZoomOut),
+        Action::GlyphSize(1..) => Some(DisplayCommand::GlyphIn),
+        Action::GlyphSize(_) => Some(DisplayCommand::GlyphOut),
         Action::FullScreen => Some(DisplayCommand::ToggleFullscreen),
         Action::Screenshot => Some(DisplayCommand::Screenshot),
         _ => None,
     }));
+}
+
+fn zoom_world(mut commands: MessageReader<DisplayCommand>, mut camera: ResMut<GameCamera>) {
+    for command in commands.read() {
+        let factor = match command {
+            DisplayCommand::ZoomIn => 1.25,
+            DisplayCommand::ZoomOut => 0.8,
+            _ => continue,
+        };
+        camera.zoom = (camera.zoom * factor).clamp(0.25, 4.0);
+    }
 }
 
 fn switch_perspective(mut commands: MessageReader<DisplayCommand>, mut settings: ResMut<Settings>) {
@@ -441,6 +460,54 @@ mod tests {
         // 24 pixels would leave 30 rows.
         assert_eq!(steps(1), (vec![14, 16, 18, 20], 4));
         assert_eq!(steps(-1), (vec![10, 8, 6, 4], -4));
+    }
+
+    #[test]
+    fn menu_zoom_changes_world_projection_without_changing_glyph_layout() {
+        let mut app = App::new();
+        app.add_message::<DisplayCommand>()
+            .init_resource::<RenderConfig>()
+            .init_resource::<GameCamera>()
+            .init_resource::<LaunchOptions>()
+            .init_resource::<FontZoom>()
+            .insert_resource(CellLayout::new(12, [1280, 720]))
+            .insert_resource(Fonts(default()))
+            .insert_resource(AsciiRenderConfig {
+                font_width: 12,
+                font_height: 12,
+                origin: [0, 0],
+                font_atlas_handle: default(),
+            })
+            .insert_resource(AsciiCellGrid::new(106, 60))
+            .add_systems(
+                Update,
+                (obey_display_commands, fit_grid_to_window)
+                    .chain()
+                    .before(camera_update_system),
+            )
+            .add_systems(Update, zoom_world.before(camera_update_system))
+            .add_systems(Update, camera_update_system);
+        app.world_mut().spawn((
+            Window {
+                resolution: (1280, 720).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.update();
+        let layout = *app.world().resource::<CellLayout>();
+        let matrix = app.world().resource::<GameCamera>().view_tm;
+        app.world_mut().write_message(DisplayCommand::ZoomOut);
+        app.update();
+        assert!((app.world().resource::<GameCamera>().zoom - 0.8).abs() < 1e-6);
+        assert_ne!(app.world().resource::<GameCamera>().view_tm, matrix);
+        assert_eq!(*app.world().resource::<CellLayout>(), layout);
+        assert_eq!(app.world().resource::<FontZoom>().0, 0);
+        app.world_mut().write_message(DisplayCommand::GlyphIn);
+        app.update();
+        assert_eq!(app.world().resource::<FontZoom>().0, 1);
+        assert!((app.world().resource::<GameCamera>().zoom - 0.8).abs() < 1e-6);
+        assert_ne!(*app.world().resource::<CellLayout>(), layout);
     }
 
     #[test]

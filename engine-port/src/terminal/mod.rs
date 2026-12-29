@@ -352,13 +352,16 @@ fn obey_display_commands(mut commands: MessageReader<DisplayCommand>, mut screen
     for command in commands.read() {
         // A terminal that is gone is noticed when the next picture is shown.
         let _ = match command {
-            DisplayCommand::ZoomIn => screen.zoom(1),
-            DisplayCommand::ZoomOut => screen.zoom(-1),
+            DisplayCommand::GlyphIn => screen.zoom(1),
+            DisplayCommand::GlyphOut => screen.zoom(-1),
             DisplayCommand::ToggleFullscreen => {
                 let is_fullscreen = !screen.is_fullscreen;
                 screen.set_fullscreen(is_fullscreen)
             }
-            DisplayCommand::TogglePerspective | DisplayCommand::Screenshot => Ok(()),
+            DisplayCommand::ZoomIn
+            | DisplayCommand::ZoomOut
+            | DisplayCommand::TogglePerspective
+            | DisplayCommand::Screenshot => Ok(()),
         };
     }
 }

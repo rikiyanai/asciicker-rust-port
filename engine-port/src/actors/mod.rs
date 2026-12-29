@@ -20,12 +20,12 @@ use bevy::prelude::*;
 use self::rig::{Land, Mood, Rig};
 use crate::game::state::GameState;
 use crate::render::WaterConfig;
-use crate::render::camera::GameCamera;
-use crate::render::config::RenderConfig;
+use crate::render::camera::{GameCamera, camera_update_system};
 use crate::render::effects::{Effects, Rapture};
 use crate::render::pipeline::PlacedMeshes;
 use crate::render::sprite_atlas::SpriteRegistry;
 use crate::render::sprite_blit::{SpriteQueue, SpriteRenderEntry};
+use crate::session::SessionSet;
 use crate::system_sets::{CharacterSet, RenderSet};
 use crate::terrain::RuntimeTerrain;
 use crate::ui::UiState;
@@ -210,7 +210,6 @@ pub fn follow_local_player(
     player: Option<Single<&Actor, With<LocalPlayer>>>,
     tick: Res<GameTick>,
     time: Res<Time>,
-    config: Res<RenderConfig>,
     mut camera: ResMut<GameCamera>,
     mut height: Local<Option<f32>>,
 ) {
@@ -231,15 +230,23 @@ pub fn follow_local_player(
     };
     *height = Some(z);
     camera.pos = [x, y, z];
-    let (width, height) = (config.sample_width() as f64, config.sample_height() as f64);
-    camera.update(width, height);
-    camera.extract_frustum_planes(width, height);
 }
 
 pub struct ActorsPlugin;
 
+fn schedule_camera_follow(app: &mut App) {
+    app.add_systems(
+        Update,
+        follow_local_player
+            .after(SessionSet)
+            .before(camera_update_system)
+            .run_if(in_state(GameState::Playing)),
+    );
+}
+
 impl Plugin for ActorsPlugin {
     fn build(&self, app: &mut App) {
+        schedule_camera_follow(app);
         app.init_resource::<GameTick>()
             .init_resource::<Effects>()
             .init_resource::<PlacedMeshes>()
@@ -254,7 +261,7 @@ impl Plugin for ActorsPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (follow_local_player, move_creatures, sheets::compose),
+                    (move_creatures, sheets::compose),
                     (show_actors, items::show_items, shots::show_shots)
                         .in_set(CharacterSet::SpritePush),
                 )
@@ -273,6 +280,7 @@ mod tests {
     use asciicker_sim::skins::Skins;
 
     use super::*;
+    use crate::render::config::RenderConfig;
     use crate::render::sprite_atlas::SpriteAtlas;
 
     const DEATH: u32 = 1000;
@@ -393,5 +401,54 @@ mod tests {
             let height = camera_height(170.0, DEATH + tick, Life::Dead);
             assert!((height - 100.0).abs() < 0.01, "{height} at {tick}");
         }
+    }
+
+    #[test]
+    fn moving_and_turning_in_one_frame_does_not_snap_the_camera() {
+        use crate::render::camera::camera_update_system;
+        fn session_step(
+            mut player: Single<&mut Actor, With<LocalPlayer>>,
+            mut camera: ResMut<GameCamera>,
+        ) {
+            player.pos[0] += 0.25;
+            camera.yaw += 1.0;
+        }
+
+        fn fixture() -> App {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+                .init_state::<GameState>()
+                .insert_state(GameState::Playing)
+                .init_resource::<GameTick>()
+                .init_resource::<Time>()
+                .init_resource::<GameCamera>()
+                .init_resource::<RenderConfig>()
+                .add_systems(Update, session_step.in_set(SessionSet))
+                .add_systems(Update, camera_update_system.after(SessionSet));
+            app.world_mut().spawn((actor(kind::IDLE_WALK), LocalPlayer));
+            app
+        }
+
+        // Reproduce the old ordering with the real systems: camera update in Update,
+        // followed by player follow and the second projection update in PostUpdate.
+        let mut old = fixture();
+        old.add_systems(
+            PostUpdate,
+            (follow_local_player, camera_update_system).chain(),
+        );
+        old.update();
+        old.update();
+        assert!(old.world().resource::<GameCamera>().snap_to_cells);
+
+        let mut app = fixture();
+        schedule_camera_follow(&mut app);
+        app.update();
+        app.update();
+        let camera = app.world().resource::<GameCamera>();
+        assert!(
+            !camera.snap_to_cells,
+            "turning while moving must retain unsnapped projection"
+        );
+        assert_eq!(camera.previous.unwrap().0, camera.pos);
     }
 }

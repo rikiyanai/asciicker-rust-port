@@ -179,7 +179,7 @@ struct Shown {
 impl LocalTrack {
     const CATCH_UP_MS: f32 = 140.0;
     const SMALLEST_PART: f32 = 0.08;
-    /// In one frame.
+    /// In a sixtieth of a second, with this much retained for shorter frames.
     const LONGEST_STEP: f32 = 2.0;
     const TELEPORT_DISTANCE: f32 = 16.0;
     /// After a longer pause, a long way is no teleport.
@@ -215,8 +215,9 @@ impl LocalTrack {
         let mut step: [f32; 3] =
             std::array::from_fn(|axis| (target.pos[axis] - from.pos[axis]) * part);
         let length_squared = way_squared(step, [0.0; 3]);
-        if length_squared > Self::LONGEST_STEP * Self::LONGEST_STEP {
-            let scale = Self::LONGEST_STEP / length_squared.sqrt();
+        let longest_step = Self::LONGEST_STEP * (passed_ms * 60.0 / 1000.0).max(1.0);
+        if length_squared > longest_step * longest_step {
+            let scale = longest_step / length_squared.sqrt();
             step = step.map(|axis| axis * scale);
         }
         let turn = wrap_degrees(target.dir - from.dir);
@@ -244,6 +245,84 @@ pub(super) fn distance_squared(from: [f32; 3], to: [f32; 3]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_track_keeps_turn_life_teleport_and_fast_frame_behavior() {
+        let pose = |x, dir| Pose {
+            pos: [x, 0.0, 0.0],
+            dir,
+        };
+        let mut track = LocalTrack::default();
+        track.follow(pose(0.0, 179.0), life::ALIVE, 1_000_000);
+        let turned = track.follow(pose(10.0, -179.0), life::ALIVE, 1_008_333);
+        assert!(turned.pos[0] <= 2.0);
+        assert!(
+            turned.dir > 179.0,
+            "turn must use the short way: {}",
+            turned.dir
+        );
+        let teleported = track.follow(pose(100.0, 0.0), life::ALIVE, 1_016_666);
+        assert_eq!(teleported.pos[0], 100.0);
+        let revived = track.follow(pose(101.0, 30.0), life::DEAD, 1_025_000);
+        assert_eq!(revived, pose(101.0, 30.0));
+    }
+
+    #[test]
+    fn own_full_speed_walk_does_not_jump_when_frames_are_slow() {
+        use crate::movement::{self, Mount, MoveInput, MoveState, StepWorld, testing::Flat};
+
+        let flat = Flat(0);
+        let mut state = MoveState::standing([0.0; 3]);
+        let input = MoveInput {
+            force: [0.0, 1.0, 0.0],
+            ..Default::default()
+        };
+        let mut snapshots = vec![state.pos];
+        for tick in 1..400_u64 {
+            for sub in 0..2 {
+                let world = StepWorld {
+                    map: &flat,
+                    blocks: &[],
+                    sphere: None,
+                    water: f32::NEG_INFINITY,
+                    time_us: (tick * 2 + sub) * 15_000,
+                };
+                state = movement::step(&state, &input, Mount::None, &world).0;
+            }
+            snapshots.push(state.pos);
+        }
+        for fps in [20_u64, 24, 30, 60, 120] {
+            let mut track = LocalTrack::default();
+            let mut previous = 0.0;
+            for frame in 0..fps * 12 {
+                let now = 1_000_000 + frame * 1_000_000 / fps;
+                let tick = ((now - 1_000_000) / TICK_US) as usize;
+                let target = snapshots[tick];
+                let shown = track
+                    .follow(
+                        Pose {
+                            pos: target,
+                            dir: 0.0,
+                        },
+                        life::ALIVE,
+                        now,
+                    )
+                    .pos[1];
+                if frame > fps * 2 {
+                    let distance = shown - previous;
+                    assert!(
+                        distance >= 0.0 && distance < 5.0,
+                        "{fps} fps frame {frame}: moved {distance}"
+                    );
+                    assert!(
+                        target[1] - shown < LocalTrack::TELEPORT_DISTANCE,
+                        "{fps} fps frame {frame}: fell too far behind"
+                    );
+                }
+                previous = shown;
+            }
+        }
+    }
 
     /// The C++ client shows others without any smoothing after some seconds of this.
     #[test]
