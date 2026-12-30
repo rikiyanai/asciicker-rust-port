@@ -129,7 +129,13 @@ fn read_devices(
     mut writer: MessageWriter<Action>,
 ) {
     let scale = windows.single().map_or(1.0, Window::scale_factor);
-    let to_pixel = |position: Vec2| (position * scale).floor().as_ivec2().to_array();
+    #[cfg(target_arch = "wasm32")]
+    let ratio = std::cell::OnceCell::new();
+    let to_pixel = |position: Vec2| {
+        #[cfg(target_arch = "wasm32")]
+        let scale = scale * *ratio.get_or_init(crate::web::pointer_ratio);
+        (position * scale).floor().as_ivec2().to_array()
+    };
 
     if params.screen.is_changed() {
         params.input(&mut actions).clear();

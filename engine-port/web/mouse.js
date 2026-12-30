@@ -32,3 +32,10 @@ export function keepMouse(game, screen) {
     if (isWanted) take();
   });
 }
+
+// A resized backing surface can use a different pixel density from the page.
+// Winit already multiplied the CSS input by devicePixelRatio.
+export function pointerRatio(canvas, density) {
+  const width = canvas.getBoundingClientRect().width * density;
+  return width > 0 && canvas.width > 0 ? canvas.width / width : 1;
+}

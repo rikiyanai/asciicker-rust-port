@@ -44,9 +44,17 @@ extern "C" {
     #[wasm_bindgen(method, js_name = chooseMap)]
     fn choose_map(this: &Page);
 
+    #[wasm_bindgen(method, js_name = pointerRatio)]
+    fn pointer_ratio(this: &Page) -> f32;
+
     /// Lets the player have a file.
     #[wasm_bindgen(method)]
     fn save(this: &Page, name: &str, content: &[u8]);
+}
+
+/// Winit uses devicePixelRatio, but the canvas backing size can be independently scaled.
+pub(crate) fn pointer_ratio() -> f32 {
+    PAGE.with_borrow(|page| page.as_ref().map_or(1.0, Page::pointer_ratio))
 }
 
 thread_local! {

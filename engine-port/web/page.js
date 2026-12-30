@@ -4,7 +4,7 @@ import {
   addressWith, healthOf, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
 import { aboutServer, featuredMaps, findMap, memoryForMap, playButton, shortName, wantedBy } from "./maps.js";
-import { keepMouse } from "./mouse.js";
+import { keepMouse, pointerRatio } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
 import { readGameFile } from "./download.js";
 
@@ -264,6 +264,9 @@ const page = {
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  },
+  pointerRatio() {
+    return pointerRatio(element("game"), window.devicePixelRatio);
   },
   onState(state, notice) {
     gameState = state;

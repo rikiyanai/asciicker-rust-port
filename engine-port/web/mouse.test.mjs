@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { keepMouse } from "./mouse.js";
+import { keepMouse, pointerRatio } from "./mouse.js";
 
 // A browser as far as the mouse goes: it answers requests later, and as the test says.
 let answers;
@@ -117,4 +117,16 @@ test("the mouse is free if first person ends before the browser answers", async 
   document.exitPointerLock();
   await answered;
   assert.ok(!isTaken());
+});
+
+test("map gestures hit backing pixels after browser zoom or a viewport override", () => {
+  const canvas = { width: 492, getBoundingClientRect: () => ({ width: 393.6 }) };
+  for (const density of [1, 1.25, 2, 3]) {
+    const scale = density * pointerRatio(canvas, density);
+    assert.equal(Math.round(764 * scale), 955);
+    assert.equal(Math.round(232 * scale), 290);
+    assert.equal(Math.round(366 * scale), 458);
+  }
+  canvas.getBoundingClientRect = () => ({ width: 0 });
+  assert.equal(pointerRatio(canvas, 2), 1);
 });
