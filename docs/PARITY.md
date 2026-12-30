@@ -46,6 +46,7 @@ standing still with news from having none; whether that was the reason then was 
 
 ## Deliberate differences
 
+- The four maps of the CP437 demo (Moon, garden, campus, Numabe) have the blocks of the port, with its piles, rules and cheese on the Moon, see "The same blocks in the CP437 runtime" in `docs/STRUCTURES.md`. What is said about blocks and C++ below holds for its online servers. Breaking blocks is still off in the demo.
 - Steps (item 422) and pillars (423) are additions, and so are walls, doorways and slabs (424 to 426) (`docs/STRUCTURES.md`). C++ only has the flat and the tall block (420, 421). Everybody feels exactly the boxes that are drawn. Two bits of the item flags that C++ does not use tell which way steps rise. A C++ player on a server of the port does not see these, but cannot walk through them either; the real C++ client was tried with them and plays on (`crates/sim/tests/cpp_client.rs`).
 - Four creatures that players ride, the beetle, the centipede and two spiders (items 430 to 433), of which one spider hunts players until it is beaten, and six waterfalls on the cliffs of the original map come from the Y92 repository, see "From the Y92 repository". A C++ client shows the red marker for a creature and for its rider.
 - Six blocks of each kind lie in piles around the start of every known map, at least 28 from it and from each other, so that they do not crowd a view. Where the map has room, they are 24 from everything else that lies there. C++ has none, unless a test asks for its two.

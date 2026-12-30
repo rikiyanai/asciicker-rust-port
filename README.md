@@ -59,6 +59,7 @@ Windows, lets you hold several keys. Ctrl+C quits.
 | Key | |
 |---|---|
 | W A S D, Space | walk, jump |
+| J | put skis on or take them off |
 | Q, E | turn the camera |
 | R | attack; with a weapon in hand this also happens by itself |
 | F11 | full screen |

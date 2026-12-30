@@ -18,8 +18,9 @@ further file.
 | `is_deck`, `reach` | See "Placing" |
 | `durability` | Hits of a sword that it takes, 3 if nothing is said. After the last one it lies at the feet of who broke it |
 | `drawing` | Stone or wood, and which sides the mesh shows darker |
-| `proposed_sheet` | A sheet that the tool draws for approval and the game does not use yet. To use it, call the field `sheet` |
-| `looks_like` | Shares sheet and mesh with another one |
+| `sheet` | Name of the small sheet, if it does not follow from `slug` |
+| `looks_like` | Shares the mesh with another one |
+| `styles` | Further looks of the same structure: `cheese` for the Moon |
 
 To add one: write the entry, run `cargo run -p asciicker-assetgen --bin structures` in `engine-port`, commit the entry
 with the two files (`git add -f` for the mesh, `*.akm` is ignored). Tests fail if boxes overlap or stick out, if a
@@ -27,9 +28,22 @@ directed structure is not marked as such, and if a sheet or a mesh shows somethi
 (`the_files_of_all_structures_show_their_boxes`). `STRUCTURE_PICTURES=folder cargo test --test structure_pictures --
 --ignored` writes pictures of all of them in the world.
 
-The two structures of C++ (420, 421) have no `drawing`: their files come from C++ and stay as they are. Both show the
-same sheet, so that nobody can tell them apart before they are placed. `yy-flat-block-angles.xp` is a proposal for the
-flat one.
+### Cheese on the Moon
+
+A structure has the same boxes in every style; only its files differ (`yy-wall-cheese-angles.xp`,
+`yy_wall_cheese_mesh.akm`). The style is part of the item (`visual_style_id`: 500 is plain, 512 is cheese) and goes over
+the wire with it, so a block keeps its look wherever it is carried. A map says which style its piles have:
+`block_style` in `src/maps/known.rs`. Only `featured/game_map_y8.a3d` has cheese.
+
+### The same blocks in the CP437 runtime
+
+The C++ demo has all seven kinds on its four maps, with the same files, boxes, piles, rules and styles. Its server lays
+them only when it is built for the page (`ASCIICKER_SOLO_WEB`) and the map is one of the four; online servers keep the
+rules of C++. What it needs is written from here, so change `structures.json` and never the C++ side:
+
+- `CP437_RUNTIME=<checkout> cargo test -p asciicker-sim --test cp437_blocks -- --ignored`: catalog, shapes and scenes
+- `BLOCK_PILES=<checkout>/server/solo_block_piles.generated.h cargo test --lib write_block_piles -- --ignored`: piles
+- copy the sheets and meshes, then run `tests/test_placed_blocks.cpp` and `tests/run_solo_blocks.sh` there
 
 ### The small sheets
 
@@ -37,8 +51,11 @@ They show a structure that is carried or lies on the ground. All are drawn alike
 
 - 24 angles, 15 degrees apart, straight views included. The first one, which the item strip and the inventory show, is
   turned by 135 degrees: a corner like that of the block of C++, and the low end of steps.
-- 1.05 cells for a world unit, 0.7 of the size in the world, and true proportions. Frames are 13 wide and as high as
-  needed: 8 rows for a slab, 14 for a wall. The strip grows with the tallest one.
+- One scale for all and true proportions. Frames are 13 wide and as high as needed. The strip grows with the tallest one.
+- No outline. Edges are half blocks with the key color on the empty side, and sides differ from the top by their shade.
+  Black frames hid the shape.
+- The blocks of a pile lie on one spot, so all of a kind are turned the same way. Of different views at the same depth,
+  cells of each would show.
 - An empty cell is a space in the key color. Any other glyph would erase the game behind the item strip.
 
 ### Placing
@@ -50,7 +67,7 @@ They show a structure that is carried or lies on the ground. All are drawn alike
   floor would need a pillar below the middle of every slab. Nothing holds a deck in the air: beside the last support it
   falls to the ground, and the preview shows that.
 - It cannot be placed into others or into somebody.
-- Taking back needs the player within 6 of its middle, at any height. What stood on it stays where it is, as in C++.
+- Taking back needs the player within 4 of its side, at any height. What stood on it stays where it is, as in C++.
 
 ### On the wire
 
