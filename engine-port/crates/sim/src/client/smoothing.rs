@@ -228,17 +228,18 @@ impl OwnTrack {
     }
 
     pub fn sample(&mut self, now_us: u64) -> Pose {
-        // Safari's millisecond clock alternates 16/17 ms even on a steady
-        // 60 Hz display. At running speed this moves the picture several
-        // extra pixels every third frame. Filter only small phase errors
-        // against the previous display time. A missed frame uses real time.
-        let now_us = match self.shown {
-            Some((_, last)) if (13_667..=19_667).contains(&now_us.saturating_sub(last)) => {
-                let expected = last + 16_667;
-                expected + now_us / 8 - expected / 8
-            }
-            _ => now_us,
-        };
+        // Safari rounds frame times to milliseconds at both 60 and 30 Hz.
+        // Filter small phase errors against the nearest supported cadence.
+        // Preserve elapsed time across a skipped frame or a longer stall.
+        let now_us = self.shown.map_or(now_us, |(_, last)| {
+            let period = match now_us.saturating_sub(last) {
+                13_667..=19_667 => 16_667,
+                30_333..=36_333 => 33_333,
+                _ => return now_us,
+            };
+            let expected = last + period;
+            expected + now_us / 8 - expected / 8
+        });
         let target = self.way.sample(now_us);
         let pose = match self.shown {
             None => target,
@@ -368,11 +369,16 @@ mod tests {
 
     #[test]
     fn phone_timer_rounding_does_not_make_the_ground_pulse() {
+        check_phone_clock(60);
+        check_phone_clock(30);
+    }
+
+    fn check_phone_clock(hz: u64) {
         let mut track = OwnTrack::default();
         let mut previous = 0.0;
         let mut next = 0_u32;
-        for frame in 0..360_u64 {
-            let now = 1_000_000 + (frame * 1000 / 60) * 1000;
+        for frame in 0..6 * hz {
+            let now = 1_000_000 + (frame * 1000 / hz) * 1000;
             while u64::from(next) * TICK_US <= now - 1_000_000 {
                 let pose = Pose {
                     pos: [next as f32 * 2.8, 0.0, 0.0],
@@ -384,8 +390,8 @@ mod tests {
             let x = track.sample(now).pos[0];
             if frame > 90 {
                 // 1.5 cells per world unit, 24 device pixels per cell.
-                let error = ((x - previous) - 1.4_f32).abs() * 36.0;
-                assert!(error < 0.5, "frame {frame} deviates by {error} pixels");
+                let error = ((x - previous) - 84.0 / hz as f32).abs() * 36.0;
+                assert!(error < 0.5, "{hz} Hz frame {frame} deviates by {error} pixels");
             }
             previous = x;
         }
