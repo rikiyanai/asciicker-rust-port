@@ -32,6 +32,7 @@ const HEIGHT: i32 = 16;
 const CENTER: [i32; 2] = [WIDTH / 2, HEIGHT / 2];
 /// Lines of text below the map.
 const INFO_LINES: i32 = 2;
+pub(super) const MAP_ROWS: i32 = INFO_LINES + HEIGHT + 2;
 /// Size of what brings the map back, large enough for a finger.
 const TAB: [i32; 2] = [6, 5];
 /// Side of a cell in world units.
@@ -105,7 +106,7 @@ fn draw_minimap(
     map.paint(&mut cells);
     if fits(&cells) {
         let left = cells.width() - WIDTH - 2;
-        let height = INFO_LINES + HEIGHT + 2;
+        let height = MAP_ROWS;
         areas.add(UiTarget::Minimap, left, 0, WIDTH + 2, height);
         if ui.has_touch {
             let text = "< SWIPE TO HIDE >";

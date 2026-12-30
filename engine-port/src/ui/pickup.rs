@@ -91,6 +91,28 @@ pub fn paint(
     pictures: &[&SpriteAtlas],
     focus: Option<usize>,
 ) -> PickupStrip {
+    paint_above(cells, scene_shift, pictures, focus, 0)
+}
+
+fn strip_top(rows: i32, height: i32, reserved: i32) -> i32 {
+    let middle = rows / 2 - 2;
+    let normal = middle - (middle - height) / 2;
+    // Keep a clear row above the map so its swipe hint and touch area agree.
+    // On short screens do not push a pickup over the player.
+    if reserved > 0 && reserved + height + 2 < middle {
+        normal.max(reserved + height + 2)
+    } else {
+        normal
+    }
+}
+
+fn paint_above(
+    cells: &mut UiCells,
+    scene_shift: i32,
+    pictures: &[&SpriteAtlas],
+    focus: Option<usize>,
+    reserved: i32,
+) -> PickupStrip {
     let size = |picture: &SpriteAtlas| picture.frame_size.map(|v| v as i32);
     // Width with a line after each item.
     let mut width = 0;
@@ -105,8 +127,7 @@ pub fn paint(
     let height = pictures.iter().map(|p| size(p)[1]).max().unwrap_or(0);
     let width: i32 = pictures.iter().map(|p| size(p)[0] + 1).sum();
 
-    let middle = cells.height() / 2 - 2;
-    let top = middle - (middle - height) / 2;
+    let top = strip_top(cells.height(), height, reserved);
     let bottom = top - height - 1;
     let mut x = scene_shift / 2 + (cells.width() - (width - 1)) / 2;
     let mut edges = vec![x];
@@ -196,7 +217,22 @@ fn draw_strip(
     }
     let picture = |item: &PickupItem| sprites.loaded.get(&item.sprite);
     let pictures: Vec<_> = items.0.iter().map_while(picture).collect();
-    *strip = paint(&mut cells, ui.scene_shift, &pictures, ui.pickup_focus);
+    let reserved = if ui.has_touch
+        && areas
+            .hit([cells.width() - 1, 0], |t| t == UiTarget::Minimap)
+            .is_some()
+    {
+        super::minimap::MAP_ROWS
+    } else {
+        0
+    };
+    *strip = paint_above(
+        &mut cells,
+        ui.scene_shift,
+        &pictures,
+        ui.pickup_focus,
+        reserved,
+    );
     strip.mark(&mut areas);
     let [bottom, top] = strip.rows;
     for (edges, item) in strip.edges.windows(2).zip(&items.0) {
@@ -212,6 +248,19 @@ fn draw_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portrait_pickups_leave_the_whole_map_swipeable() {
+        for rows in [84, 86, 90] {
+            for h in [8, 12, 15] {
+                let map = super::super::minimap::MAP_ROWS;
+                let top = strip_top(rows, h, map);
+                assert!(top - h - 1 > map);
+                assert!(top < rows / 2 - 2);
+            }
+        }
+        assert_eq!(strip_top(40, 8, 20), strip_top(40, 8, 0));
+    }
 
     #[test]
     fn a_text_goes_above_the_strip() {
