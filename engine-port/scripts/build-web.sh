@@ -12,13 +12,14 @@ mkdir .web
 build_wasm asciicker .web asciicker web
 ${ASCIICKER:-cargo run --release --} web-pack --web .web "$@"
 
-cp web/index.html web/page.css web/page.js web/address.js web/maps.js web/mouse.js web/rain.js .web/
+cp web/index.html web/page.css web/page.js web/download.js web/address.js web/maps.js web/mouse.js web/rain.js .web/
 cp web/asciicker-license.txt .web/ # Gumix's maps, models and sprites
 node web/libraries.mjs .web/libraries.txt $target
 cp assets/icons/app.png .web/icon.png
 version=$(cat .web/* | sha256sum | cut -c1-12)
 size=$(wc -c < .web/asciicker_bg.wasm | tr -d ' ')
-sed -i "s/__VERSION__/$version/g; s/__WASM_SIZE__/$size/" .web/index.html
+pack_size=$(wc -c < .web/game.pack | tr -d ' ')
+sed -i "s/__PACK_SIZE__/$pack_size/; s/__VERSION__/$version/g; s/__WASM_SIZE__/$size/" .web/index.html
 sed -i -e '/__SKINS__/{r .web/skins.html' -e 'd}' .web/index.html
 rm .web/skins.html
 sed -i "s/\(from \"[^\"]*\.js\)\"/\1?v=$version\"/" .web/page.js

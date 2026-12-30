@@ -21,6 +21,9 @@ pub(super) struct KnownMap {
     title: &'static str,
     /// For maps without a start that do not reach the default one.
     pub start: Option<[f32; 2]>,
+    /// Where the view looks at first, in degrees, if something hides the player from where the map
+    /// says.
+    pub yaw: Option<f32>,
     /// Definition and place on the ground of items that are missing in the map.
     items: &'static [(u16, [f32; 2])],
     /// `[west, east, south, north]` of ground near the start that players do not get to on foot.
@@ -46,6 +49,7 @@ const fn known(file: &'static str, title: &'static str) -> KnownMap {
         file,
         title,
         start: None,
+        yaw: None,
         items: &[],
         walled_off: &[],
     }
@@ -99,6 +103,8 @@ const KNOWN_MAPS: &[KnownMap] = &[
     KnownMap {
         // The yards south of the start.
         walled_off: &[[1667.0, 1907.0, 1439.0, 1549.0]],
+        // To the north the roof of a house fills the view.
+        yaw: Some(180.0),
         ..known("numabe_town/output.a3d", "NUMABE")
     },
     known("sculpture_garden.a3d", "SCULPTURE GARDEN"),
@@ -118,6 +124,9 @@ const DISTANCES: [(f32, f32); 4] = [
 ];
 /// How far they are from where players appear, so that they do not crowd the first view.
 const FROM_START: f32 = 28.0;
+/// Except the first pile: it is in the first view, also on a phone, which shows 16 units to each side.
+/// Nobody finds blocks that are nowhere to be seen.
+const NEAREST: i32 = 12;
 /// How much the ground below a pile may rise, in raw heights, and how far it may be from its middle,
 /// so that no pile lies half in a slope.
 const EVEN: f32 = 40.0;
@@ -130,6 +139,8 @@ pub(super) const ROOM_ABOVE: f32 = 240.0;
 /// What is on a map already.
 pub(super) struct Surroundings<'a> {
     pub start: [f32; 3],
+    /// Which way players look there, in degrees.
+    pub yaw: f32,
     pub water: f32,
     pub terrain: &'a RuntimeTerrain,
     pub items: &'a [MapItem],
@@ -179,6 +190,13 @@ pub(super) fn blocks_around(
         let is_free = is_even && points.clone().all(|point| is_open(point) == Some(true));
         is_free.then_some(middle)
     };
+    let first = first_place(map, |at| {
+        let height = look(at)?;
+        (height - ground([start[0], start[1]]).unwrap_or(start[2]))
+            .abs()
+            .le(&32.0)
+            .then_some(height)
+    });
     let mut looked_at = HashMap::new();
     let level = ground([start[0], start[1]]).unwrap_or(start[2]);
     let mut lay_out = |(between, from_items): (f32, f32), (spaces, most): (i32, f32)| {
@@ -191,7 +209,8 @@ pub(super) fn blocks_around(
         let enemies = map.generators.iter().map(|g| (g.pos, FROM_ENEMIES));
         let mut taken: Vec<([f32; 3], f32)> = items.chain(enemies).collect();
         taken.push((start, FROM_START));
-        let mut places = Vec::new();
+        let mut places = Vec::from_iter(first);
+        taken.extend(first.map(|pos| (pos, between)));
         for offset in circle {
             if places.len() == kinds.len() {
                 break;
@@ -238,6 +257,32 @@ pub(super) fn blocks_around(
         ));
     }
     blocks
+}
+
+/// Where the first pile lies: ahead of who has just begun, or else as little beside or behind them as
+/// possible.
+fn first_place(map: &Surroundings, look: impl Fn([f32; 2]) -> Option<f32>) -> Option<[f32; 3]> {
+    /// How far beside and before or behind them it can be to be seen. The screen shows more ground
+    /// up and down than to the sides.
+    const ASIDE: i32 = 13;
+    const AHEAD: i32 = 22;
+    let (sin, cos) = map.yaw.to_radians().sin_cos();
+    let ways = (-AHEAD..=AHEAD).flat_map(|ahead| (-ASIDE..=ASIDE).map(move |aside| [aside, ahead]));
+    let mut ways: Vec<[i32; 2]> = ways
+        .filter(|[aside, ahead]| aside * aside + ahead * ahead >= NEAREST * NEAREST)
+        .collect();
+    ways.sort_by_key(|[aside, ahead]| aside.abs() + ahead.abs() + if *ahead < 0 { 20 } else { 0 });
+    let items = map.items.iter().map(|item| (item.pos, PICKUP_RADIUS + 4.0));
+    let enemies = map.generators.iter().map(|g| (g.pos, FROM_ENEMIES));
+    let taken: Vec<([f32; 3], f32)> = items.chain(enemies).collect();
+    ways.into_iter().find_map(|way| {
+        let [aside, ahead] = way.map(|v| v as f32);
+        let x = map.start[0] + aside * cos - ahead * sin;
+        let y = map.start[1] + aside * sin + ahead * cos;
+        let is_apart = |([a, b, _], distance): &([f32; 3], f32)| (x - a).hypot(y - b) >= *distance;
+        let height = taken.iter().all(is_apart).then(|| look([x, y])).flatten()?;
+        Some([x, y, height])
+    })
 }
 
 pub(super) fn find(map: &Path) -> Option<&'static KnownMap> {

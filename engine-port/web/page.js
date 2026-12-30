@@ -6,6 +6,7 @@ import {
 import { aboutServer, featuredMaps, findMap, memoryForMap, playButton, shortName, wantedBy } from "./maps.js";
 import { keepMouse } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
+import { readGameFile } from "./download.js";
 
 const SETTINGS = "asciicker.json"; // Of the game, which reads it when it starts.
 let reservedMemory = 0; // Megabytes already reserved by the game.
@@ -86,18 +87,18 @@ async function showMaps() {
   server.hidden = true;
   server.addEventListener("change", askOther);
   online.push(server);
-  const rows = (maps) => maps.map((map) => row({ map },
-    map.title === "MOON" ? "Moon (Y8 demo)" : map.title, shortName(map.map)));
   const featured = featuredMaps(list);
   const isFeatured = (map) => featured.includes(map);
+  const rows = (maps) => maps.map((map) => row({ map },
+    map.title === "MOON" ? "Moon (Y8 demo)" : map.title, isFeatured(map) ? "" : shortName(map.map)));
+  // Keep the four shared maps first even on a host that advertises a server.
   const groups = [
-    ["WITH OTHERS", online],
     ["MAPS", rows(featured)],
-    ["ALONE, IN THIS PAGE", rows(list.filter((map) => !map.is_other && !isFeatured(map)))],
-    ["ALONE, ON MAPS FOR TESTS", rows(list.filter((map) => map.is_other && !isFeatured(map)))],
+    ["WITH OTHERS", online],
+    ["OTHER SOLO MAPS", rows(list.filter((map) => !map.is_other && !isFeatured(map)))],
+    ["TEST MAPS", rows(list.filter((map) => map.is_other && !isFeatured(map)))],
   ];
-  // Without a server here the maps are what most want.
-  if (ownHost === null) groups.push(groups.shift());
+  if (ownHost === null) groups.push(...groups.splice(1, 1));
   element("list").replaceChildren(...groups.filter(([, rows]) => rows.length).flatMap(
     ([title, rows]) => [Object.assign(document.createElement("h3"), { textContent: title }), ...rows],
   ));
@@ -207,9 +208,8 @@ async function download() {
     load(name, (part) => {
       done[name] = part * shares[name];
       progress = Math.min(Object.values(done).reduce((a, b) => a + b), 0.99);
-      movedAt = Date.now();
       showButton();
-    }, size);
+    }, size, () => { movedAt = Date.now(); });
   const stopped = "The download has stopped. If it does not go on, refresh the page.";
   const watch = setInterval(() => {
     const { textContent } = element("status");
@@ -220,7 +220,7 @@ async function download() {
     const [module, wasm, pack] = await Promise.all([
       import(`./asciicker.js?v=${build.version}`),
       fetchPart("asciicker_bg.wasm", build.wasmSize),
-      fetchPart("game.pack"),
+      fetchPart("game.pack", build.packSize),
     ]);
     await module.default({ module_or_path: wasm });
     [game, files] = [module, pack];
@@ -239,20 +239,11 @@ async function request(name) {
 }
 
 /** Bytes of a file of this page. Tells how much of it there is, from 0 to 1. */
-async function load(name, onProgress, size) {
+async function load(name, onProgress, size, onBytes) {
   const answer = await request(name);
+  const decodedSize = size != null;
   size ??= Number(answer.headers.get("Content-Length"));
-  const chunks = [];
-  let done = 0;
-  for (const reader = answer.body.getReader(); ; ) {
-    const { value } = await reader.read();
-    if (!value) break;
-    chunks.push(value);
-    done += value.length;
-    if (size) onProgress(Math.min(done / size, 1));
-  }
-  onProgress(1);
-  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+  return readGameFile(answer, size, onProgress, name === "asciicker_bg.wasm", onBytes, decodedSize);
 }
 
 /** What the game calls. */

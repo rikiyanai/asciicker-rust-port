@@ -1,8 +1,9 @@
 use bevy::prelude::*;
 
 use super::ascii_cell_grid::AsciiCellGrid;
-use super::glyph_atlas::char_data;
+use super::glyph_atlas::append_chars;
 use crate::render::extended_cells::ExtendedCells;
+use crate::render::glide::{Layer, Layers, Shift};
 
 /// GPU uniform data matching the WGSL `Uniforms` struct layout.
 ///
@@ -16,6 +17,14 @@ pub struct AsciiUniforms {
     pub font_height: u32,
     /// Left and upper margin of the grid in pixels.
     pub origin: [u32; 2],
+    /// [`Shift`] of the ground.
+    pub cells: [f32; 2],
+    pub growth: f32,
+    pub slope: f32,
+    pub center: [f32; 2],
+    /// Without it every cell stands where it is.
+    pub is_gliding: u32,
+    pub unused: u32,
 }
 
 /// Main World resource holding font rendering configuration.
@@ -35,7 +44,7 @@ pub struct AsciiRenderConfig {
 
 /// Render World resource containing extracted grid data ready for GPU upload.
 ///
-/// Created each frame by the extract system, consumed by the prepare system.
+/// Filled each frame by the extract system, consumed by the prepare system.
 /// Data is stored as flat byte arrays matching Rgba8Unorm texture format.
 #[derive(Resource)]
 pub struct ExtractedAsciiGrid {
@@ -43,7 +52,7 @@ pub struct ExtractedAsciiGrid {
     pub width: u32,
     /// Grid height in cells.
     pub height: u32,
-    /// See [`char_data`].
+    /// See [`super::glyph_atlas::char_data`].
     pub char_data: Vec<u8>,
     /// Foreground color data: 4 bytes per cell (RGBA).
     pub fg_data: Vec<u8>,
@@ -55,6 +64,63 @@ pub struct ExtractedAsciiGrid {
     pub font_height: u32,
     /// Left and upper margin of the grid in pixels.
     pub origin: [u32; 2],
+    /// Set if the pictures have the ground of [`add_layers`] behind them.
+    pub shift: Option<Shift>,
+}
+
+/// Puts the picture of the ground behind that of the grid, and into the spare channels how the
+/// cells of the grid move. The shader explains them. The data has twice as many rows then.
+pub fn add_layers(data: &mut ExtractedAsciiGrid, layers: &Layers, extended: &ExtendedCells) {
+    let count = (data.width * data.height) as usize;
+    let ground = layers.ground.as_ref();
+    let ground = ground.filter(|ground| (ground.width, ground.height) == (data.width, data.height));
+    let (Some(shift), Some(ground)) = (layers.shift, ground) else {
+        return stand_still(data);
+    };
+    if layers.cells.len() != count {
+        return stand_still(data);
+    }
+    data.shift = Some(shift);
+    let (width, height) = (data.width as i32, data.height as i32);
+    for (texel, back) in data
+        .fg_data
+        .chunks_exact_mut(4)
+        .zip(data.bg_data.chunks_exact_mut(4))
+    {
+        (texel[3], back[3]) = (0, 0);
+    }
+    for (i, layer) in layers.cells.iter().enumerate() {
+        match layer {
+            Layer::Ground => {}
+            Layer::Fixed => data.fg_data[4 * i + 3] = 255,
+            Layer::Moving(moved) => {
+                data.fg_data[4 * i + 3] = 128;
+                for (axis, moved) in moved.iter().enumerate() {
+                    let steps = (moved.clamp(-1.0, 1.0) * 127.0).round() + 127.0;
+                    data.char_data[4 * i + 2 + axis] = steps as u8;
+                }
+                let (x, y) = (i as i32 % width, i as i32 / width);
+                for y in (y - 1).max(0)..=(y + 1).min(height - 1) {
+                    for x in (x - 1).max(0)..=(x + 1).min(width - 1) {
+                        data.bg_data[4 * (y * width + x) as usize + 3] = 255;
+                    }
+                }
+            }
+        }
+    }
+    append_chars(&mut data.char_data, ground, extended);
+    data.fg_data
+        .extend_from_slice(bytemuck::cast_slice(&ground.fg_colors));
+    data.bg_data
+        .extend_from_slice(bytemuck::cast_slice(&ground.bg_colors));
+}
+
+/// The textures keep their size when nothing moves.
+fn stand_still(data: &mut ExtractedAsciiGrid) {
+    data.shift = None;
+    for data in [&mut data.char_data, &mut data.fg_data, &mut data.bg_data] {
+        data.resize(2 * data.len(), 0);
+    }
 }
 
 /// Convert an `AsciiCellGrid` and `AsciiRenderConfig` into GPU-ready byte data.
@@ -66,15 +132,44 @@ pub fn extract_grid_data(
     extended: &ExtendedCells,
     config: &AsciiRenderConfig,
 ) -> ExtractedAsciiGrid {
-    ExtractedAsciiGrid {
+    let mut data = ExtractedAsciiGrid {
         width: grid.width,
         height: grid.height,
-        char_data: char_data(grid, extended),
-        fg_data: bytemuck::cast_slice(&grid.fg_colors).to_vec(),
-        bg_data: bytemuck::cast_slice(&grid.bg_colors).to_vec(),
+        char_data: Vec::new(),
+        fg_data: Vec::new(),
+        bg_data: Vec::new(),
         font_width: config.font_width,
         font_height: config.font_height,
         origin: config.origin,
+        shift: None,
+    };
+    data.refill(grid, extended, config);
+    data
+}
+
+impl ExtractedAsciiGrid {
+    pub(super) fn refill(
+        &mut self,
+        grid: &AsciiCellGrid,
+        extended: &ExtendedCells,
+        config: &AsciiRenderConfig,
+    ) {
+        self.width = grid.width;
+        self.height = grid.height;
+        self.font_width = config.font_width;
+        self.font_height = config.font_height;
+        self.origin = config.origin;
+        self.shift = None;
+        // Reserve both planes together. Do not allocate a second grid per frame.
+        for bytes in [&mut self.char_data, &mut self.fg_data, &mut self.bg_data] {
+            bytes.clear();
+            bytes.reserve(8 * grid.char_indices.len());
+        }
+        append_chars(&mut self.char_data, grid, extended);
+        self.fg_data
+            .extend_from_slice(bytemuck::cast_slice(&grid.fg_colors));
+        self.bg_data
+            .extend_from_slice(bytemuck::cast_slice(&grid.bg_colors));
     }
 }
 
@@ -100,6 +195,37 @@ mod tests {
             origin: [3, 5],
             font_atlas_handle: Handle::default(),
         }
+    }
+
+    #[test]
+    fn reuse_grid_after_gliding_and_resize() {
+        let mut grid = make_grid(4, 2);
+        let mut config = make_config();
+        let extended = ExtendedCells::default();
+        let mut data = extract_grid_data(&grid, &extended, &config);
+        let glyphs = data.char_data.as_ptr();
+        let mut ground = grid.clone();
+        ground.char_indices[0] = 66;
+        let layers = Layers {
+            shift: Some(Shift::default()),
+            ground: Some(ground),
+            cells: vec![Layer::Moving([0.5, 0.25]); 8],
+            is_on: true,
+        };
+        add_layers(&mut data, &layers, &extended);
+        assert_eq!(data.char_data[32], 66);
+        assert_eq!(data.char_data.as_ptr(), glyphs);
+        grid = make_grid(2, 1);
+        grid.char_indices[0] = 65;
+        config.origin = [7, 9];
+        data.refill(&grid, &extended, &config);
+        add_layers(&mut data, &layers, &extended);
+        assert_eq!(data.char_data.as_ptr(), glyphs);
+        assert_eq!(data.char_data.len(), 16);
+        assert_eq!(&data.char_data[..4], &[65, 0, 0, 255]);
+        assert_eq!(data.origin, config.origin);
+        assert!(data.shift.is_none());
+        assert_eq!(data.fg_data[3], 255);
     }
 
     #[test]
@@ -171,8 +297,8 @@ mod tests {
     }
 
     #[test]
-    fn uniforms_struct_is_16_bytes() {
-        assert_eq!(std::mem::size_of::<AsciiUniforms>(), 16);
+    fn uniforms_have_the_size_of_the_shader() {
+        assert_eq!(std::mem::size_of::<AsciiUniforms>(), 48);
     }
 
     #[test]
@@ -181,9 +307,15 @@ mod tests {
             font_width: 10,
             font_height: 16,
             origin: [0; 2],
+            cells: [0.0; 2],
+            growth: 0.0,
+            slope: 0.0,
+            center: [0.0; 2],
+            is_gliding: 0,
+            unused: 0,
         };
         let bytes: &[u8] = bytemuck::bytes_of(&uniforms);
-        assert_eq!(bytes.len(), 16);
+        assert_eq!(bytes.len(), 48);
         // First 4 bytes: font_width = 10 (little-endian)
         assert_eq!(bytes[0], 10);
         assert_eq!(bytes[1], 0);

@@ -85,6 +85,12 @@ pub struct GameCamera {
     /// shimmering while the camera moves without turning. C++ `int_flag`.
     pub snap_to_cells: bool,
 
+    /// Whether the camera has moved since it last turned. Then the picture can stay on whole cells.
+    pub is_settled: bool,
+
+    /// The output moves the picture by less than a cell, see [`super::glide`].
+    pub glides: bool,
+
     /// Position, yaw and buffer size of the previous `update`.
     pub previous: Option<([f32; 3], f32, [f64; 2])>,
 
@@ -116,6 +122,8 @@ impl Default for GameCamera {
             mul: [0.0; 6],
             add: [0.0; 3],
             snap_to_cells: true,
+            is_settled: true,
+            glides: false,
             previous: None,
             light_dir: [0.5, 0.0, 0.5],
             light_ambient: 0.5,
@@ -220,17 +228,15 @@ impl GameCamera {
         match self.previous {
             Some((pos, yaw, previous_size)) if previous_size == size => {
                 if pos != self.pos {
-                    self.snap_to_cells = true;
+                    self.is_settled = true;
                 }
                 if yaw != self.yaw {
-                    self.snap_to_cells = false;
+                    self.is_settled = false;
                 }
             }
-            _ => self.snap_to_cells = true,
+            _ => self.is_settled = true,
         }
-        if self.perspective {
-            self.snap_to_cells = false;
-        }
+        self.snap_to_cells = self.is_settled && !self.perspective;
         self.previous = Some((self.pos, self.yaw, size));
     }
 
@@ -244,6 +250,61 @@ impl GameCamera {
         } else {
             [x, y, z]
         }
+    }
+
+    /// This camera without snapping.
+    pub(super) fn exact(&self) -> Self {
+        let mut camera = self.clone();
+        camera.snap_to_cells = false;
+        let tm = &camera.view_tm;
+        camera.add = camera.screen_offset([tm[12], tm[13], tm[14]]);
+        camera
+    }
+
+    /// Makes the matrices agree with the offset that is used for drawing.
+    pub(super) fn look_through_offset(&mut self) {
+        self.view_tm[12] = self.add[0];
+        self.view_tm[13] = self.add[1];
+        self.inv_tm = invert_4x4(&self.view_tm);
+    }
+
+    /// Samples that one render-space unit forward covers at the player.
+    pub(super) fn samples_per_level_unit(&self) -> f64 {
+        SIN30 * self.samples_per_unit()
+    }
+
+    /// Moves the camera level to the nearest place at which its position has whole cells as its
+    /// distance from the origin on the screen. Returns by how many samples the picture that it sees
+    /// there has to be moved.
+    pub(super) fn step_onto_cells(&mut self) -> [f64; 2] {
+        let cells = HEIGHT_CELLS as f64;
+        let [x, y, z] = self.pos.map(f64::from);
+        let [a, b, c, d] = [self.mul[0], self.mul[1], self.mul[2], self.mul[3]];
+        let at = [
+            (a * x + c * y) * cells,
+            (b * x + d * y) * cells + self.mul[5] * z,
+        ];
+        let step = at.map(|v| (v / 2.0).round() * 2.0 - v);
+        let determinant = a * d - b * c;
+        let way = [
+            (d * step[0] - c * step[1]) / determinant,
+            (a * step[1] - b * step[0]) / determinant,
+        ];
+        self.pos[0] = (x + way[0] / cells) as f32;
+        self.pos[1] = (y + way[1] / cells) as f32;
+        step
+    }
+
+    /// Cell of a position with a raw height, and by how many cells its picture is moved if the
+    /// output can do that. `None` if it is behind a perspective camera.
+    pub fn place(&self, pos: [f32; 3]) -> Option<([i32; 2], [f32; 2])> {
+        if !self.glides || self.sphere_view.is_some() {
+            return Some((self.project_to_cell(pos)?, [0.0; 2]));
+        }
+        let cells = HEIGHT_CELLS as f32;
+        let point = [pos[0] * cells, pos[1] * cells, pos[2]].map(f64::from);
+        let (camera, moved) = super::glide::locked(&self.exact(), point)?;
+        Some((camera.project_to_cell(pos)?, moved))
     }
 
     /// Distance of a render-space point along the view direction, in focal lengths.

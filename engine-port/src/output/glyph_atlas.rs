@@ -47,11 +47,19 @@ pub fn with_extended_glyphs(font: &[u8], cell_px: usize, atlas: &[u8]) -> Vec<u8
 
 /// For every cell the number of its glyph in the picture: low byte, high byte, 0, 255.
 pub fn char_data(grid: &AsciiCellGrid, extended: &ExtendedCells) -> Vec<u8> {
+    let mut data = Vec::new();
+    append_chars(&mut data, grid, extended);
+    data
+}
+
+pub(super) fn append_chars(out: &mut Vec<u8>, grid: &AsciiCellGrid, extended: &ExtendedCells) {
     let glyph = |glyph: u16| {
         let [low, high] = glyph.to_le_bytes();
         [low, high, 0, 255]
     };
-    let mut data = vec![0; 4 * grid.char_indices.len()];
+    let start = out.len();
+    out.resize(start + 4 * grid.char_indices.len(), 0);
+    let data = &mut out[start..];
     for (texel, &index) in data.as_chunks_mut().0.iter_mut().zip(&grid.char_indices) {
         *texel = glyph(index);
     }
@@ -60,7 +68,6 @@ pub fn char_data(grid: &AsciiCellGrid, extended: &ExtendedCells) -> Vec<u8> {
             data[4 * index..4 * index + 4].copy_from_slice(&glyph(256 + place));
         }
     }
-    data
 }
 
 #[cfg(test)]

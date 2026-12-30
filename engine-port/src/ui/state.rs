@@ -9,6 +9,8 @@ use bevy::prelude::*;
 pub struct UiState {
     pub show_inventory: bool,
     pub show_minimap: bool,
+    /// Whether to show what only fingers need.
+    pub has_touch: bool,
     /// Hides the local player, the bars and the minimap.
     pub clean_view: bool,
     /// Camera, light and water as text.
@@ -43,6 +45,7 @@ impl Default for UiState {
         Self {
             show_inventory: false,
             show_minimap: true,
+            has_touch: false,
             clean_view: false,
             show_camera_text: false,
             show_player_list: false,

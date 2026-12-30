@@ -12,6 +12,7 @@ use asciicker_sim::server::{PICKUP_RADIUS, blocks, is_in_reach};
 use bevy::prelude::*;
 
 use super::Game;
+use crate::actors::items::HeldPreview;
 use crate::asset_loader::constants::HEIGHT_SCALE;
 use crate::input::{Action, Intent, Pickup, Situation};
 use crate::render::camera::GameCamera;
@@ -135,10 +136,11 @@ pub(super) fn send(
             }
             Action::PlaceHeld => {
                 let held = held_block(client).map(|(item, _)| (item.item_id, item.definition));
+                let carried = carried_blocks(client).next();
                 if let Some((placed, definition)) = held {
                     client.place_item(placed, running.lift);
                     running.hand.wish = Some(Wish::Next { placed, definition });
-                } else if let Some(item) = carried_block(client) {
+                } else if let Some(item) = carried {
                     running.hand.hold(client, item, time.elapsed());
                 }
             }
@@ -174,13 +176,13 @@ fn is_block(client: &ClientSession, item_id: u16) -> bool {
         .is_some_and(|kind| kind.block.is_some())
 }
 
-/// The first block that the player has.
-fn carried_block(client: &ClientSession) -> Option<u16> {
-    let mut items = client.owned_items();
+/// The blocks that the player has.
+fn carried_blocks(client: &ClientSession) -> impl Iterator<Item = u16> {
     let is_block = |item: &&ItemChange| {
         catalog::item(item.definition).is_some_and(|kind| kind.block.is_some())
     };
-    items.find(is_block).map(|item| item.item_id)
+    let items = client.owned_items().filter(is_block);
+    items.map(|item| item.item_id)
 }
 
 /// All blocks that stand somewhere.
@@ -204,6 +206,7 @@ pub(super) fn describe_situation(
     camera: Res<GameCamera>,
     config: Res<RenderConfig>,
     strip: Res<PickupStrip>,
+    preview: Res<HeldPreview>,
     mut pickups: ResMut<PickupItems>,
     mut situation: ResMut<Situation>,
 ) {
@@ -278,7 +281,13 @@ pub(super) fn describe_situation(
             weapon: weapon.map(|item| item.item_id),
             target_in_reach,
             placeable: held_block(client).is_some(),
-            carries_block: carried_block(client).is_some(),
+            carries_block: carried_blocks(client).next().is_some(),
+            blocks: carried_blocks(client).count(),
+            has_room: preview.0.is_some(),
+            block_in_reach: near
+                .iter()
+                .find(|(_, _, kind)| kind.block.is_some())
+                .map(|(_, item, _)| (item.item_id, blocks::told(item).is_some())),
             pickups: near
                 .iter()
                 .map(|(_, item, kind)| Pickup {

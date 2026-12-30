@@ -475,6 +475,26 @@ const HOUSE: [(&str, [f32; 2], f32, [f32; 3]); 12] = [
 ];
 
 #[test]
+fn a_block_goes_beside_who_is_in_the_way() {
+    let (mut server, mut client, mut watcher) = start_with_items(&[item_id::BLOCK; 2], 90.0);
+    let told = place(&mut server, [&mut client, &mut watcher], 1);
+    let usual = told.expect("nobody is in the way").pos;
+    client.act(item_action::PICKUP, 1);
+    server.tick();
+
+    server.player_mut(1).unwrap().body.teleport(usual);
+    let told = place(&mut server, [&mut client, &mut watcher], 2);
+    let aside = blocks::told(&told.expect("there is room beside the other player")).unwrap();
+    let gap = [0, 1].map(|i| ((usual[i] - aside.pos[i]).abs() - aside.half_extent).max(0.0));
+    assert!(
+        gap[0].hypot(gap[1]) > 0.0,
+        "{aside:?} is in the other player"
+    );
+    let away = [0, 1].map(|i| aside.pos[i] - START[i]);
+    assert!(away[0].hypot(away[1]) < 14.0, "{aside:?} is far away");
+}
+
+#[test]
 fn slabs_are_stacked_as_high_as_players_reach() {
     let (mut server, mut client, mut watcher) = start_with_items(&[id("yy_slab"); 12], 90.0);
     let mut next = |item| place(&mut server, [&mut client, &mut watcher], item);

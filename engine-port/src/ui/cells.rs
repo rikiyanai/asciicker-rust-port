@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use crate::asset_loader::constants::SPRITE_TRANSPARENT_INDEX;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
+use crate::render::glide::Layer;
 use crate::render::glyph_coverage::average_glyph;
 use crate::render::resolve_bridge::XTERM_256_PALETTE;
 use crate::render::sprite_atlas::SpriteAtlas;
@@ -82,6 +83,9 @@ pub struct UiCells {
     height: i32,
     cells: Vec<AnsiCell>,
     touched: Vec<bool>,
+    /// By how many cells the output moves what is drawn now, and what each cell got.
+    moved: [f32; 2],
+    moves: Vec<[f32; 2]>,
     has_world: bool,
 }
 
@@ -99,8 +103,14 @@ impl UiCells {
         self.height = (cells.len() / width as usize) as i32;
         self.touched.clear();
         self.touched.resize(cells.len(), false);
+        self.moves.resize(cells.len(), [0.0; 2]);
         std::mem::swap(&mut self.cells, cells);
         self.has_world = true;
+    }
+
+    /// Whether this frame has a world below the interface.
+    pub(super) fn has_world(&self) -> bool {
+        self.has_world
     }
 
     pub fn width(&self) -> i32 {
@@ -123,7 +133,7 @@ impl UiCells {
     /// The cell at a position, to change it. `None` outside the grid.
     pub fn cell_mut(&mut self, x: i32, y: i32) -> Option<&mut AnsiCell> {
         let i = self.index(x, y)?;
-        self.touched[i] = true;
+        self.touch(i);
         Some(&mut self.cells[i])
     }
 
@@ -161,6 +171,33 @@ impl UiCells {
     pub fn clear(&mut self, cell: AnsiCell) {
         self.cells.fill(cell);
         self.touched.fill(true);
+        self.moves.fill([0.0; 2]);
+    }
+
+    fn touch(&mut self, i: usize) {
+        self.touched[i] = true;
+        self.moves[i] = self.moved;
+    }
+
+    /// Draws something that belongs to a place in the world, at the cell and with the rest that
+    /// [`GameCamera::place`](crate::render::camera::GameCamera::place) gives.
+    pub fn moved(&mut self, moved: [f32; 2], draw: impl FnOnce(&mut Self)) {
+        let before = std::mem::replace(&mut self.moved, moved);
+        draw(self);
+        self.moved = before;
+    }
+
+    /// Tells the output which cells belong to the interface.
+    pub fn mark(&self, layers: &mut [Layer]) {
+        let cells = self.touched.iter().zip(&self.moves).zip(layers);
+        for ((&is_touched, &moved), layer) in cells {
+            if is_touched {
+                *layer = match moved {
+                    [0.0, 0.0] => Layer::Fixed,
+                    moved => Layer::Moving(moved),
+                };
+            }
+        }
     }
 
     /// One line of at most `max_width` cells, up to the first newline. As in C++
@@ -246,10 +283,12 @@ impl UiCells {
                 let i = self.index(x, y).unwrap();
                 if let Some(background) = how.background {
                     self.cells[i] = background;
-                    self.touched[i] = true;
+                    self.touch(i);
                 }
                 let src = sprite.frames[frame][((y - bottom) * frame_w + x - left) as usize];
-                self.touched[i] |= blit_cell(&mut self.cells[i], src);
+                if blit_cell(&mut self.cells[i], src) {
+                    self.touch(i);
+                }
             }
         }
     }
@@ -280,6 +319,7 @@ impl UiCells {
         (self.width, self.height) = (grid.width as i32, grid.height as i32);
         self.cells.resize(grid.cells_count(), AnsiCell::default());
         self.touched.resize(grid.cells_count(), true);
+        self.moves.resize(grid.cells_count(), [0.0; 2]);
         self.clear(AnsiCell {
             fg: color::BLACK,
             bk: color::BLACK,

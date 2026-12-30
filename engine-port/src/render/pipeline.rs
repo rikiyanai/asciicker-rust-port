@@ -20,6 +20,7 @@ use crate::render::debug_cells::RenderDebugGrid;
 use crate::render::effects::{self, Effects};
 use crate::render::extended_cells::ExtendedCells;
 use crate::render::figure::ProjectedFigure;
+use crate::render::glide::{self, Glide, Layer, Layers};
 use crate::render::resolve_bridge::XTERM_256_PALETTE;
 use crate::render::sample_buffer::SampleBuffer;
 use crate::render::shape_vector::{
@@ -203,6 +204,7 @@ pub fn render_pipeline_system(
     let OutputParams {
         grid: mut cell_grid,
         ui,
+        layers,
     } = output;
 
     // STEP 1: Sync RenderConfig with AsciiCellGrid on window resize.
@@ -296,9 +298,19 @@ pub fn render_pipeline_system(
 
     let placed = sprites.placed_meshes(&mesh_registry);
 
+    // What a window moves by less than a cell.
+    let mut layers = layers.filter(|layers| layers.is_on);
+    if let Some(layers) = &mut layers {
+        layers.begin(cell_grid.cells_count());
+    }
+    let size = [sample_buffer.width, sample_buffer.height].map(f64::from);
+    let glide = layers.as_ref().and_then(|_| Glide::new(&camera, size));
+    let ground = glide.as_ref().map_or(&*camera, |glide| &glide.ground);
+
     // STEP 3: The world, as samples.
     let scene = scene_pass::Scene {
-        camera: &camera,
+        camera: ground,
+        shadow: glide.as_ref().map_or(&*camera, |glide| &glide.shadow),
         terrain: &terrain,
         world: &world_data,
         mesh_registry: &mesh_registry,
@@ -372,8 +384,7 @@ pub fn render_pipeline_system(
             materials: &mats.0,
             water: water_level,
             is_sphere: sphere_view.is_some(),
-            ripples: has_water
-                .then(|| Ripples::new(&camera, water_level, water_config.ripple_time)),
+            ripples: has_water.then(|| Ripples::new(ground, water_level, water_config.ripple_time)),
             config,
             analyzer: matcher.map(|matcher| {
                 let alphabet = shape_vector_alphabets.get(config.alphabet);
@@ -453,13 +464,15 @@ pub fn render_pipeline_system(
             .map_or(0, |time| time.elapsed().as_micros() as u64);
         let first_world_sprite = entries.len();
         let bounds = queue_world_sprites(&world_data, time_us, &sprites.registry, &mut entries);
-        let mirrored = (water_level > f32::NEG_INFINITY).then(|| camera.reflected(water_level));
+        let has_water = water_level > f32::NEG_INFINITY;
+        let mirrored = has_water.then(|| ground.reflected(water_level));
         let passes = [
-            Some((&*camera, None)),
+            Some((ground, None)),
             mirrored.as_ref().map(|mirror| (mirror, Some(water_level))),
         ];
+        let size = [config.ascii_width, config.ascii_height].map(|cells| cells as i32);
         let mut visible = Vec::new();
-        for (camera, mirror) in passes.into_iter().flatten() {
+        for (pass, &(camera, mirror)) in passes.iter().flatten().enumerate() {
             let planes = camera.planes_above_water(water_level);
             for (i, entry) in entries.iter().enumerate() {
                 let is_culled = i >= first_world_sprite
@@ -467,19 +480,38 @@ pub fn render_pipeline_system(
                 if is_culled {
                     continue;
                 }
+                // Who moves is drawn on cells of its own.
+                let locked = glide.as_ref().filter(|_| entry.is_character);
+                let locked = match locked {
+                    Some(glide) => {
+                        let exact = &glide.exact;
+                        let mirror = (pass > 0).then(|| exact.reflected(water_level));
+                        let anchor = render_space(entry.pos);
+                        match glide::locked(mirror.as_ref().unwrap_or(exact), anchor) {
+                            Some(locked) => Some(locked),
+                            None => continue,
+                        }
+                    }
+                    None => None,
+                };
+                let camera = locked.as_ref().map_or(camera, |(camera, _)| camera);
                 let atlas = sprites.registry.loaded.get(&entry.sprite_name);
                 let sprite =
                     atlas.and_then(|atlas| ProjectedSprite::new(entry, atlas, camera, mirror));
-                let size = [config.ascii_width, config.ascii_height].map(|cells| cells as i32);
                 let creature = entry.creature.as_ref();
                 let creature =
                     creature.and_then(|pose| ProjectedFigure::new(pose, camera, size, mirror));
-                visible.extend(Visible::new(creature, sprite));
+                let moved = locked.map(|(_, moved)| moved);
+                visible.extend(Visible::new(creature, sprite, moved));
             }
         }
         // Of two at the same distance, such as a sprite and its reflection, the one found first is
         // drawn first. C++ leaves that to `render_order_bias`, which it never sets.
         visible.sort_by(|a, b| b.dist.total_cmp(&a.dist));
+        // The ground with everything that stands on it is a picture of its own. What it hides of
+        // the others is known by the heights of the samples.
+        visible.sort_by_key(|sprite| sprite.moved.is_some());
+        let standing = visible.partition_point(|sprite| sprite.moved.is_none());
 
         let raptures = sprites.effects.as_ref().map_or(&[][..], |e| &e.raptures);
         let bolts = sprites.effects.as_ref().map_or(&[][..], |e| &e.bolts);
@@ -490,39 +522,62 @@ pub fn render_pipeline_system(
             drawn: Vec::new(),
         };
         if let Some(waterfalls) = &sprites.waterfalls {
-            waterfalls.paint(&mut canvas, &camera, water_level, water_config.ripple_time);
+            waterfalls.paint(&mut canvas, ground, water_level, water_config.ripple_time);
         }
         for bolt in bolts {
-            effects::draw_bolt(&mut canvas, &camera, bolt);
+            effects::draw_bolt(&mut canvas, ground, bolt);
         }
         let before_sprites = (!raptures.is_empty()).then(|| canvas.cells.to_vec());
-        for sprite in &visible {
+        for sprite in &visible[..standing] {
             sprite.blit(&mut canvas, water_level);
         }
+        let mut drawn = Vec::new();
+        if let (Some(layers), Some(glide)) = (&mut layers, &glide) {
+            layers.shift = Some(glide.shift);
+            drawn = std::mem::take(&mut canvas.drawn);
+            for &i in &drawn {
+                write_cell(&mut cell_grid, i, canvas.cells[i]);
+            }
+            match &mut layers.ground {
+                Some(ground) => ground.clone_from(&cell_grid),
+                ground => *ground = Some(cell_grid.clone()),
+            }
+        }
+        let mut mark = |canvas: &Canvas, from: usize, moved: Option<[f32; 2]>| {
+            if let (Some(layers), Some(moved)) = (&mut layers, moved) {
+                for &i in &canvas.drawn[from..] {
+                    layers.cells[i] = Layer::Moving(moved);
+                }
+            }
+        };
+        for sprite in &visible[standing..] {
+            let from = canvas.drawn.len();
+            sprite.blit(&mut canvas, water_level);
+            mark(&canvas, from, sprite.moved);
+        }
+        let from = canvas.drawn.len();
         if let Some(before_sprites) = before_sprites {
             for rapture in raptures {
-                effects::draw_beam(&mut canvas, &camera, rapture, &before_sprites);
+                effects::draw_beam(&mut canvas, ground, rapture, &before_sprites);
             }
         }
         if let Some(saucer) = sprites.registry.loaded.get(effects::SAUCER) {
             for rapture in raptures {
-                effects::draw_saucer(&mut canvas, &camera, rapture, saucer, water_level);
+                effects::draw_saucer(&mut canvas, ground, rapture, saucer, water_level);
             }
         }
+        mark(&canvas, from, glide.as_ref().map(|glide| glide.shift.cells));
         for sprite in &visible {
-            if let Some(sprite) = &sprite.sprite {
-                effects::draw_health_bar(&mut canvas, sprite);
+            if let Some(projected) = &sprite.sprite {
+                let from = canvas.drawn.len();
+                effects::draw_health_bar(&mut canvas, projected);
+                mark(&canvas, from, sprite.moved);
             }
         }
-        for i in canvas.drawn {
+        drawn.append(&mut canvas.drawn);
+        for i in drawn {
             let cell = memory.cells[i];
-            let rgba = |color: u8| {
-                let [r, g, b] = XTERM_256_PALETTE[color as usize];
-                [r, g, b, 255]
-            };
-            cell_grid.char_indices[i] = cell.gl as u16;
-            cell_grid.fg_colors[i] = rgba(cell.fg);
-            cell_grid.bg_colors[i] = rgba(cell.bk);
+            write_cell(&mut cell_grid, i, cell);
             if let Some(debug_grid) = &mut debug_grid {
                 debug_grid.cells[i].final_glyph = cell.gl as u16;
             }
@@ -533,6 +588,21 @@ pub fn render_pipeline_system(
     }
     timing.sprite_us = us(t6.elapsed());
     timing.total_us = us(frame_start.elapsed());
+}
+
+fn write_cell(grid: &mut AsciiCellGrid, i: usize, cell: AnsiCell) {
+    let rgba = |color: u8| {
+        let [r, g, b] = XTERM_256_PALETTE[color as usize];
+        [r, g, b, 255]
+    };
+    grid.char_indices[i] = cell.gl as u16;
+    grid.fg_colors[i] = rgba(cell.fg);
+    grid.bg_colors[i] = rgba(cell.bk);
+}
+
+fn render_space([x, y, z]: [f32; 3]) -> [f64; 3] {
+    let cells = crate::asset_loader::constants::HEIGHT_CELLS as f32;
+    [x * cells, y * cells, z].map(f64::from)
 }
 
 /// Memory that the next frame uses again.
@@ -552,6 +622,8 @@ pub struct OutputParams<'w> {
     grid: ResMut<'w, AsciiCellGrid>,
     /// The same picture as palette cells, for the interface to draw on.
     ui: Option<ResMut<'w, UiCells>>,
+    /// Which cells of it move.
+    layers: Option<ResMut<'w, Layers>>,
 }
 
 /// The sprites to draw and the data they need.
@@ -630,12 +702,16 @@ struct Visible<'a> {
     /// Sits on the creature, if there is one.
     sprite: Option<ProjectedSprite<'a>>,
     dist: f32,
+    /// By how many cells the output has to move its picture, if that is another way than the
+    /// ground.
+    moved: Option<[f32; 2]>,
 }
 
 impl<'a> Visible<'a> {
     fn new(
         creature: Option<ProjectedFigure<'a>>,
         sprite: Option<ProjectedSprite<'a>>,
+        moved: Option<[f32; 2]>,
     ) -> Option<Self> {
         let own = creature.as_ref().map(|creature| creature.dist);
         let dist = own.or(sprite.as_ref().map(|sprite| sprite.dist))?;
@@ -643,6 +719,7 @@ impl<'a> Visible<'a> {
             creature,
             sprite,
             dist,
+            moved,
         })
     }
 

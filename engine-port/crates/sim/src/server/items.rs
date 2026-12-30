@@ -515,22 +515,25 @@ impl Server {
         let placed: Vec<Block> = self.items.iter().filter_map(WorldItem::block).collect();
         let body = &player.body;
         let facing = body.actor.state.facing;
-        let map = &*self.surroundings;
-        let mut pos = blocks::target_position(map, &placed, kind, body.pos(), facing, body.mount);
-        pos[2] += lift;
         let players = self.players_in_world().map(|(_, player)| &player.body);
         let npcs = self.npcs.iter().filter(|npc| npc.is_alive());
         let bodies = players.chain(npcs.map(|npc| &npc.body));
-        let block = blocks::placed(kind, item.id, pos, blocks::turn(kind, facing));
-        if !blocks::is_free(&block, &placed, bodies.map(|b| (b.pos(), b.mount))) {
+        let bodies: Vec<_> = bodies.map(|body| (body.pos(), body.mount)).collect();
+        let site = blocks::Site {
+            map: &*self.surroundings,
+            blocks: &placed,
+            bodies: &bodies,
+        };
+        let from = (body.pos(), body.mount);
+        let Some(block) = blocks::find_place(&site, kind, item.id, from, facing, lift) else {
             return;
-        }
+        };
         let item = WorldItem {
             is_from_map: false,
             is_placed: true,
             turn: block.turn,
             durability: kind.durability,
-            ..item.in_world(pos)
+            ..item.in_world(block.pos)
         };
         if self.change(index, item, item_change::PLACE) {
             match self.blocks.iter_mut().find(|place| place.is_none()) {

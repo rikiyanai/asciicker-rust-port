@@ -265,6 +265,7 @@ fn show_switches(
     *shown = ui::UiState {
         show_inventory: state.inventory,
         show_minimap: state.minimap,
+        has_touch: state.has_touch,
         clean_view: state.clean_view,
         show_player_list: state.player_list,
         show_buttons: !is_menu_open,

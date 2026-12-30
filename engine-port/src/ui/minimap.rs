@@ -6,11 +6,15 @@ use std::ops::Range;
 
 use bevy::prelude::*;
 
-use super::cells::{UiCells, color::BLACK};
+use super::cells::{
+    UiCells,
+    color::{BLACK, WHITE},
+};
 use super::data::{ActorKind, LocalVitals, MapMarker, MapMarkers, RemoteActor, RemoteActors};
 use super::{UiSet, UiState};
 use crate::asset_loader::akm_mesh::{AkmMesh, AkmVertex, FACES_PER_GROUP};
 use crate::asset_loader::constants::VISUAL_CELLS;
+use crate::input::{UiAreas, UiTarget};
 use crate::render::WaterConfig;
 use crate::render::assembly::{MeshRegistry, RuntimeMaterials};
 use crate::render::camera::GameCamera;
@@ -28,6 +32,8 @@ const HEIGHT: i32 = 16;
 const CENTER: [i32; 2] = [WIDTH / 2, HEIGHT / 2];
 /// Lines of text below the map.
 const INFO_LINES: i32 = 2;
+/// Size of what brings the map back, large enough for a finger.
+const TAB: [i32; 2] = [6, 5];
 /// Side of a cell in world units.
 const SCALE: f32 = 48.0;
 /// Buildings that cover fewer cells are left out.
@@ -56,9 +62,12 @@ impl Plugin for MinimapPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            draw_minimap
+            (
+                draw_minimap.run_if(|ui: Res<UiState>| ui.show_minimap),
+                draw_tab.run_if(|ui: Res<UiState>| !ui.show_minimap),
+            )
                 .in_set(UiSet::Minimap)
-                .run_if(|ui: Res<UiState>| ui.show_minimap && !ui.clean_view && !ui.show_inventory),
+                .run_if(|ui: Res<UiState>| !ui.clean_view && !ui.show_inventory),
         );
     }
 }
@@ -75,6 +84,8 @@ fn draw_minimap(
     materials: Option<Res<RuntimeMaterials>>,
     world: Res<RuntimeWorld>,
     meshes: Res<MeshRegistry>,
+    mut areas: ResMut<UiAreas>,
+    ui: Res<UiState>,
 ) {
     let Some(materials) = materials else {
         return;
@@ -92,6 +103,32 @@ fn draw_minimap(
         meshes: &meshes.loaded,
     };
     map.paint(&mut cells);
+    if fits(&cells) {
+        let left = cells.width() - WIDTH - 2;
+        let height = INFO_LINES + HEIGHT + 2;
+        areas.add(UiTarget::Minimap, left, 0, WIDTH + 2, height);
+        if ui.has_touch {
+            let text = "< SWIPE TO HIDE >";
+            let x = left + 1 + (WIDTH - text.len() as i32) / 2;
+            cells.label(x, height - 1, text, WHITE, BLACK);
+        }
+    }
+}
+
+/// Whether the grid is large enough for the map.
+fn fits(cells: &UiCells) -> bool {
+    cells.width() >= WIDTH + 10 && cells.height() >= HEIGHT + INFO_LINES + 6
+}
+
+/// What stands in the corner while the map is away.
+fn draw_tab(mut cells: ResMut<UiCells>, mut areas: ResMut<UiAreas>) {
+    if !fits(&cells) {
+        return;
+    }
+    let [width, height] = TAB;
+    let [left, bottom] = [cells.width() - width, INFO_LINES];
+    super::touch::paint_button(&mut cells, [left, bottom], TAB, &["MAP"], TEAL);
+    areas.add(UiTarget::MinimapTab, left, bottom, width, height);
 }
 
 /// What the map shows.
@@ -113,7 +150,7 @@ pub struct Minimap<'a> {
 impl Minimap<'_> {
     /// Draw the map, unless the grid is too small.
     pub fn paint(&self, cells: &mut UiCells) {
-        if cells.width() < WIDTH + 10 || cells.height() < HEIGHT + INFO_LINES + 6 {
+        if !fits(cells) {
             return;
         }
         let left = cells.width() - WIDTH - 1;

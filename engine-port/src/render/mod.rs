@@ -6,6 +6,7 @@ pub mod debug_cells;
 pub mod effects;
 pub mod extended_cells;
 pub mod figure;
+pub mod glide;
 pub mod glyph_coverage;
 pub mod material;
 pub mod math;
@@ -99,6 +100,7 @@ impl Plugin for CpuRasterizerPlugin {
             .init_resource::<SpriteQueue>()
             .init_resource::<extended_cells::ExtendedCells>()
             .init_resource::<SpriteRegistry>()
+            .init_resource::<glide::Layers>()
             .init_resource::<ShapeVectorConfig>()
             .init_resource::<ShapeVectorAlphabetRegistry>()
             .init_resource::<ShapeVectorFrameStats>()

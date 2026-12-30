@@ -7,7 +7,6 @@ use crate::protocol::{TICK_US, life, wrap_degrees};
 
 /// Others are shown this much late, so that there is nearly always a next position to move to.
 const DELAY_US: u64 = 120_000;
-const MAX_CLOCK_ERROR_US: u64 = DELAY_US / 2;
 /// So many messages, half a second, must all have come early before their time is moved back.
 const WATCHED_MESSAGES: u32 = 15;
 /// In one tick, so that nobody visibly hurries.
@@ -16,6 +15,8 @@ const MAX_BACK_US: u64 = TICK_US / 4;
 const KEPT_SAMPLES: usize = 8;
 /// A longer way between two snapshots is a jump.
 const JUMP_DISTANCE: f32 = 50.0;
+/// The same for the own character.
+const TELEPORT_DISTANCE: f32 = 16.0;
 
 /// Where somebody stands and looks to.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -25,9 +26,11 @@ pub struct Pose {
     pub dir: f32,
 }
 
-/// Another player: moves from sample to sample, a little late.
-#[derive(Debug, Clone, Default)]
+/// Another player or a creature: moves from sample to sample, a little late.
+#[derive(Debug, Clone)]
 pub struct RemoteTrack {
+    delay_us: u64,
+    jump_distance: f32,
     samples: VecDeque<Sample>,
     latest: Pose,
     life: u8,
@@ -52,7 +55,28 @@ struct Sample {
     time_us: u64,
 }
 
+impl Default for RemoteTrack {
+    fn default() -> Self {
+        Self::new(DELAY_US, JUMP_DISTANCE)
+    }
+}
+
 impl RemoteTrack {
+    fn new(delay_us: u64, jump_distance: f32) -> Self {
+        Self {
+            delay_us,
+            jump_distance,
+            samples: VecDeque::new(),
+            latest: Pose::default(),
+            life: life::ALIVE,
+            shift: Shift::default(),
+        }
+    }
+
+    fn max_clock_error_us(&self) -> u64 {
+        self.delay_us / 2
+    }
+
     /// Before the first snapshot.
     pub fn place(&mut self, pose: Pose, life: u8) {
         self.latest = pose;
@@ -62,7 +86,7 @@ impl RemoteTrack {
     pub fn push(&mut self, pose: Pose, life: u8, tick: u32, arrival_us: u64) {
         let revived = self.life == life::DEAD && life == life::ALIVE;
         let jumped = self.samples.back().is_some_and(|sample| {
-            way_squared(sample.pose.pos, pose.pos) >= JUMP_DISTANCE * JUMP_DISTANCE
+            way_squared(sample.pose.pos, pose.pos) >= self.jump_distance * self.jump_distance
         });
         if revived || jumped {
             self.samples.clear();
@@ -83,7 +107,7 @@ impl RemoteTrack {
         };
         let time_us = previous.map_or(time_us, |previous| time_us.max(previous.time_us + 1));
         // Many can arrive at once, so it is not their number that tells which ones are over.
-        let shown_us = arrival_us.saturating_sub(DELAY_US);
+        let shown_us = arrival_us.saturating_sub(self.delay_us);
         while self.samples.len() >= KEPT_SAMPLES && self.samples[1].time_us <= shown_us {
             self.samples.pop_front();
         }
@@ -100,8 +124,9 @@ impl RemoteTrack {
     /// The ticks of the server are even, arrivals are not. But a busy server is slower, and two
     /// clocks never agree for long.
     fn time_of_tick(&mut self, even_us: u64, arrival_us: u64) -> u64 {
+        let max_clock_error_us = self.max_clock_error_us();
         let shift = &mut self.shift;
-        let earliest = arrival_us.saturating_sub(MAX_CLOCK_ERROR_US);
+        let earliest = arrival_us.saturating_sub(max_clock_error_us);
         if even_us < earliest {
             *shift = Shift {
                 total_us: shift.total_us + earliest - even_us,
@@ -115,10 +140,10 @@ impl RemoteTrack {
         let back = shift.spare_us.min(MAX_BACK_US);
         shift.spare_us -= back;
         shift.total_us -= back;
-        let latest = arrival_us + MAX_CLOCK_ERROR_US;
+        let latest = arrival_us + max_clock_error_us;
         if even_us - back > latest {
             // The network has become faster since the first message.
-            shift.total_us = shift.total_us.max(MAX_CLOCK_ERROR_US);
+            shift.total_us = shift.total_us.max(max_clock_error_us);
         }
         let time = (even_us - back).min(latest);
         let early = time.saturating_sub(arrival_us);
@@ -140,7 +165,7 @@ impl RemoteTrack {
     }
 
     pub fn sample(&self, now_us: u64) -> Pose {
-        let time = now_us.saturating_sub(DELAY_US);
+        let time = now_us.saturating_sub(self.delay_us);
         let pairs = || self.samples.iter().zip(self.samples.iter().skip(1)).rev();
         let Some((older, newer)) = pairs()
             .find(|(older, newer)| (older.time_us..=newer.time_us).contains(&time))
@@ -163,12 +188,75 @@ impl RemoteTrack {
     }
 }
 
-/// The own character: follows the latest snapshot, without delay.
+/// The own character: the way between the snapshots, a little late, and then rounded off.
+///
+/// To follow the latest snapshot, as [`LocalTrack`] and C++ do, is not even: at 30 pictures a second
+/// some of them have two new snapshots and others none, and the whole view moves with this one.
+#[derive(Debug, Clone)]
+pub struct OwnTrack {
+    way: RemoteTrack,
+    life: u8,
+    shown: Option<(Pose, u64)>,
+}
+
+impl Default for OwnTrack {
+    fn default() -> Self {
+        Self {
+            way: RemoteTrack::new(Self::DELAY_US, TELEPORT_DISTANCE),
+            life: life::ALIVE,
+            shown: None,
+        }
+    }
+}
+
+impl OwnTrack {
+    /// Two ticks: one until the next snapshot, and one more because a picture can just miss it.
+    const DELAY_US: u64 = 2 * TICK_US;
+    /// Rounds off what comes even later. Both together are as late as `LocalTrack` was.
+    const ROUND_OFF_US: f32 = 40_000.0;
+
+    pub fn push(&mut self, pose: Pose, life: u8, tick: u32, arrival_us: u64) {
+        let is_jump = self.way.samples.back().is_some_and(|sample| {
+            way_squared(sample.pose.pos, pose.pos) >= TELEPORT_DISTANCE.powi(2)
+        });
+        if life != self.life || is_jump {
+            self.way.samples.clear();
+            self.shown = None;
+        }
+        self.life = life;
+        self.way.push(pose, life, tick, arrival_us);
+    }
+
+    pub fn sample(&mut self, now_us: u64) -> Pose {
+        let target = self.way.sample(now_us);
+        let pose = match self.shown {
+            None => target,
+            Some((from, time_us)) => {
+                let passed_us = now_us.saturating_sub(time_us) as f32;
+                let part = 1.0 - (-passed_us / Self::ROUND_OFF_US).exp();
+                let turn = wrap_degrees(target.dir - from.dir);
+                Pose {
+                    pos: std::array::from_fn(|axis| {
+                        from.pos[axis] + (target.pos[axis] - from.pos[axis]) * part
+                    }),
+                    dir: wrap_degrees(from.dir + turn * part),
+                }
+            }
+        };
+        self.shown = Some((pose, now_us));
+        pose
+    }
+}
+
+/// The own character as C++ shows it: follows the latest snapshot, without delay. To compare with
+/// what C++ recorded.
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
 pub struct LocalTrack {
     shown: Option<Shown>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 struct Shown {
     pose: Pose,
@@ -176,12 +264,12 @@ struct Shown {
     time_us: u64,
 }
 
+#[cfg(test)]
 impl LocalTrack {
     const CATCH_UP_MS: f32 = 140.0;
     const SMALLEST_PART: f32 = 0.08;
     /// In a sixtieth of a second, with this much retained for shorter frames.
     const LONGEST_STEP: f32 = 2.0;
-    const TELEPORT_DISTANCE: f32 = 16.0;
     /// After a longer pause, a long way is no teleport.
     const TELEPORT_MS: f32 = 250.0;
 
@@ -205,7 +293,7 @@ impl LocalTrack {
     fn step(shown: Shown, target: Pose, now_us: u64) -> Option<Pose> {
         let passed_ms = now_us.saturating_sub(shown.time_us) as f32 / 1000.0;
         let from = shown.pose;
-        if way_squared(from.pos, target.pos) > Self::TELEPORT_DISTANCE.powi(2)
+        if way_squared(from.pos, target.pos) > TELEPORT_DISTANCE.powi(2)
             && passed_ms <= Self::TELEPORT_MS
         {
             return None;
@@ -292,32 +380,33 @@ mod tests {
             snapshots.push(state.pos);
         }
         for fps in [20_u64, 24, 30, 60, 120] {
-            let mut track = LocalTrack::default();
-            let mut previous = 0.0;
+            let (mut cpp, mut own) = (LocalTrack::default(), OwnTrack::default());
+            let (mut previous, mut pushed) = ([0.0; 2], 0);
             for frame in 0..fps * 12 {
                 let now = 1_000_000 + frame * 1_000_000 / fps;
                 let tick = ((now - 1_000_000) / TICK_US) as usize;
-                let target = snapshots[tick];
-                let shown = track
-                    .follow(
-                        Pose {
-                            pos: target,
-                            dir: 0.0,
-                        },
-                        life::ALIVE,
-                        now,
-                    )
-                    .pos[1];
-                if frame > fps * 2 {
-                    let distance = shown - previous;
-                    assert!(
-                        distance >= 0.0 && distance < 5.0,
-                        "{fps} fps frame {frame}: moved {distance}"
-                    );
-                    assert!(
-                        target[1] - shown < LocalTrack::TELEPORT_DISTANCE,
-                        "{fps} fps frame {frame}: fell too far behind"
-                    );
+                let pose = |tick: usize| Pose {
+                    pos: snapshots[tick],
+                    dir: 0.0,
+                };
+                for tick in pushed..=tick {
+                    own.push(pose(tick), life::ALIVE, tick as u32, now);
+                }
+                pushed = tick + 1;
+                let shown = [cpp.follow(pose(tick), life::ALIVE, now), own.sample(now)];
+                let shown = shown.map(|pose| pose.pos[1]);
+                for (shown, previous) in shown.into_iter().zip(previous) {
+                    if frame > fps * 2 {
+                        let distance = shown - previous;
+                        assert!(
+                            (0.0..5.0).contains(&distance),
+                            "{fps} fps frame {frame}: moved {distance}"
+                        );
+                        assert!(
+                            snapshots[tick][1] - shown < TELEPORT_DISTANCE,
+                            "{fps} fps frame {frame}: fell too far behind"
+                        );
+                    }
                 }
                 previous = shown;
             }
@@ -352,7 +441,7 @@ mod tests {
         for (stall_ticks, in_two_frames) in stalls.into_iter().flat_map(|s| [(s, false), (s, true)])
         {
             let stall_us = stall_ticks * 2 * FRAME_US;
-            let (mut remote, mut own) = (RemoteTrack::default(), LocalTrack::default());
+            let (mut remote, mut own) = (RemoteTrack::default(), OwnTrack::default());
             let start = 1_000_000;
             let (mut now, mut tick) = (start, 0);
             let mut latest = Pose::default();
@@ -365,10 +454,11 @@ mod tests {
                 while start + u64::from(tick) * TICK_US <= taken {
                     latest.pos[0] = tick as f32;
                     remote.push(latest, life::ALIVE, tick, now);
+                    own.push(latest, life::ALIVE, tick, now);
                     tick += 1;
                 }
                 let present = (now - start) as f32 / TICK_US as f32;
-                let places = [remote.sample(now), own.follow(latest, life::ALIVE, now)];
+                let places = [remote.sample(now), own.sample(now)];
                 let places = places.map(|pose| pose.pos[0]);
                 let is_new = now < start + 1_000_000;
                 for who in [0, 1] {
@@ -507,6 +597,84 @@ mod tests {
             assert!((next - shown).abs() < 5.0, "{frame}: {shown} {next}");
             shown = next;
         }
+    }
+
+    /// Shows the poses that arrived with their ticks at a time.
+    type Track<'a> = &'a mut dyn FnMut(&[(u32, Pose)], u64) -> Pose;
+
+    /// How a walk of one unit in each tick is shown, after two seconds to settle: the largest
+    /// difference of a picture's step from the even one, as a part of it, and how far it is behind,
+    /// in milliseconds. `late_us` is for how long the network keeps each message.
+    fn walk(fps: u64, late_us: impl Fn(u32) -> u64, track: Track) -> [f32; 2] {
+        let at = |tick: u32| Pose {
+            pos: [tick as f32, 0.0, 0.0],
+            dir: 0.0,
+        };
+        let start = 1_000_000;
+        let (mut tick, mut shown) = (0, 0.0);
+        let mut worst = [0.0_f32; 2];
+        for frame in 0..fps * 12 {
+            let now = start + frame * 1_000_000 / fps;
+            let mut news = vec![];
+            while start + u64::from(tick) * TICK_US + late_us(tick) <= now {
+                news.push((tick, at(tick)));
+                tick += 1;
+            }
+            let next = track(&news, now).pos[0];
+            if frame > fps * 2 {
+                let even = 1_000_000.0 / fps as f32 / TICK_US as f32;
+                let behind = (now - start) as f32 / TICK_US as f32 - next;
+                worst[0] = worst[0].max((next - shown - even).abs() / even);
+                worst[1] = worst[1].max(behind * TICK_US as f32 / 1000.0);
+            }
+            shown = next;
+        }
+        worst
+    }
+
+    /// The view follows the own character, so every unevenness of it shakes the whole picture.
+    #[test]
+    fn the_own_walk_is_even() {
+        for fps in [20, 24, 29, 30, 60, 120] {
+            // Up to 16 ms later than the first message, as in a wireless network.
+            let late = |tick: u32| 20_000 + u64::from(tick.wrapping_mul(2_654_435_761) >> 18);
+            let mut own = OwnTrack::default();
+            let [uneven, behind] = walk(fps, late, &mut |news, now| {
+                for &(tick, pose) in news {
+                    own.push(pose, life::ALIVE, tick, now);
+                }
+                own.sample(now)
+            });
+            let (mut before, mut latest) = (LocalTrack::default(), Pose::default());
+            let [uneven_before, behind_before] = walk(fps, late, &mut |news, now| {
+                latest = news.last().map_or(latest, |&(_, pose)| pose);
+                before.follow(latest, life::ALIVE, now)
+            });
+            println!(
+                "{fps} fps: {uneven:.3}, {behind:.0} ms; before {uneven_before:.3}, {behind_before:.0} ms"
+            );
+            assert!(uneven < 0.1, "{fps} fps: {uneven}");
+            assert!(behind < behind_before + 25.0, "{fps} fps: {behind} ms");
+        }
+    }
+
+    #[test]
+    fn the_own_character_does_not_glide_through_a_teleport_or_a_new_life() {
+        let pose = |x| Pose {
+            pos: [x, 0.0, 0.0],
+            dir: 0.0,
+        };
+        let mut track = OwnTrack::default();
+        let mut now = 1_000_000;
+        for tick in 0..10 {
+            now += TICK_US;
+            track.push(pose(tick as f32), life::ALIVE, tick, now);
+            track.sample(now);
+        }
+        track.push(pose(100.0), life::ALIVE, 10, now + TICK_US);
+        assert_eq!(track.sample(now + TICK_US), pose(100.0));
+        track.push(pose(101.0), life::DEAD, 11, now + 2 * TICK_US);
+        assert_eq!(track.sample(now + 2 * TICK_US), pose(101.0));
     }
 
     /// See `scripts/cp437_reference/record_net.cpp`.

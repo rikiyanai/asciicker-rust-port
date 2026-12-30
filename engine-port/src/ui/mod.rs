@@ -21,6 +21,7 @@ pub mod sprites;
 pub mod state;
 pub mod talk;
 pub mod talkbox;
+pub mod touch;
 
 use bevy::prelude::*;
 
@@ -31,6 +32,7 @@ pub use state::UiState;
 
 use crate::game::state::GameState;
 use crate::output::ascii_cell_grid::AsciiCellGrid;
+use crate::render::glide::Layers;
 use crate::system_sets::RenderSet;
 
 /// Steps of drawing the interface, in `PostUpdate` after [`RenderSet::Pipeline`]. All
@@ -124,6 +126,7 @@ impl Plugin for UiPlugin {
             pickup::PickupPlugin,
             menu::MenuPlugin,
             talk::TalkPlugin,
+            touch::TouchPlugin,
         ));
         app.add_systems(
             Update,
@@ -137,7 +140,20 @@ fn begin(mut cells: ResMut<UiCells>, grid: Res<AsciiCellGrid>) {
     cells.begin(&grid);
 }
 
-fn present(mut cells: ResMut<UiCells>, mut grid: ResMut<AsciiCellGrid>) {
+fn present(
+    mut cells: ResMut<UiCells>,
+    mut grid: ResMut<AsciiCellGrid>,
+    layers: Option<ResMut<Layers>>,
+) {
+    if let Some(mut layers) = layers.filter(|layers| layers.is_on) {
+        if !cells.has_world() {
+            // Nothing drew the world, so nothing of it can move.
+            layers.begin(grid.cells_count());
+        }
+        if layers.cells.len() == grid.cells_count() {
+            cells.mark(&mut layers.cells);
+        }
+    }
     cells.present(&mut grid);
 }
 

@@ -57,18 +57,73 @@ pub fn turn(kind: &catalog::Block, facing: f32) -> u8 {
     }
 }
 
+/// What is around somebody who places a block.
+pub struct Site<'a> {
+    pub map: &'a dyn Surroundings,
+    /// All placed ones in the order of the item list of the server.
+    pub blocks: &'a [Block],
+    /// Everybody who can be in the way.
+    pub bodies: &'a [([f32; 3], Mount)],
+}
+
+/// How much farther than usual and how many degrees to the side a block can go if somebody is in the
+/// way, such as a companion. C++ then places none.
+const ASIDE: [(f32, f32); 11] = [
+    (0.0, 0.0),
+    (1.0, 0.0),
+    (2.0, 0.0),
+    (3.0, 0.0),
+    (4.5, 0.0),
+    (0.0, 45.0),
+    (0.0, -45.0),
+    (2.0, 45.0),
+    (2.0, -45.0),
+    (0.0, 90.0),
+    (0.0, -90.0),
+];
+
+/// The block as it would stand if this player placed it, `lift` higher than it fits. `None` if there
+/// is no room. On a stack that is as high as the player reaches there is none: the block does not
+/// go beside it.
+pub fn find_place(
+    site: &Site,
+    kind: &catalog::Block,
+    item_id: u16,
+    (player, mount): ([f32; 3], Mount),
+    facing: f32,
+    lift: f32,
+) -> Option<Block> {
+    let tries = if site.map.has_faults_of_cpp() {
+        1
+    } else {
+        ASIDE.len()
+    };
+    let mut places = ASIDE[..tries].iter().map(|&(farther, aside)| {
+        let way = (farther, facing + aside);
+        let mut pos = target_position(site.map, site.blocks, kind, player, way, mount);
+        pos[2] += lift;
+        placed(kind, item_id, pos, turn(kind, facing))
+    });
+    let first = places.next()?;
+    if hits_block(&first, site.blocks) {
+        return None;
+    }
+    let is_free = |block: &Block| !hits_block(block, site.blocks) && !hits_body(block, site.bodies);
+    std::iter::once(first).chain(places).find(is_free)
+}
+
 /// Where a block comes to stand: ahead of the player, in line with the blocks nearby, and on top
 /// of what is there. `blocks` are all placed ones in the order of the item list of the server.
-pub fn target_position(
+fn target_position(
     map: &dyn Surroundings,
     blocks: &[Block],
     kind: &catalog::Block,
     player: [f32; 3],
-    facing: f32,
+    (farther, facing): (f32, f32),
     mount: Mount,
 ) -> [f32; 3] {
     let least = radius(mount) + kind.half_width + GAP;
-    let distance = kind.place_distance.max(least);
+    let distance = kind.place_distance.max(least) + farther;
     // C++ forgets that 0 degrees are south and places blocks beside the player.
     let (sin, cos) = (facing - 90.0).to_radians().sin_cos();
     let ahead = [player[0] + cos * distance, player[1] + sin * distance];
@@ -153,29 +208,29 @@ fn is_over(axis: usize, low: [f32; 3], high: [f32; 3], center: [f32; 2], half: f
     center[axis] + half > low[axis] && center[axis] - half < high[axis]
 }
 
-/// Whether no block and nobody of `bodies` is in the way of a new `block`.
-pub fn is_free(
-    block: &Block,
-    blocks: &[Block],
-    mut bodies: impl Iterator<Item = ([f32; 3], Mount)>,
-) -> bool {
-    let bottom = block.pos[2];
-    let top = bottom + block.height;
-    let is_near = |other: [f32; 3], radius: f32| {
-        let reach = block.half_extent + radius;
-        super::distance_squared(other, block.pos) < reach * reach
-    };
-    let hits_block = |other: &Block| {
+/// Whether another block is in the way of a new `block`.
+fn hits_block(block: &Block, blocks: &[Block]) -> bool {
+    blocks.iter().any(|other| {
         // As in C++ blocks can get into the corners of others.
-        is_near(other.pos, other.half_extent)
+        is_near(block, other.pos, other.half_extent)
             && block.boxes().any(|[low, high]| {
                 let overlaps =
                     |[l, h]: [[f32; 3]; 2]| (0..3).all(|i| low[i] < h[i] && l[i] < high[i]);
                 other.boxes().any(overlaps)
             })
-    };
-    let hits_body = |(body, mount): ([f32; 3], Mount)| {
-        is_near(body, radius(mount)) && top >= body[2] && bottom <= body[2] + BODY_HEIGHT
-    };
-    !blocks.iter().any(hits_block) && !bodies.any(hits_body)
+    })
+}
+
+/// Whether somebody of `bodies` is in the way of a new `block`.
+fn hits_body(block: &Block, bodies: &[([f32; 3], Mount)]) -> bool {
+    let bottom = block.pos[2];
+    let top = bottom + block.height;
+    bodies.iter().any(|&(body, mount)| {
+        is_near(block, body, radius(mount)) && top >= body[2] && bottom <= body[2] + BODY_HEIGHT
+    })
+}
+
+fn is_near(block: &Block, other: [f32; 3], radius: f32) -> bool {
+    let reach = block.half_extent + radius;
+    super::distance_squared(other, block.pos) < reach * reach
 }

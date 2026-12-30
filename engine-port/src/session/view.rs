@@ -319,21 +319,24 @@ fn place_for_held_block(
     let blocks: Vec<_> = placed_blocks(client).collect();
     let mount = |actor: &client::Actor| Mount::from_wire(actor.state.mount);
     let (feet, facing) = (me.state.pos, me.state.dir);
-    let mut pos = blocks::target_position(surroundings, &blocks, block, feet, facing, mount(me));
-    pos[2] += lift;
-    let turn = blocks::turn(block, facing);
-    let new = blocks::placed(block, item.item_id, pos, turn);
     // Dead creatures are not in the way, dead players are.
     let bodies = world
         .actors()
         .filter(|actor| actor.state.life == life::ALIVE || world.is_player(actor.id))
         .map(|actor| (actor.state.pos, mount(actor)));
-    blocks::is_free(&new, &blocks, bodies).then_some(WorldItem {
+    let bodies: Vec<_> = bodies.collect();
+    let site = blocks::Site {
+        map: surroundings,
+        blocks: &blocks,
+        bodies: &bodies,
+    };
+    let place = blocks::find_place(&site, block, item.item_id, (feet, mount(me)), facing, lift)?;
+    Some(WorldItem {
         id: item.item_id,
         definition: item.definition,
-        pos,
+        pos: place.pos,
         is_placed: false,
-        turn,
+        turn: place.turn,
     })
 }
 
@@ -353,13 +356,16 @@ pub(super) fn mark_preview(
         return;
     }
     let (pos, text) = match &preview.0 {
+        Some(block) if ui.has_touch => (block.pos, "TAP TO PLACE"),
         Some(block) => (block.pos, "P:PLACE"),
         None => (vitals.pos, "NO ROOM FOR BLOCK"),
     };
-    if let Some([x, y]) = camera.project_to_cell(pos) {
+    if let Some(([x, y], moved)) = camera.place(pos) {
         let width = text.len() as i32;
         let (left, y) = (x - width / 2, strip.row_beside(x, y, width));
-        cells.label(left, y, text, color::YELLOW, color::BLACK);
+        cells.moved(moved, |cells| {
+            cells.label(left, y, text, color::YELLOW, color::BLACK);
+        });
         if preview.0.is_some() {
             areas.add(UiTarget::HeldPreview, left, y, width, 2);
         }

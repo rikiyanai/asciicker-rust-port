@@ -18,13 +18,13 @@ use asciicker_engine::maps::{CurrentMap, MapChoice, MapStatus, available_maps, s
 use asciicker_engine::output::ascii_cell_grid::AsciiCellGrid;
 use asciicker_engine::render::WaterConfig;
 use asciicker_engine::render::assembly::MeshRegistry;
-use asciicker_engine::render::camera::GameCamera;
+use asciicker_engine::render::camera::{GameCamera, camera_update_system};
 use asciicker_engine::render::config::RenderConfig;
 use asciicker_engine::render::pipeline::PlacedMeshes;
 use asciicker_engine::render::sprite_atlas::{SpriteAtlas, SpriteRegistry};
 use asciicker_engine::render::sprite_blit::SpriteQueue;
 use asciicker_engine::script::ScriptPlugin;
-use asciicker_engine::session::{Game, SessionPlugin};
+use asciicker_engine::session::{Game, SessionPlugin, SessionSet};
 use asciicker_engine::settings::{Settings, SettingsPlugin};
 use asciicker_engine::terrain::RuntimeTerrain;
 use asciicker_engine::ui::UiPlugin;
@@ -147,7 +147,9 @@ impl Player {
                 SessionPlugin,
                 ScriptPlugin,
                 SettingsPlugin { is_saved: false },
-            ));
+            ))
+            // Part of the renderer. Only what is on the screen can be picked up.
+            .add_systems(Update, camera_update_system.after(SessionSet));
         let mut player = Self(app);
         player.0.update();
         player.start();

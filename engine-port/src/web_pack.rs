@@ -102,21 +102,25 @@ pub use writer::{write_editor_pack, write_packs};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod writer {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::fs;
     use std::io::Write;
     use std::path::{Path, PathBuf};
 
     use asciicker_sim::a3d::SPRITE_FOLDERS;
+    use asciicker_sim::catalog;
     use asciicker_sim::skins::Skins;
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
 
     use super::*;
     use crate::files;
-    use crate::maps::load::{Progress, load_without_shadows};
+    use crate::maps::load::{Progress, load_without_shadows, shadow_file};
     use crate::maps::{LOCAL_MAP, MapChoice, available_maps, has_title};
+    use crate::terrain::shadow;
     use crate::window::FONT_SIZES;
+    use crate::world::RuntimeWorld;
+    use crate::world::instance::RuntimeInstance;
 
     /// If a map is meant by a name such as `big_map.a3d` or `numabe/big_map.a3d`. Another map whose
     /// name only ends like that is not: it could be published by accident.
@@ -184,7 +188,19 @@ mod writer {
             };
             let (loaded, read) =
                 files::record(|| load_without_shadows(&choice, &Progress::default()));
-            let (loaded, _) = loaded.map_err(|error| error.to_string())?;
+            let (mut loaded, mut shadows) = loaded.map_err(|error| error.to_string())?;
+            // The game itself leaves them out. In a page nobody would see the warning.
+            let missing = missing_meshes(&loaded.world, &loaded.meshes.loaded);
+            if !missing.is_empty() {
+                let map = loaded.map.path.display();
+                let names = missing.into_iter().collect::<Vec<_>>().join(", ");
+                return Err(format!(
+                    "{map} needs meshes that are missing or damaged: {names}\n\
+                     Run scripts/fetch_assets.sh first (scripts/fetch_numabe.sh for Numabe, \
+                     scripts/fetch_shared_maps.py for the shared maps)."
+                ));
+            }
+            shadows.advance(&mut loaded.terrain, &loaded.meshes.loaded, usize::MAX);
             let map = match is_default {
                 true => LOCAL_MAP.to_string(),
                 false => pack_path(&loaded.map.path)?,
@@ -199,6 +215,8 @@ mod writer {
                     files.insert(path, fs::read(&file).map_err(failed)?);
                 }
             }
+            let path = shadow_file(Path::new(&map)).to_string_lossy().into_owned();
+            files.insert(path, shadow::stored(&loaded.terrain));
             let name = map.trim_start_matches("assets/").trim_start_matches("a3d/");
             let own = notices_of(&loaded.map.path)
                 .map_err(|error| format!("the notices of {name}: {error}"))?;
@@ -220,6 +238,27 @@ mod writer {
         write(BASE_PACK, &base).map_err(failed)?;
         fs::write(folder.join(SKIN_OPTIONS), skin_options()).map_err(failed)?;
         Ok(report)
+    }
+
+    /// File names of the meshes of a map and of the blocks, which players bring to every map, that
+    /// were not loaded.
+    pub(super) fn missing_meshes<T>(
+        world: &RuntimeWorld,
+        loaded: &HashMap<String, T>,
+    ) -> BTreeSet<String> {
+        let blocks = catalog::ITEMS.iter().filter_map(|item| item.block.as_ref());
+        let blocks = blocks.map(|block| format!("{}.akm", block.mesh));
+        let placed = world
+            .instances
+            .iter()
+            .filter_map(|instance| match instance {
+                RuntimeInstance::Mesh { mesh_id, .. } => Some(mesh_id.clone()),
+                _ => None,
+            });
+        blocks
+            .chain(placed)
+            .filter(|mesh| !loaded.contains_key(mesh))
+            .collect()
     }
 
     pub(super) fn skin_options() -> String {
@@ -307,9 +346,11 @@ mod writer {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashMap};
 
     use super::*;
+    use crate::asset_loader::a3d_world::A3dWorld;
+    use crate::world::RuntimeWorld;
 
     #[test]
     fn packs_give_back_their_files() {
@@ -360,6 +401,19 @@ mod tests {
         std::fs::write(folder.join("garden.licenses/c.txt"), b"\xff").unwrap();
         assert!(writer::notices_of(&folder.join("garden.a3d")).is_err());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_page_without_a_mesh_is_not_made() {
+        let world = RuntimeWorld::build_from_parsed(&A3dWorld {
+            format_version: 0,
+            instances: Vec::new(),
+        });
+        let nothing = HashMap::<String, ()>::new();
+        let missing = writer::missing_meshes(&world, &nothing);
+        assert!(missing.contains("legacy_yy_block_mesh.akm"), "{missing:?}");
+        let all = missing.into_iter().map(|mesh| (mesh, ())).collect();
+        assert!(writer::missing_meshes(&world, &all).is_empty());
     }
 
     #[test]

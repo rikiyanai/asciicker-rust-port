@@ -31,6 +31,8 @@ pub struct UiState {
     pub keyboard: bool,
     pub inventory: bool,
     pub minimap: bool,
+    /// A finger has touched the screen, so what has a key needs a place to touch as well.
+    pub has_touch: bool,
     pub clean_view: bool,
     /// The list of players, shown while Tab is held.
     pub player_list: bool,
@@ -52,6 +54,7 @@ impl Default for UiState {
             keyboard: false,
             inventory: false,
             minimap: true,
+            has_touch: false,
             clean_view: false,
             player_list: false,
             first_person: false,
@@ -95,6 +98,12 @@ pub struct Situation {
     pub placeable: bool,
     /// Such an item is in the hand or in the inventory.
     pub carries_block: bool,
+    /// How many of them.
+    pub blocks: usize,
+    /// The place ahead has room for the one in the hand.
+    pub has_room: bool,
+    /// The block that is taken first of those in reach, and whether it stands.
+    pub block_in_reach: Option<(u16, bool)>,
     /// Items in reach, the nearest first.
     pub pickups: Vec<Pickup>,
     /// How many of them the pickup strip shows.
@@ -145,6 +154,14 @@ pub enum UiTarget {
     /// An item of the strip without its frame.
     PickupSlot(usize),
     HeldPreview,
+    /// Shown to fingers while there is a block to place.
+    PlaceButton,
+    /// Shown to fingers while there is a block to take.
+    TakeButton,
+    /// Goes away when a finger wipes over it to either side.
+    Minimap,
+    /// Brings the minimap back.
+    MinimapTab,
     /// A key of the on-screen keyboard; row 0 is the top one.
     KeyCap {
         row: usize,

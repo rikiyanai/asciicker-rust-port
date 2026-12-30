@@ -31,6 +31,8 @@ const PATCHES: usize = 64;
 /// What there is to draw.
 pub struct Scene<'a> {
     pub camera: &'a GameCamera,
+    /// Where the shadow of the player is. The same camera, unless the picture glides.
+    pub shadow: &'a GameCamera,
     pub terrain: &'a RuntimeTerrain,
     pub world: &'a RuntimeWorld,
     pub mesh_registry: &'a MeshRegistry,
@@ -285,7 +287,7 @@ vectorized! {
         }
         lap(&mut band.timing.meshes);
         if let Some(materials) = scene.materials {
-            draw_player_shadow(band.samples, buf_w, band.first_row, scene.camera, materials);
+            draw_player_shadow(band.samples, buf_w, band.first_row, scene.shadow, materials);
         }
         lap(&mut band.timing.shadow);
         if scene.water > f32::NEG_INFINITY {
@@ -356,8 +358,10 @@ fn draw_player_shadow(
     materials: &[Material],
 ) {
     let center = (buf_w - 4) / 2 + 1 + camera.scene_shift[0] * 2;
-    let left = (center - 5).max(0);
-    let right = (center + 5).min(buf_w - 1);
+    // Up to a cell beside the middle if the picture glides.
+    let reach = if camera.glides { 7 } else { 5 };
+    let left = (center - reach).max(0);
+    let right = (center + reach).min(buf_w - 1);
     let player_z = camera.pos[2];
     let hc = HEIGHT_CELLS as f64;
 

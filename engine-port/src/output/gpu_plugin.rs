@@ -21,7 +21,7 @@ use bevy::render::{
         ColorTargetState, ColorWrites, Extent3d, FragmentState, PipelineCache,
         RenderPassDescriptor, RenderPipelineDescriptor, ShaderStages, TexelCopyBufferLayout,
         Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
-        TextureUsages, TextureView, TextureViewDescriptor,
+        TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
         binding_types::{texture_2d, uniform_buffer_sized},
     },
     renderer::{RenderContext, RenderDevice, RenderQueue},
@@ -31,8 +31,11 @@ use bevy::render::{
 use bevy::shader::Shader;
 
 use super::ascii_cell_grid::AsciiCellGrid;
-use super::gpu_types::{AsciiRenderConfig, AsciiUniforms, ExtractedAsciiGrid, extract_grid_data};
+use super::gpu_types::{
+    AsciiRenderConfig, AsciiUniforms, ExtractedAsciiGrid, add_layers, extract_grid_data,
+};
 use crate::render::extended_cells::ExtendedCells;
+use crate::render::glide::Layers;
 
 /// Render graph label for the ASCII output node.
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
@@ -115,7 +118,7 @@ fn init_ascii_pipeline(
             ShaderStages::FRAGMENT,
             (uniform_buffer_sized(
                 false,
-                Some(std::num::NonZero::new(16).unwrap()),
+                Some(std::num::NonZero::new(size_of::<AsciiUniforms>() as u64).unwrap()),
             ),),
         ),
     );
@@ -158,11 +161,19 @@ fn init_ascii_pipeline(
 fn extract_ascii_grid(
     grid: Extract<Res<AsciiCellGrid>>,
     extended: Extract<Res<ExtendedCells>>,
+    layers: Extract<Res<Layers>>,
     config: Extract<Res<AsciiRenderConfig>>,
+    previous: Option<ResMut<ExtractedAsciiGrid>>,
     mut commands: Commands,
 ) {
-    let extracted = extract_grid_data(&grid, &extended, &config);
-    commands.insert_resource(extracted);
+    if let Some(mut data) = previous {
+        data.refill(&grid, &extended, &config);
+        add_layers(&mut data, &layers, &extended);
+    } else {
+        let mut data = extract_grid_data(&grid, &extended, &config);
+        add_layers(&mut data, &layers, &extended);
+        commands.insert_resource(data);
+    }
     // Also pass the font atlas handle so prepare can look it up.
     commands.insert_resource(ExtractedFontAtlasHandle(config.font_atlas_handle.clone()));
 }
@@ -197,6 +208,8 @@ struct AsciiGpuTextures {
     uniform_buffer: Option<Buffer>,
     /// Bind group for textures (group 0).
     texture_bind_group: Option<BindGroup>,
+    /// The underlying GPU view can change even when the asset handle stays the same.
+    bound_font: Option<TextureViewId>,
     /// Bind group for uniforms (group 1).
     uniform_bind_group: Option<BindGroup>,
     /// Last known grid width (to detect resize).
@@ -231,12 +244,14 @@ fn prepare_ascii_textures(
 
     // Check if font atlas GpuImage is ready (Pitfall 4: async loading).
     let Some(font_gpu_image) = gpu_images.get(&font_handle.0) else {
+        textures.texture_bind_group = None;
         debug!("ASCII GPU: font atlas not ready, skipping frame");
         return;
     };
 
     let width = extracted.width;
-    let height = extracted.height;
+    // The grid and the ground.
+    let height = 2 * extracted.height;
 
     // Recreate data textures if grid dimensions changed.
     if width != textures.last_width || height != textures.last_height {
@@ -265,6 +280,7 @@ fn prepare_ascii_textures(
         textures.fore_texture = Some(fore_tex);
         textures.back_texture = Some(back_tex);
         textures.text_texture = Some(text_tex);
+        textures.texture_bind_group = None;
         textures.last_width = width;
         textures.last_height = height;
     }
@@ -308,22 +324,45 @@ fn prepare_ascii_textures(
     }
 
     // Create/update uniform buffer.
+    let shift = extracted.shift.unwrap_or_default();
     let uniforms = AsciiUniforms {
         font_width: extracted.font_width,
         font_height: extracted.font_height,
         origin: extracted.origin,
+        cells: shift.cells,
+        growth: shift.growth,
+        slope: shift.slope,
+        center: shift.center,
+        is_gliding: extracted.shift.is_some().into(),
+        unused: 0,
     };
     let uniform_bytes = bytemuck::bytes_of(&uniforms);
-    let uniform_buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("ascii_uniform_buffer"),
-        contents: uniform_bytes,
-        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-    });
-    textures.uniform_buffer = Some(uniform_buffer);
+    // The camera changes every frame, but the bindings stay valid across writes.
+    if let Some(buffer) = &textures.uniform_buffer {
+        render_queue.write_buffer(buffer, 0, uniform_bytes);
+    } else {
+        let buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("ascii_uniform_buffer"),
+            contents: uniform_bytes,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
+        let layout = pipeline_cache.get_bind_group_layout(&pipeline.uniform_layout);
+        textures.uniform_bind_group = Some(render_device.create_bind_group(
+            Some("ascii_uniform_bind_group"),
+            &layout,
+            &[BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        ));
+        textures.uniform_buffer = Some(buffer);
+    }
 
-    // Build bind groups.
+    let font = font_gpu_image.texture_view.id();
+    if textures.texture_bind_group.is_some() && textures.bound_font == Some(font) {
+        return;
+    }
     let texture_layout = pipeline_cache.get_bind_group_layout(&pipeline.texture_layout);
-    let uniform_layout = pipeline_cache.get_bind_group_layout(&pipeline.uniform_layout);
 
     if let (Some(fore_view), Some(back_view), Some(text_view)) = (
         &textures.fore_view,
@@ -341,18 +380,7 @@ fn prepare_ascii_textures(
             )),
         );
         textures.texture_bind_group = Some(texture_bind_group);
-    }
-
-    if let Some(ref uniform_buf) = textures.uniform_buffer {
-        let uniform_bind_group = render_device.create_bind_group(
-            Some("ascii_uniform_bind_group"),
-            &uniform_layout,
-            &[BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            }],
-        );
-        textures.uniform_bind_group = Some(uniform_bind_group);
+        textures.bound_font = Some(font);
     }
 }
 

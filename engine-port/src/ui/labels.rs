@@ -69,12 +69,18 @@ fn draw_names(
     let anchor = |sprite: &str| sprites.loaded.get(sprite).map_or(0, |s| s.anchors[0][1]);
     let players = remotes.0.iter().filter(|a| a.kind == ActorKind::Player);
     for actor in players {
-        if let Some(cell) = camera.project_to_cell(actor.pos) {
-            name(&mut cells, cell, anchor(&actor.sprite), &actor.name, false);
+        if let Some((cell, moved)) = camera.place(actor.pos) {
+            let anchor = anchor(&actor.sprite);
+            cells.moved(moved, |cells| {
+                name(cells, cell, anchor, &actor.name, false);
+            });
         }
     }
-    if let Some(cell) = camera.project_to_cell(local.pos) {
-        name(&mut cells, cell, anchor(&local.sprite), &local.name, true);
+    if let Some((cell, moved)) = camera.place(local.pos) {
+        let anchor = anchor(&local.sprite);
+        cells.moved(moved, |cells| {
+            name(cells, cell, anchor, &local.name, true);
+        });
     }
 }
 
@@ -92,8 +98,8 @@ fn draw_damage(
     for number in &numbers.0 {
         let age = now - number.dealt_at;
         let [x, y, z] = number.pos;
-        if let Some(cell) = camera.project_to_cell([x, y, z + damage_rise(age)]) {
-            damage(&mut cells, cell, number.amount, age);
+        if let Some((cell, moved)) = camera.place([x, y, z + damage_rise(age)]) {
+            cells.moved(moved, |cells| damage(cells, cell, number.amount, age));
         }
     }
 }

@@ -16,6 +16,7 @@ use crate::output::gpu_plugin::AsciiGpuPlugin;
 use crate::output::gpu_types::AsciiRenderConfig;
 use crate::render::camera::{GameCamera, camera_update_system};
 use crate::render::config::RenderConfig;
+use crate::render::glide::Layers;
 use crate::screenshot::world_is_loaded;
 use crate::settings::Settings;
 use crate::system_sets::CharacterSet;
@@ -189,6 +190,10 @@ impl Plugin for GridWindowPlugin {
         .init_resource::<FontZoom>()
         .add_plugins(AsciiGpuPlugin)
         .add_systems(Startup, spawn_camera);
+        // Pictures for comparisons are those of the grid.
+        if options_allow_gliding(app.world().resource::<LaunchOptions>()) {
+            app.add_systems(Startup, glide);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         app.add_systems(Startup, set_icon);
         app.add_systems(
@@ -206,6 +211,16 @@ impl Plugin for GridWindowPlugin {
             capture_frame.run_if(in_state(GameState::MainMenu).or(world_is_loaded)),
         );
     }
+}
+
+fn options_allow_gliding(options: &LaunchOptions) -> bool {
+    options.observe.is_none()
+}
+
+/// The shader moves the picture by less than a cell.
+fn glide(mut layers: ResMut<Layers>, mut camera: ResMut<GameCamera>) {
+    layers.is_on = true;
+    camera.glides = true;
 }
 
 fn add_extended_glyphs(

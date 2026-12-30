@@ -10,7 +10,7 @@ use crate::render::config::RenderConfig;
 /// - bg_colors: background RGBA per cell
 ///
 /// This layout maps directly to GPU textures without restructuring.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct AsciiCellGrid {
     /// Width of the grid in cells.
     pub width: u32,

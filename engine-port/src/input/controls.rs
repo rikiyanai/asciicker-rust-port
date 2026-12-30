@@ -31,6 +31,10 @@ const LOOK_SPEED: f32 = 0.15;
 const LOOK_STEP: f32 = 5.0;
 const MAX_PITCH: f32 = 85.0;
 
+/// Cells that a finger goes to the side to wipe the minimap away, and up or down to walk.
+const WIPE: i32 = 3;
+const WALK: i32 = 2;
+
 /// Size of the window and of the grid in it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Screen {
@@ -71,6 +75,8 @@ pub(super) enum Role {
     Character,
     KeyCap(Cap),
     Row(usize),
+    /// On the minimap: wipes it away to the side, or walks after all.
+    Minimap,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -262,10 +268,7 @@ impl Input<'_> {
             KeyCode::F4 if !repeat => self.toggle_first_person(),
             KeyCode::BracketLeft if !talk => self.actions.push(Action::PlacementHeight(-1)),
             KeyCode::BracketRight if !talk => self.actions.push(Action::PlacementHeight(1)),
-            KeyCode::KeyM if !talk && !repeat => {
-                self.ui.minimap = !self.ui.minimap;
-                self.switched(Switch::Minimap, self.ui.minimap);
-            }
+            KeyCode::KeyM if !talk && !repeat => self.show_minimap(!self.ui.minimap),
             KeyCode::Space if !talk && !repeat => self.intent.jump = true,
             _ => {}
         }
@@ -364,6 +367,11 @@ impl Input<'_> {
 
     fn switched(&mut self, switch: Switch, on: bool) {
         self.actions.push(Action::Switched(switch, on));
+    }
+
+    fn show_minimap(&mut self, on: bool) {
+        self.ui.minimap = on;
+        self.switched(Switch::Minimap, on);
     }
 
     fn toggle_first_person(&mut self) {
@@ -546,6 +554,7 @@ impl Input<'_> {
 
     /// `finger` is 1 to 3.
     pub fn touch(&mut self, finger: usize, phase: Phase, position: [i32; 2]) {
+        self.ui.has_touch = true;
         if self.ui.layer() != Layer::World {
             self.screen_pointer(finger, phase, position);
             return;
@@ -632,6 +641,20 @@ impl Input<'_> {
             if self.is_on(cell, UiTarget::PickupStrip) {
                 return Role::Dead;
             }
+            if self.is_on(cell, UiTarget::PlaceButton) {
+                self.actions.push(Action::PlaceHeld);
+                return Role::Dead;
+            }
+            if self.is_on(cell, UiTarget::TakeButton) {
+                if let Some((block, _)) = self.situation.block_in_reach {
+                    self.actions.push(Action::PickUp(block));
+                }
+                return Role::Dead;
+            }
+            if self.is_on(cell, UiTarget::MinimapTab) {
+                self.show_minimap(true);
+                return Role::Dead;
+            }
             if self.is_on(cell, UiTarget::HeldPreview) && self.situation.placeable {
                 self.actions.push(Action::PlaceHeld);
                 return Role::Dead;
@@ -658,6 +681,10 @@ impl Input<'_> {
         }
         if self.is_on(cell, UiTarget::Character) {
             return Role::Character;
+        }
+        // A horizontal drag hides the map, including touchpads and browsers sending mouse events.
+        if self.is_on(cell, UiTarget::Minimap) {
+            return Role::Minimap;
         }
         if !is_turning(self.controls.contacts[MOUSE].role) {
             if x > areas.scene_shift && x < areas.scene_shift + TURN_WIDTH {
@@ -748,6 +775,7 @@ impl Input<'_> {
                 };
                 self.controls.contacts[id].role = role;
             }
+            Role::Minimap => self.wipe_minimap(id),
             Role::KeyCap(cap) => {
                 let target = self
                     .areas
@@ -762,6 +790,25 @@ impl Input<'_> {
         }
     }
 
+    /// A finger that goes to the side takes the minimap away and does nothing else until it is
+    /// lifted. One that goes up or down walks.
+    fn wipe_minimap(&mut self, id: usize) {
+        let Contact { from, position, .. } = self.controls.contacts[id];
+        let [x, y] = [0, 1].map(|i| (position[i] - from[i]).abs());
+        let font = self.screen.font;
+        let role = if x >= WIPE * font[0] && x > y {
+            self.show_minimap(false);
+            Role::Dead
+        } else if y < WALK * font[1] || x > y {
+            return;
+        } else if self.any_contact(|role| role == Role::Walk) {
+            Role::Dead
+        } else {
+            Role::Walk
+        };
+        self.controls.contacts[id].role = role;
+    }
+
     /// Whether the contact has moved by one cell at most.
     fn is_near_start(&self, contact: Contact, position: [i32; 2]) -> bool {
         let from = self.screen.cell(contact.from);
@@ -771,6 +818,10 @@ impl Input<'_> {
 
     fn end_contact(&mut self, id: usize, position: [i32; 2]) {
         self.lift_cap(id);
+        // A quick one may not have been seen on its way.
+        if self.controls.contacts[id].role == Role::Minimap {
+            self.move_contact(id, position);
+        }
         let contact = std::mem::take(&mut self.controls.contacts[id]);
         match contact.role {
             Role::Row(row) => {

@@ -141,7 +141,7 @@ pub fn load_without_shadows(
         materials[material as usize].extended = Some(Box::new(glyphs));
     }
 
-    let terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain::from_file(map.patches));
+    let mut terrain = RuntimeTerrain::build_from_parsed(&A3dTerrain::from_file(map.patches));
     let instances = A3dWorld {
         format_version: map.version,
         instances: map.instances,
@@ -158,7 +158,15 @@ pub fn load_without_shadows(
         };
     }
     let [mesh_names, sprite_names] = names;
-    let shadow_steps = terrain.patch_count.div_ceil(PATCHES_PER_STEP);
+    // Only a pack has them, which was made from the same files.
+    let stored = cfg!(target_arch = "wasm32")
+        .then(|| files::read(&shadow_file(&path)).ok())
+        .flatten()
+        .and_then(|shadows| ShadowPass::restore(&mut terrain, &shadows));
+    let shadow_steps = match stored {
+        Some(_) => 0,
+        None => terrain.patch_count.div_ceil(PATCHES_PER_STEP),
+    };
     progress.expect(mesh_names.len() + sprite_names.len() + shadow_steps);
 
     let mesh_folders = mesh_folders(&base, &path, choice.mesh_root.as_deref());
@@ -179,7 +187,8 @@ pub fn load_without_shadows(
     world.fit_mesh_bounds(&meshes);
     world.fit_sprite_bounds(&sprites);
     // Those of a sphere too: they are where they would be if the map were flat, as in C++.
-    let shadows = ShadowPass::new(&terrain, &world, &meshes, &sprites, LIGHT_DIR);
+    let shadows =
+        stored.unwrap_or_else(|| ShadowPass::new(&terrain, &world, &meshes, &sprites, LIGHT_DIR));
     let trains = Trains::load(&choice.trains, &path, &mesh_folders, &world, &mut meshes);
 
     let known = known::find(&path);
@@ -204,6 +213,7 @@ pub fn load_without_shadows(
             .map(|structure| structure.item.id);
         let around = known::Surroundings {
             start: start.pos,
+            yaw: start.yaw,
             water,
             terrain: &terrain,
             items: &items,
@@ -235,6 +245,11 @@ pub fn load_without_shadows(
         trains,
     };
     Ok((loaded, shadows))
+}
+
+/// Where a pack has the shadows of a map.
+pub fn shadow_file(map: &Path) -> PathBuf {
+    map.with_extension("shadows")
 }
 
 /// File names of the meshes that nobody bumps into. A map can name them in the file
@@ -272,7 +287,9 @@ fn mesh_folders(base: &Path, map: &Path, active: Option<&Path>) -> Vec<PathBuf> 
     let active = active.map(|folder| base.join(folder));
     let beside = map.with_file_name("meshes");
     let own = map.with_extension("meshes");
-    let featured = map.parent().is_some_and(|parent| parent.ends_with("featured"));
+    let featured = map
+        .parent()
+        .is_some_and(|parent| parent.ends_with("featured"));
     let mut folders = Vec::new();
     if featured {
         folders.push(own.clone());
@@ -416,6 +433,7 @@ fn find_start(
         pos: [at[0], at[1], z.unwrap_or(DEFAULT_WATER)],
         yaw: options
             .yaw
+            .or(known.and_then(|known| known.yaw))
             .unwrap_or(own.map_or(DEFAULT_YAW, |start| start.yaw)),
         dir: options.dir.unwrap_or(own.map_or(0.0, |start| start.dir)),
     }
@@ -611,13 +629,21 @@ mod tests {
         });
         // The original map has room enough to keep all piles away from what else lies there.
         let from_items = if title == "ORIGINAL MAP" { 24.0 } else { 10.0 };
-        for pile in piles {
+        for (i, pile) in piles.into_iter().enumerate() {
             let distance = |[x, y, _]: [f32; 3]| (pile.pos[0] - x).hypot(pile.pos[1] - y);
             let what = format!("{title}, {} at {:?}", pile.definition, pile.pos);
             let from_start = distance(map.start.pos);
-            assert!(from_start >= 28.0, "{what}: {from_start} from the start");
+            // One of them is in the first view, the others do not crowd it.
+            let least = if i == 0 { 12.0 } else { 28.0 };
+            assert!(from_start >= least, "{what}: {from_start} from the start");
+            println!("{what}: {from_start:.0} from the start");
+            assert!(
+                i > 0 || from_start < 26.0,
+                "{what}: {from_start} from the start"
+            );
             for other in map.data.items.iter() {
                 let is_same = other.definition == pile.definition;
+                let from_items = if i == 0 { 10.0 } else { from_items };
                 let least = if is_block(&other) { 28.0 } else { from_items };
                 let distance = distance(other.pos);
                 assert!(

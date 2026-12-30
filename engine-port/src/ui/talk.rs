@@ -157,10 +157,12 @@ fn draw_speech(
     feed.0
         .retain(|speech| rise(speech.text.len(), age(speech.said_at)) <= MAX_RISE);
     for speech in &feed.0 {
-        if let Some([x, y]) = camera.project_to_cell(speech.pos) {
+        if let Some(([x, y], moved)) = camera.place(speech.pos) {
             let y = y + TAIL + rise(speech.text.len(), age(speech.said_at));
             let talk = TalkBox::new(&speech.text);
-            talk.paint(&mut cells, x, y, false, Some(&speech.speaker));
+            cells.moved(moved, |cells| {
+                talk.paint(cells, x, y, false, Some(&speech.speaker));
+            });
         }
     }
 }
@@ -213,7 +215,7 @@ fn mark_own_sprite(
     let Some(atlas) = sprites.loaded.get(&entry.sprite_name) else {
         return;
     };
-    let Some([x, y]) = camera.project_to_cell(entry.pos) else {
+    let Some(([x, y], _)) = camera.place(entry.pos) else {
         return;
     };
     let anim = if entry.anim < atlas.anims.len() {

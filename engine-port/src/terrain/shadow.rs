@@ -65,6 +65,29 @@ pub fn update_terrain_dark(
     }
 }
 
+fn patches(terrain: &RuntimeTerrain) -> Vec<(i32, i32)> {
+    let mut patches = Vec::new();
+    terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
+    patches
+}
+
+fn checksum(patches: &[(i32, i32)]) -> u32 {
+    let mut crc = flate2::Crc::new();
+    for (x, y) in patches {
+        crc.update(&x.to_le_bytes());
+        crc.update(&y.to_le_bytes());
+    }
+    crc.sum()
+}
+
+/// The shadows on a map, for [`ShadowPass::restore`]. A browser needs more than a minute to compute
+/// those of the town of Numabe.
+pub fn stored(terrain: &RuntimeTerrain) -> Vec<u8> {
+    let mut shadows = checksum(&patches(terrain)).to_le_bytes().to_vec();
+    terrain.for_each_patch(|patch| shadows.extend(patch.dark.to_le_bytes()));
+    shadows
+}
+
 /// The shadows of a map, computed in steps.
 pub struct ShadowPass {
     occluders: Lanes,
@@ -90,14 +113,38 @@ impl ShadowPass {
             light_dir[1],
             light_dir[2] * HEIGHT_SCALE as f64,
         ];
-        let mut patches = Vec::new();
-        terrain.for_each_patch(|patch| patches.push((patch.x, patch.y)));
+        let patches = patches(terrain);
         Self {
             occluders: Lanes::new(collect_occluders(world, meshes, sprites, dir), dir),
             dir,
             patches,
             done: 0,
         }
+    }
+
+    /// Nothing is left to do.
+    fn finished() -> Self {
+        Self {
+            occluders: Lanes::new(Vec::new(), [0.0, 0.0, 1.0]),
+            dir: [0.0, 0.0, 1.0],
+            patches: Vec::new(),
+            done: 0,
+        }
+    }
+
+    /// Puts the shadows on a map that [`stored`] has written for it. `None` if they are those of
+    /// another map.
+    pub fn restore(terrain: &mut RuntimeTerrain, shadows: &[u8]) -> Option<Self> {
+        let patches = patches(terrain);
+        let (sum, shadows) = shadows.split_first_chunk()?;
+        let is_same = u32::from_le_bytes(*sum) == checksum(&patches);
+        if !is_same || shadows.len() != patches.len() * 8 {
+            return None;
+        }
+        for (&(x, y), dark) in patches.iter().zip(shadows.as_chunks().0) {
+            terrain.patch_at_mut(x, y)?.dark = u64::from_le_bytes(*dark);
+        }
+        Some(Self::finished())
     }
 
     /// How many patches are not done.
@@ -560,6 +607,38 @@ mod tests {
         assert_eq!(dark(1, 0) & columns(0..2), 0);
         assert_eq!(dark(1, 0) & columns(2..4), columns(2..4));
         assert_eq!(dark(2, 0), 0, "facing the light");
+    }
+
+    #[test]
+    fn stored_shadows_come_back_only_to_their_own_map() {
+        let map = |last: i32| {
+            let patches = vec![flat(0, 0, 0), flat(-3, 2, 0), flat(last, 0, 900)];
+            RuntimeTerrain::build_from_parsed(&A3dTerrain { patches })
+        };
+        let mut terrain = map(7);
+        let none = HashMap::new();
+        let world = RuntimeWorld::default();
+        update_terrain_dark(
+            &mut terrain,
+            &world,
+            &none,
+            &HashMap::new(),
+            LIGHT_DIR,
+            || {},
+        );
+        let shadows = stored(&terrain);
+        assert!(
+            shadows[4..].iter().any(|&byte| byte != 0),
+            "no shadow at all"
+        );
+
+        let mut same = map(7);
+        let pass = ShadowPass::restore(&mut same, &shadows).expect("the same map");
+        assert_eq!(pass.pending(), 0);
+        assert_eq!(stored(&same), shadows);
+        assert!(ShadowPass::restore(&mut map(8), &shadows).is_none());
+        assert!(ShadowPass::restore(&mut same, &shadows[..20]).is_none());
+        assert!(ShadowPass::restore(&mut same, &[]).is_none());
     }
 
     #[test]

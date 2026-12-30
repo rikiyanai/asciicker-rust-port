@@ -450,6 +450,91 @@ fn a_finger_walks_by_its_movement_and_a_second_one_jumps() {
 }
 
 #[test]
+fn left_drag_on_the_map_dismisses_instead_of_steering() {
+    for delta in [-140, 140] {
+        let mut game = Game::new();
+        game.areas.add(UiTarget::Minimap, 66, 0, 34, 20);
+        let [x, y] = pixel([80, 8]);
+        game.frame();
+        game.input().mouse_button(MouseButton::Left, true, [x, y]);
+        game.input().mouse_moved([x + delta, y]);
+        game.wait(5 * FRAME_US);
+        game.input()
+            .mouse_button(MouseButton::Left, false, [x + delta, y]);
+        game.frame();
+        assert_eq!(game.take(), [Action::Switched(Switch::Minimap, false)]);
+        assert_eq!((game.intent.force, game.intent.yaw), ([0.0; 3], 0.0));
+        assert!(!game.intent.jump);
+    }
+}
+
+#[test]
+fn a_finger_wipes_the_minimap_to_either_side_and_nobody_moves() {
+    // Three cells are 30 pixels here.
+    for way in [30, -30] {
+        for seen_on_its_way in [true, false] {
+            let mut game = Game::new();
+            // Its right part lies over the side that turns.
+            game.areas.add(UiTarget::Minimap, 66, 0, 34, 20);
+            let [x, y] = pixel([94, 8]);
+            game.frame();
+            game.input().touch(FINGER, Phase::Begin, [x, y]);
+            game.wait(5 * FRAME_US);
+            assert!(game.ui.minimap);
+            if seen_on_its_way {
+                game.input().touch(FINGER, Phase::Move, [x + way, y - 8]);
+                game.wait(5 * FRAME_US);
+                game.input()
+                    .touch(FINGER, Phase::Move, [x + 5 * way, y - 90]);
+                game.wait(5 * FRAME_US);
+            }
+            game.input()
+                .touch(FINGER, Phase::End, [x + 5 * way, y - 90]);
+            game.frame();
+            assert!(!game.ui.minimap, "{way} {seen_on_its_way}");
+            assert_eq!(game.take(), [Action::Switched(Switch::Minimap, false)]);
+            assert_eq!((game.intent.force, game.intent.yaw), ([0.0; 3], 0.0));
+            assert!(!game.intent.jump);
+
+            game.areas.clear();
+            game.areas.add(UiTarget::MinimapTab, 94, 2, 6, 5);
+            game.input().touch(FINGER, Phase::Begin, pixel([97, 4]));
+            game.frame();
+            assert!(game.ui.minimap, "it comes back");
+            assert_eq!(game.intent.yaw, 0.0);
+        }
+    }
+}
+
+#[test]
+fn a_finger_that_goes_up_on_the_minimap_walks() {
+    let mut game = Game::new();
+    game.areas.add(UiTarget::Minimap, 66, 0, 34, 20);
+    let [x, y] = pixel([80, 8]);
+    game.input().touch(FINGER, Phase::Begin, [x, y]);
+    game.input().touch(FINGER, Phase::Move, [x + 10, y - 100]);
+    game.frame();
+    assert!(game.ui.minimap);
+    assert_eq!(game.intent.force, [sent(0.04), sent(0.4), 0.0]);
+}
+
+#[test]
+fn buttons_for_fingers_place_and_take_blocks() {
+    let mut game = Game::new();
+    game.areas.add(UiTarget::PlaceButton, 1, 3, 11, 5);
+    game.areas.add(UiTarget::TakeButton, 1, 9, 11, 5);
+    game.situation.block_in_reach = Some((7, true));
+    // They lie over the side that turns.
+    game.input().touch(FINGER, Phase::Begin, pixel([5, 5]));
+    game.wait(5 * FRAME_US);
+    assert_eq!(game.take(), [Action::PlaceHeld]);
+    game.input().touch(2, Phase::Begin, pixel([5, 11]));
+    game.wait(5 * FRAME_US);
+    assert_eq!(game.take(), [Action::PickUp(7)]);
+    assert_eq!((game.intent.force, game.intent.yaw), ([0.0; 3], 0.0));
+}
+
+#[test]
 fn dragging_with_the_right_button_turns() {
     let mut game = Game::new();
     game.frame();

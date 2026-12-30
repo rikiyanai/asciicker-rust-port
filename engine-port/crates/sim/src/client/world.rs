@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::smoothing::{LocalTrack, Pose, RemoteTrack, distance_squared};
+use super::smoothing::{OwnTrack, Pose, RemoteTrack, distance_squared};
 use crate::catalog::profile_id;
 use crate::creatures::{self, Creature};
 use crate::protocol::{
@@ -27,10 +27,9 @@ pub struct Actor {
 
 #[derive(Debug, Clone)]
 enum Track {
-    Own(LocalTrack),
-    Player(RemoteTrack),
-    /// Creatures are shown where the last snapshot has them.
-    Npc,
+    Own(OwnTrack),
+    /// Other players and creatures.
+    Other(RemoteTrack),
 }
 
 #[derive(Debug, Default)]
@@ -124,11 +123,9 @@ impl WorldView {
 
     pub(super) fn smooth(&mut self, now_us: u64) {
         for actor in self.actors.values_mut() {
-            let latest = pose(&actor.state);
             actor.shown = match &mut actor.track {
-                Track::Own(track) => track.follow(latest, actor.state.life, now_us),
-                Track::Player(track) => track.sample(now_us),
-                Track::Npc => latest,
+                Track::Own(track) => track.sample(now_us),
+                Track::Other(track) => track.sample(now_us),
             };
         }
     }
@@ -216,7 +213,7 @@ impl WorldView {
                 actor.state.presentation_kind = presentation::DEATH;
                 actor.state.started_tick = tick;
             }
-            if let Track::Player(track) = &mut actor.track {
+            if let Track::Other(track) = &mut actor.track {
                 track.set_life(life::DEAD);
             }
         }
@@ -269,8 +266,9 @@ impl WorldView {
                 None => self.new_actor(state),
             };
             actor.state = state;
-            if let Track::Player(track) = &mut actor.track {
-                track.push(pose(&state), state.life, snapshot.tick, now_us);
+            match &mut actor.track {
+                Track::Own(track) => track.push(pose(&state), state.life, snapshot.tick, now_us),
+                Track::Other(track) => track.push(pose(&state), state.life, snapshot.tick, now_us),
             }
             self.actors.insert(id, actor);
         }
@@ -288,13 +286,11 @@ impl WorldView {
 
     fn new_actor(&self, state: SnapshotEntity) -> Actor {
         let track = if state.id == self.own_id {
-            Track::Own(LocalTrack::default())
-        } else if self.is_player(state.id) {
+            Track::Own(OwnTrack::default())
+        } else {
             let mut track = RemoteTrack::default();
             track.place(pose(&state), state.life);
-            Track::Player(track)
-        } else {
-            Track::Npc
+            Track::Other(track)
         };
         Actor {
             id: state.id,
