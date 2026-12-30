@@ -214,24 +214,47 @@ pub struct Presentation {
 }
 
 impl Presentation {
-    /// Switches to the kind for this state. The clock restarts only when the kind changes.
-    pub fn update(&mut self, appearance: &Appearance, life: Life, combat: Combat, tick: u32) {
+    /// The same kind on skis.
+    pub fn on_skis(kind: u16) -> u16 {
+        match kind {
+            kind::IDLE_WALK => kind::SKI,
+            kind::ATTACK => kind::SKI_ATTACK,
+            other => other,
+        }
+    }
+
+    /// Switches to the kind for this state. The clock restarts only when the kind changes, and
+    /// not when somebody steps on or off skis during a swing.
+    pub fn update(
+        &mut self,
+        appearance: &Appearance,
+        life: Life,
+        combat: Combat,
+        on_skis: bool,
+        tick: u32,
+    ) {
         let kind = match (life, combat) {
             (Life::Dead, _) => kind::DEATH,
             (_, Combat::Attacking) => appearance.swing_kind(),
             _ => kind::IDLE_WALK,
         };
-        if self.kind != kind {
-            self.kind = kind;
+        let kind = if on_skis { Self::on_skis(kind) } else { kind };
+        let is_same_swing = Self::is_swing(self.kind) && Self::is_swing(kind);
+        if self.kind != kind && !is_same_swing {
             self.started_tick = tick;
         }
+        self.kind = kind;
     }
 
     /// A new swing during a running attack plays it from the start.
     pub fn restart_attack(&mut self, swing_kind: u16, tick: u32) {
-        if swing_kind == kind::ATTACK && self.kind == kind::ATTACK {
+        if swing_kind == kind::ATTACK && Self::is_swing(self.kind) {
             self.started_tick = tick;
         }
+    }
+
+    fn is_swing(kind: u16) -> bool {
+        matches!(kind, kind::ATTACK | kind::SKI_ATTACK)
     }
 
     pub fn elapsed(&self, tick: u32) -> u32 {
@@ -281,13 +304,20 @@ mod tests {
     fn presentation_restarts_only_when_it_changes() {
         let look = adventurer(&[item_id::SWORD]);
         let mut shown = Presentation::default();
-        shown.update(&look, Life::Alive, Combat::None, 5);
-        shown.update(&look, Life::Alive, Combat::None, 9);
+        shown.update(&look, Life::Alive, Combat::None, false, 5);
+        shown.update(&look, Life::Alive, Combat::None, false, 9);
         assert_eq!((shown.kind, shown.started_tick), (kind::IDLE_WALK, 5));
-        shown.update(&look, Life::Alive, Combat::Attacking, 10);
+        shown.update(&look, Life::Alive, Combat::Attacking, false, 10);
         shown.restart_attack(kind::ATTACK, 14);
         assert_eq!((shown.kind, shown.elapsed(20)), (kind::ATTACK, 6));
-        shown.update(&look, Life::Dead, Combat::Attacking, 15);
-        assert_eq!((shown.kind, shown.started_tick), (kind::DEATH, 15));
+        // Skis change the picture, not the swing.
+        shown.update(&look, Life::Alive, Combat::Attacking, true, 14);
+        assert_eq!((shown.kind, shown.elapsed(20)), (kind::SKI_ATTACK, 6));
+        shown.restart_attack(kind::ATTACK, 15);
+        assert_eq!(shown.started_tick, 15);
+        shown.update(&look, Life::Alive, Combat::None, true, 16);
+        assert_eq!((shown.kind, shown.started_tick), (kind::SKI, 16));
+        shown.update(&look, Life::Dead, Combat::Attacking, true, 17);
+        assert_eq!((shown.kind, shown.started_tick), (kind::DEATH, 17));
     }
 }

@@ -26,6 +26,8 @@ fn kind_id(name: &str) -> Result<u16> {
         "idle_walk" => Some(kind::IDLE_WALK),
         "attack" => Some(kind::ATTACK),
         "death" => Some(kind::DEATH),
+        "ski" => Some(kind::SKI),
+        "ski_attack" => Some(kind::SKI_ATTACK),
         _ => None,
     };
     known(id, "kind", name)

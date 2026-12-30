@@ -59,7 +59,9 @@ pub fn load(
     sprites.request(SAUCER, &asset_server);
     for item in catalog::ITEMS.iter() {
         if creatures::of_item(item.id).is_none() {
-            sprites.request(item.sprite, &asset_server);
+            for look in item.looks() {
+                sprites.request(look.sprite, &asset_server);
+            }
         }
     }
     for creature in CREATURES.iter() {

@@ -14,7 +14,7 @@ use crate::movement::spherical::Sphere;
 use crate::movement::testing::Flat;
 use crate::protocol::{
     ClientMessage, Contract, ItemAction, ItemChange, Joined, MoveInput, NPC_ID_BASE, RefuseReason,
-    ServerMessage, Snapshot, item_action, item_change, move_flags, snapshot_state,
+    ServerMessage, Snapshot, item_action, item_change, locomotion, move_flags, snapshot_state,
 };
 use crate::skins::Skins;
 use crate::structures::{STRUCTURES, id};
@@ -264,6 +264,78 @@ fn every_skin_wears_gear_rides_and_fights() {
         let is_adventurer = name == "adventurer";
         let worn = play(Skins::as_in_cpp(), name).0;
         assert_eq!(worn.len(), if is_adventurer { 5 } else { 0 }, "{name}");
+    }
+}
+
+#[test]
+fn everybody_who_can_be_chosen_skis_fights_on_skis_and_steps_off() {
+    for (name, _) in Skins::built_in().choices() {
+        let (mut server, connector) = start(config(), map());
+        let mut client = Client::join(&connector, "skier", name);
+        server.tick();
+        let mut seq = 0;
+        let mut play = |server: &mut Server, client: &mut Client, ahead, flags, ticks| {
+            for _ in 0..ticks {
+                seq += 1;
+                client.send(ClientMessage::Move(MoveInput::new(
+                    [0.0, ahead, 0.0],
+                    0.0,
+                    flags,
+                    seq,
+                )));
+                server.tick();
+            }
+            let me = client.snapshot().entities.into_iter().find(|e| e.id == 0);
+            let me = me.expect("the player sees themselves");
+            (me.presentation_kind, me.locomotion)
+        };
+        let ski = move_flags::SKI;
+        let (idle, moving) = (locomotion::IDLE, locomotion::MOVING);
+        assert_eq!(
+            play(&mut server, &mut client, 0.0, 0, 2),
+            (kind::IDLE_WALK, idle)
+        );
+        assert_eq!(
+            play(&mut server, &mut client, 0.0, ski, 2),
+            (kind::SKI, idle),
+            "{name}"
+        );
+        assert_eq!(
+            play(&mut server, &mut client, 1.0, ski, 30),
+            (kind::SKI, moving)
+        );
+        // Gliding is not pushing.
+        assert_eq!(
+            play(&mut server, &mut client, 0.0, ski, 2),
+            (kind::SKI, idle)
+        );
+        let player = server.players[0].as_ref().unwrap();
+        assert!(player.body.actor.state.vel[1] > 5.0);
+        assert_eq!(
+            play(&mut server, &mut client, 1.0, 0, 2),
+            (kind::IDLE_WALK, moving)
+        );
+
+        let player = server.players[0].as_mut().unwrap();
+        for id in [
+            item_id::SWORD,
+            item_id::ARMOUR,
+            item_id::HELMET,
+            item_id::SHIELD,
+        ] {
+            let item = Entry::worn(catalog::item(id).unwrap());
+            assert!(player.body.look.wear(item), "{name}");
+            assert!(Skins::built_in().is_complete(&player.body.look), "{name}");
+        }
+        client.send(ClientMessage::Swing {
+            target: crate::protocol::NOBODY,
+            debug: false,
+        });
+        assert_eq!(
+            play(&mut server, &mut client, 0.0, ski, 1).0,
+            kind::SKI_ATTACK,
+            "{name}"
+        );
     }
 }
 

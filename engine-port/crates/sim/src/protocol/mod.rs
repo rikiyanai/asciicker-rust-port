@@ -72,6 +72,8 @@ pub mod presentation {
     pub const IDLE_WALK: u16 = 600;
     pub const ATTACK: u16 = 601;
     pub const DEATH: u16 = 602;
+    pub const SKI: u16 = 605;
+    pub const SKI_ATTACK: u16 = 606;
 }
 
 /// Values of `SnapshotEntity::entity_type`. The numbers are swapped in [`appearance_type`].
@@ -111,6 +113,8 @@ pub mod move_flags {
     pub const ATTACK: u8 = 4;
     pub const MOUNT_SHIFT: u8 = 3;
     pub const MOUNT_MASK: u8 = 0x18;
+    /// The player is on skis.
+    pub const SKI: u8 = 0x20;
 }
 
 /// Values of `ItemAction::kind`.

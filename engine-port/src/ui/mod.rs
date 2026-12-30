@@ -17,6 +17,7 @@ pub mod lexer;
 pub mod menu;
 pub mod minimap;
 pub mod pickup;
+pub mod ski;
 pub mod sprites;
 pub mod state;
 pub mod talk;
@@ -127,6 +128,7 @@ impl Plugin for UiPlugin {
             menu::MenuPlugin,
             talk::TalkPlugin,
             touch::TouchPlugin,
+            ski::SkiPlugin,
         ));
         app.add_systems(
             Update,

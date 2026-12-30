@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use crate::creatures::CREATURES;
 pub use crate::structures::{
-    CUBE, Drawing, Material, Part, STRUCTURES, Side, Structure, structure,
+    CUBE, Drawing, Material, Part, STRUCTURES, Side, Structure, StyleDrawing, structure,
 };
 
 /// Slots of an appearance entry and of an equipped item.
@@ -24,9 +24,16 @@ pub mod kind {
     pub const IDLE_WALK: u16 = 600;
     pub const ATTACK: u16 = 601;
     pub const DEATH: u16 = 602;
+    // The appearance bundle has 603 for items in the world and 604 for those in the inventory.
+    /// [`IDLE_WALK`] on skis: gliding or pushing.
+    pub const SKI: u16 = 605;
+    /// [`ATTACK`] on skis.
+    pub const SKI_ATTACK: u16 = 606;
 }
 
 pub const STYLE_DEFAULT: u16 = 500;
+/// Blocks on the Moon. The appearance bundle of the Y92 repository uses the ids up to 511.
+pub const STYLE_CHEESE: u16 = 512;
 
 pub const RIG_NONE: u16 = 0;
 pub const RIG_RIDER: u16 = 1;
@@ -93,6 +100,37 @@ pub struct Item {
     /// Power against blocks, or the power needed to break this block.
     pub break_power: u8,
     pub block: Option<Block>,
+    /// Its other looks, as `world_visuals` and `inventory_visuals` in the appearance bundle.
+    pub styles: &'static [ItemStyle],
+}
+
+/// How an item looks in one style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemStyle {
+    pub id: u16,
+    /// As [`Item::sprite`].
+    pub sprite: &'static str,
+    /// As [`Block::mesh`], for items that can be placed.
+    pub mesh: Option<&'static str>,
+}
+
+impl Item {
+    /// The sheet and the mesh in a style. Without a look for it, those of the plain one.
+    pub fn look(&self, style: u16) -> ItemStyle {
+        let own = self.styles.iter().find(|look| look.id == style);
+        own.copied().unwrap_or(ItemStyle {
+            id: STYLE_DEFAULT,
+            sprite: self.sprite,
+            mesh: self.block.as_ref().map(|block| block.mesh),
+        })
+    }
+
+    /// The plain look and all others.
+    pub fn looks(&self) -> impl Iterator<Item = ItemStyle> {
+        [self.look(STYLE_DEFAULT)]
+            .into_iter()
+            .chain(self.styles.iter().copied())
+    }
 }
 
 /// An item that can be placed in the world as a solid thing. Placeable items are only picked up
@@ -175,6 +213,7 @@ pub(crate) const fn wearable(id: u16, slot: u16, slug: &'static str, sprite: &'s
         projectile_units_per_tick: 0.0,
         break_power: 0,
         block: None,
+        styles: &[],
     }
 }
 

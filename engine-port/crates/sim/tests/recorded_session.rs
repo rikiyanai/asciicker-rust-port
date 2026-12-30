@@ -105,6 +105,7 @@ fn the_client_does_the_same_again() {
                         yaw: numbers[3],
                         jump: numbers[4] == 1.0,
                         fly: false,
+                        ski: false,
                     });
                     continue;
                 }

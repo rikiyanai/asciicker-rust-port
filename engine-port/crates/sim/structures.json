@@ -2,18 +2,23 @@
   {
     "id": 420,
     "slug": "legacy_yy_block",
-    "proposed_sheet": "yy-flat-block-angles",
+    "sheet": "yy-flat-block-angles",
     "half_width": 4,
     "height": 16,
-    "boxes": [[[-4, -4, 0], [4, 4, 16]]]
+    "boxes": [[[-4, -4, 0], [4, 4, 16]]],
+    "drawing": {},
+    "styles": ["cheese"]
   },
   {
     "id": 421,
     "slug": "tall_yy_block",
     "looks_like": "legacy_yy_block",
+    "sheet": "yy-tall-block-angles",
     "half_width": 4,
     "height": 40,
-    "boxes": [[[-4, -4, 0], [4, 4, 40]]]
+    "boxes": [[[-4, -4, 0], [4, 4, 40]]],
+    "drawing": {},
+    "styles": ["cheese"]
   },
   {
     "id": 422,
@@ -27,7 +32,8 @@
       [[-4, -2, 0], [4, 0, 30]],
       [[-4, -4, 0], [4, -2, 40]]
     ],
-    "drawing": { "dark_sides": ["north"] }
+    "drawing": { "dark_sides": ["north"] },
+    "styles": ["cheese"]
   },
   {
     "id": 423,
@@ -38,7 +44,8 @@
       [[-1, -1, 0], [1, 1, 112]],
       [[-2, -2, 112], [2, 2, 128]]
     ],
-    "drawing": {}
+    "drawing": {},
+    "styles": ["cheese"]
   },
   {
     "id": 424,
@@ -47,7 +54,8 @@
     "height": 128,
     "is_directed": true,
     "boxes": [[[-4, -1, 0], [4, 1, 128]]],
-    "drawing": { "dark_sides": ["north", "south"], "dark_shade": 0.75 }
+    "drawing": { "dark_sides": ["north", "south"], "dark_shade": 0.75 },
+    "styles": ["cheese"]
   },
   {
     "id": 425,
@@ -60,7 +68,8 @@
       [[3.2, -1, 0], [4, 1, 112]],
       [[-4, -1, 112], [4, 1, 128]]
     ],
-    "drawing": { "dark_sides": ["north", "south"], "dark_shade": 0.75 }
+    "drawing": { "dark_sides": ["north", "south"], "dark_shade": 0.75 },
+    "styles": ["cheese"]
   },
   {
     "id": 426,
@@ -70,6 +79,7 @@
     "is_deck": true,
     "reach": 160,
     "boxes": [[[-4, -4, 0], [4, 4, 16]]],
-    "drawing": { "material": "wood", "dark_sides": ["east", "west", "north", "south"] }
+    "drawing": { "material": "wood", "dark_sides": ["east", "west", "north", "south"] },
+    "styles": ["cheese"]
   }
 ]

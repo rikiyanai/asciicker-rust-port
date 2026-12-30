@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 
 use thiserror::Error;
 
-use crate::appearance::{Appearance, Entry, Look, Playback};
+use crate::appearance::{Appearance, Entry, Look, Playback, Presentation};
 use crate::catalog::{self, Item, kind, slot};
 
 pub use files::{Crown, Mount};
@@ -351,9 +351,19 @@ impl Skins {
         for entry in &mut appearance.entries {
             entry.style = catalog::STYLE_DEFAULT;
         }
-        [kind::IDLE_WALK, kind::DEATH, appearance.swing_kind()]
-            .into_iter()
-            .all(|kind| self.look(&appearance, kind).is_some())
+        let swing = appearance.swing_kind();
+        let mut kinds = vec![kind::IDLE_WALK, kind::DEATH, swing];
+        if appearance.mount == 0 && self.can_ski(&appearance) {
+            kinds.extend([kind::SKI, Presentation::on_skis(swing)]);
+        }
+        let mut kinds = kinds.into_iter();
+        kinds.all(|kind| self.look(&appearance, kind).is_some())
+    }
+
+    /// Whether the skin of this look has been drawn on skis.
+    pub fn can_ski(&self, appearance: &Appearance) -> bool {
+        let mut skins = self.skins.iter();
+        skins.any(|skin| skin.id == appearance.skin && skin.kinds.contains(&kind::SKI))
     }
 
     /// Everything that actors can look like, with the kind.
@@ -382,7 +392,13 @@ impl Skins {
             mounts.flat_map(rides).collect::<Vec<_>>()
         });
         appearances.flat_map(move |appearance| {
-            let kinds = [kind::IDLE_WALK, kind::ATTACK, kind::DEATH];
+            let kinds = [
+                kind::IDLE_WALK,
+                kind::ATTACK,
+                kind::DEATH,
+                kind::SKI,
+                kind::SKI_ATTACK,
+            ];
             kinds.into_iter().filter_map(move |kind| {
                 let look = self.look(&appearance, kind)?;
                 Some((appearance.clone(), kind, look))

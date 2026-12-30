@@ -3,16 +3,16 @@
     "profile": 201,
     "slug": "wallace_player",
     "alias": "wallace",
-    "kinds": ["idle_walk", "attack", "death"],
-    "bodies": {"stand": "2026-08-12-030327-wallace"},
+    "kinds": ["idle_walk", "attack", "death", "ski", "ski_attack"],
+    "bodies": {"stand": "2026-08-12-030327-wallace", "ski": "ski-wallace", "ski-attack": "ski-attack-wallace"},
     "gear": {
         "adjust": [
-            {"item": "normal_helmet", "families": ["stand", "attack", "wolf-rider", "wolf-attack-rider", "bee-rider"], "fill": [[0, 0]]},
+            {"item": "normal_helmet", "families": ["stand", "ski", "attack", "ski-attack", "wolf-rider", "wolf-attack-rider", "bee-rider"], "fill": [[0, 0]]},
             {"item": "normal_helmet", "families": ["death"], "frames": [4], "fill": [[0, 0]]},
-            {"item": "normal_helmet", "families": ["stand", "wolf-rider", "bee-rider"], "angles": [2, 6], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["attack"], "angles": [1, 5], "frames": [3, 4, 5, 6], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["attack"], "angles": [2, 6], "frames": [2, 7], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["attack", "wolf-attack-rider"], "angles": [3, 7], "frames": [0, 1], "mask": [[1, 0]]},
+            {"item": "normal_helmet", "families": ["stand", "ski", "wolf-rider", "bee-rider"], "angles": [2, 6], "mask": [[1, 0]]},
+            {"item": "normal_helmet", "families": ["attack", "ski-attack"], "angles": [1, 5], "frames": [3, 4, 5, 6], "mask": [[1, 0]]},
+            {"item": "normal_helmet", "families": ["attack", "ski-attack"], "angles": [2, 6], "frames": [2, 7], "mask": [[1, 0]]},
+            {"item": "normal_helmet", "families": ["attack", "ski-attack", "wolf-attack-rider"], "angles": [3, 7], "frames": [0, 1], "mask": [[1, 0]]},
             {"item": "normal_helmet", "families": ["wolf-attack-rider"], "angles": [2, 6], "frames": [2, 3, 4, 5, 6, 7], "mask": [[1, 0]]},
             {"item": "normal_helmet", "families": ["death"], "angles": [2, 6], "frames": [4], "mask": [[1, 0]]}
         ]

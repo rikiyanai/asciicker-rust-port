@@ -13,6 +13,7 @@ use crate::skins::Skin;
 pub struct Body {
     pub actor: Actor,
     pub mount: Mount,
+    pub on_skis: bool,
     pub hp: i16,
     /// 0 for the living.
     pub death_tick: u32,
@@ -30,6 +31,7 @@ impl Body {
         Self {
             actor: Actor::standing(pos),
             mount: Mount::None,
+            on_skis: false,
             hp,
             death_tick: 0,
             look: Appearance::default(),
@@ -88,7 +90,13 @@ impl Body {
         self.life = if is_dead { Life::Dead } else { Life::Alive };
         self.presentation.locomotion = if is_player {
             let is_mounted = self.mount != Mount::None;
-            Locomotion::of_player(is_dead, is_mounted, state.is_grounded(), state.vel)
+            let moves = Locomotion::of_player(is_dead, is_mounted, state.is_grounded(), state.vel);
+            match moves {
+                // Whoever only glides stands on the skis.
+                Locomotion::Moving if self.on_skis && state.walk < 0 => Locomotion::Idle,
+                Locomotion::Idle if self.on_skis && state.walk >= 0 => Locomotion::Moving,
+                _ => moves,
+            }
         } else {
             Locomotion::of_npc(is_dead, state.vel)
         };
@@ -102,7 +110,7 @@ impl Body {
             Combat::None
         };
         self.presentation
-            .update(&self.look, self.life, self.combat, tick);
+            .update(&self.look, self.life, self.combat, self.on_skis, tick);
     }
 
     /// After a change of gear: a swing with another kind of weapon is over.

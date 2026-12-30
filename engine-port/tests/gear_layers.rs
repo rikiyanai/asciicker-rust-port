@@ -168,6 +168,25 @@ fn sheet_with(like: &XpSprite, picture: Vec<XpCell>, on_model: Vec<XpCell>) -> X
     }
 }
 
+/// A composed picture as a sheet, in frames like those of `body`.
+fn finished(canvas: &Canvas, body: &XpSprite) -> XpSprite {
+    assert_eq!(canvas.layout, SheetLayout::read(body).unwrap());
+    let cells = canvas.cells.iter().map(|cell| match cell {
+        cell if seen(cell) == ([KEY; 4], None) => XpCell {
+            glyph: 32,
+            fg: [0; 3],
+            bg: MAGENTA,
+        },
+        cell => *cell,
+    });
+    let mut layers = body.layers[..2].to_vec();
+    layers.push(layer(body, cells.collect()));
+    XpSprite {
+        layers,
+        ..body.clone()
+    }
+}
+
 const EARS: &str = "gear/wolf-ears";
 
 /// The ears of the wolf are glyphs without ground. When it comes toward the viewer they stand
@@ -319,11 +338,23 @@ fn gear_over_the_bare_adventurer_gives_his_sheets() {
         .collect();
     looks.sort_by_key(|(items, file, _)| (*items, file.clone()));
     looks.dedup_by_key(|(_, file, _)| file.clone());
-    assert_eq!(looks.len(), 112);
+    assert_eq!(looks.len(), 144);
 
     let mut extraction = Extraction::default();
     let mut table: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    let must_write = std::env::var_os("WRITE_GEAR").is_some();
     for (_, file, layers) in &looks {
+        // Nobody drew him on skis with gear: these sheets are written here, for the CP437 game.
+        let body = layers.parts.iter().find(|part| part.role == Role::Body);
+        let body = body.unwrap().sheet;
+        if must_write && file.starts_with("ski-") && file != body {
+            let body = read(body);
+            extraction.extract(layers, &body);
+            write(
+                file,
+                &finished(&extraction.compose(layers, |_| true), &body),
+            );
+        }
         let original = read(file);
         extraction.extract(layers, &original);
         let made = extraction.compose(layers, |_| true);
@@ -379,7 +410,6 @@ fn gear_over_the_bare_adventurer_gives_his_sheets() {
         let cells = xp.layers.get(layer).map(|layer| layer.cells.iter());
         cells.map_or(0, |cells| cells.filter(|cell| **cell != NOTHING).count())
     };
-    let must_write = std::env::var_os("WRITE_GEAR").is_some();
     let mut wrong = Vec::new();
     for (name, xp) in &extraction.sheets {
         if !name.starts_with("gear/") {

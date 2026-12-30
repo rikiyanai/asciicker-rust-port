@@ -44,10 +44,16 @@ pub fn step(
     let (radius, height) = (radius(mount), height(mount));
     let is_bee = mount == Mount::Bee;
     let has_faults = world.map.has_faults_of_cpp();
-    let is_moving = accelerate(&mut next, input).is_some();
-    limit_speed(&mut next, input, mount, world.water, |state, speed| {
-        state.advance_walk(if is_bee { 24.0 } else { 64.0 } * speed);
-    });
+    let on_skis = input.uses_skis(mount, depth(prev.pos[2], world.water, height));
+    let is_moving = if on_skis {
+        next.glide(input)
+    } else {
+        let is_moving = accelerate(&mut next, input).is_some();
+        limit_speed(&mut next, input, mount, world.water, |state, speed| {
+            state.advance_walk(if is_bee { 24.0 } else { 64.0 } * speed);
+        });
+        is_moving
+    };
     rise_or_sink(&mut next, input, mount, world);
 
     let soup = collect(world, next.pos, next.vel, radius, height);
@@ -146,6 +152,8 @@ pub fn step(
         next.held = 0;
     }
 
+    let soup_below = retried.as_ref().unwrap_or(&soup);
+    next.snow = on_skis.then(|| soup_below.slope_below(next.pos)).flatten();
     let depth = depth(next.pos[2], world.water, height);
     if depth > 0.1 {
         next.material = MATERIAL_WATER;

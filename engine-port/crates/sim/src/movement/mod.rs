@@ -7,6 +7,7 @@ mod actor;
 mod facing;
 mod ground;
 mod obstacle;
+pub mod ski;
 mod soup;
 pub mod spherical;
 mod step;
@@ -99,6 +100,9 @@ pub struct MoveState {
     pub held: u32,
     /// Knockback that still has to act.
     pub impulse: [f32; 2],
+    /// How much the ground below skis rises along x and y. `None` in the air, without skis and
+    /// before the first step on them.
+    pub snow: Option<[f32; 2]>,
     /// Where the character is on a spherical world, once it moved there.
     pub sphere: Option<SpherePose>,
 }
@@ -117,6 +121,7 @@ impl MoveState {
             material: 0,
             held: 0,
             impulse: [0.0; 2],
+            snow: None,
             sphere: None,
         }
     }
@@ -155,8 +160,17 @@ pub struct MoveInput {
     pub jump: bool,
     /// Move through the air as in the debug mode of the server.
     pub fly: bool,
+    /// Glide on skis. This does nothing for those who ride, fly or swim.
+    pub ski: bool,
     /// How fast compared with everybody else.
     pub pace: f32,
+}
+
+impl MoveInput {
+    /// `depth` is how far the character is under water, from 0 to 1.
+    fn uses_skis(&self, mount: Mount, depth: f32) -> bool {
+        self.ski && !self.fly && mount == Mount::None && depth <= 0.1
+    }
 }
 
 impl Default for MoveInput {
@@ -166,6 +180,7 @@ impl Default for MoveInput {
             yaw: 0.0,
             jump: false,
             fly: false,
+            ski: false,
             pace: 1.0,
         }
     }

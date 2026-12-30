@@ -26,6 +26,8 @@ pub struct WorldItem {
     pub id: u16,
     /// Its id in the catalog.
     pub definition: u16,
+    /// Its look, see `catalog::Item::look`.
+    pub style: u16,
     pub pos: [f32; 3],
     /// Stands as a solid block, instead of lying around.
     pub is_placed: bool,
@@ -66,7 +68,8 @@ pub fn show_items(
         let Some(definition) = catalog::item(item.definition) else {
             continue;
         };
-        if let Some(block) = &definition.block
+        let look = definition.look(item.style);
+        if let (Some(block), Some(mesh)) = (&definition.block, look.mesh)
             && (item.is_placed || is_preview)
         {
             let [width, height] = [block.half_width, block.height].map(f64::from);
@@ -81,16 +84,20 @@ pub fn show_items(
                 0.0, 0.0, height, 0.0,
                 x, y, z, 1.0,
             ];
-            placed.0.push((format!("{}.akm", block.mesh), tm));
+            placed.0.push((format!("{mesh}.akm"), tm));
             continue;
         }
-        let Some(atlas) = sprites.loaded.get(definition.sprite) else {
+        let Some(atlas) = sprites.loaded.get(look.sprite) else {
             continue;
         };
+        // The blocks of a pile lie on one spot. All look the same way there: of different views at
+        // the same depth, cells of each would show.
+        let is_block = definition.block.is_some();
+        let seed = if is_block { item.definition } else { item.id };
         queue.push(SpriteRenderEntry {
-            sprite_name: definition.sprite.to_string(),
+            sprite_name: look.sprite.to_string(),
             pos: item.pos,
-            yaw: (u32::from(item.id) * 37 % 360) as f32,
+            yaw: (u32::from(seed) * 37 % 360) as f32,
             frame: (step + usize::from(item.id & 7)) % atlas.anims[0],
             ..default()
         });

@@ -350,6 +350,7 @@ impl Input<'_> {
                 self.intent.fly = !self.intent.fly;
                 self.switched(Switch::Fly, self.intent.fly);
             }
+            b'j' => self.toggle_skis(),
             b'v' => self.toggle_first_person(),
             b'b' | b'i' => self.switch_inventory(!self.ui.inventory),
             b'u' if self.ui.inventory => self.actions.push(Action::UseFocused),
@@ -372,6 +373,13 @@ impl Input<'_> {
     fn show_minimap(&mut self, on: bool) {
         self.ui.minimap = on;
         self.switched(Switch::Minimap, on);
+    }
+
+    fn toggle_skis(&mut self) {
+        if !self.situation.rides {
+            self.intent.ski = !self.intent.ski;
+            self.switched(Switch::Ski, self.intent.ski);
+        }
     }
 
     fn toggle_first_person(&mut self) {
@@ -649,6 +657,10 @@ impl Input<'_> {
                 if let Some((block, _)) = self.situation.block_in_reach {
                     self.actions.push(Action::PickUp(block));
                 }
+                return Role::Dead;
+            }
+            if self.is_on(cell, UiTarget::SkiButton) {
+                self.toggle_skis();
                 return Role::Dead;
             }
             if self.is_on(cell, UiTarget::MinimapTab) {

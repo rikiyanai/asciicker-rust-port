@@ -108,6 +108,8 @@ pub struct Situation {
     pub pickups: Vec<Pickup>,
     /// How many of them the pickup strip shows.
     pub strip_len: usize,
+    /// Sits on something, where skis are of no use.
+    pub rides: bool,
     /// Sits on a bee that is not flying, which walks at half speed.
     pub grounded_bee: bool,
 }
@@ -158,6 +160,8 @@ pub enum UiTarget {
     PlaceButton,
     /// Shown to fingers while there is a block to take.
     TakeButton,
+    /// Shown to fingers: puts skis on or takes them off.
+    SkiButton,
     /// Goes away when a finger wipes over it to either side.
     Minimap,
     /// Brings the minimap back.

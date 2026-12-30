@@ -193,7 +193,8 @@ fn yaw_stays_within_half_a_turn() {
 
 #[test]
 fn keys_of_the_world_have_their_actions() {
-    let cases: [(KeyCode, &str, Action); 8] = [
+    let cases: [(KeyCode, &str, Action); 9] = [
+        (KeyCode::KeyJ, "j", Action::Switched(Switch::Ski, true)),
         (KeyCode::KeyK, "k", Action::NextSkin),
         (KeyCode::F3, "", Action::NextWeather),
         (KeyCode::Backquote, "`", Action::NextWeather),
@@ -532,6 +533,28 @@ fn buttons_for_fingers_place_and_take_blocks() {
     game.wait(5 * FRAME_US);
     assert_eq!(game.take(), [Action::PickUp(7)]);
     assert_eq!((game.intent.force, game.intent.yaw), ([0.0; 3], 0.0));
+}
+
+#[test]
+fn a_key_and_a_button_put_skis_on_and_take_them_off() {
+    let mut game = Game::new();
+    game.areas.add(UiTarget::SkiButton, 1, 15, 11, 5);
+    game.type_text(KeyCode::KeyJ, "j");
+    assert!(game.intent.ski);
+    game.input().touch(FINGER, Phase::Begin, pixel([5, 17]));
+    game.wait(5 * FRAME_US);
+    assert!(!game.intent.ski);
+    assert_eq!((game.intent.force, game.intent.yaw), ([0.0; 3], 0.0));
+    let switched = |on| Action::Switched(Switch::Ski, on);
+    assert_eq!(game.take(), [switched(true), switched(false)]);
+    game.situation.rides = true;
+    game.type_text(KeyCode::KeyJ, "j");
+    assert_eq!(game.take(), [], "of no use for riders");
+    // While talking it is a letter.
+    game.situation.rides = false;
+    game.ui.talk = true;
+    game.type_text(KeyCode::KeyJ, "j");
+    assert_eq!(game.take(), [Action::Type(b'j')]);
 }
 
 #[test]

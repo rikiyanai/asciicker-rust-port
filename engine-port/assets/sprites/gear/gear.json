@@ -138,6 +138,47 @@
                 {"with": ["weapon_crossbow", "shield_item", "normal_helmet"], "sheet": "gear/bee-rider/crossbow-shield-helmet"},
                 {"with": ["normal_armour", "weapon_crossbow", "shield_item", "normal_helmet"], "sheet": "gear/bee-rider/armour-crossbow-shield-helmet"}
             ]
+        },
+        "ski": {
+            "crown": {"row": 1, "columns": [5, 5, 5, 5, 5, 5, 5, 5]},
+            "layers": [
+                {"with": ["normal_armour"], "sheet": "gear/stand/armour"},
+                {"with": ["normal_sword"], "sheet": "gear/stand/sword"},
+                {"with": ["weapon_crossbow"], "sheet": "gear/stand/crossbow"},
+                {"with": ["shield_item"], "sheet": "gear/stand/shield"},
+                {"with": ["normal_helmet"], "sheet": "gear/stand/helmet"},
+                {"with": ["normal_armour", "normal_sword"], "sheet": "gear/stand/armour-sword"},
+                {"with": ["normal_armour", "weapon_crossbow"], "sheet": "gear/stand/armour-crossbow"},
+                {"with": ["normal_armour", "shield_item"], "sheet": "gear/stand/armour-shield"},
+                {"with": ["normal_sword", "shield_item"], "sheet": "gear/stand/sword-shield"},
+                {"with": ["weapon_crossbow", "shield_item"], "sheet": "gear/stand/crossbow-shield"},
+                {"with": ["weapon_crossbow", "normal_helmet"], "sheet": "gear/stand/crossbow-helmet"},
+                {"with": ["normal_armour", "normal_sword", "shield_item"], "sheet": "gear/stand/armour-sword-shield"},
+                {"with": ["normal_armour", "weapon_crossbow", "shield_item"], "sheet": "gear/stand/armour-crossbow-shield"},
+                {"with": ["normal_armour", "weapon_crossbow", "normal_helmet"], "sheet": "gear/stand/armour-crossbow-helmet"},
+                {"with": ["normal_armour", "shield_item", "normal_helmet"], "sheet": "gear/stand/armour-shield-helmet"},
+                {"with": ["normal_sword", "shield_item", "normal_helmet"], "sheet": "gear/stand/sword-shield-helmet"},
+                {"with": ["weapon_crossbow", "shield_item", "normal_helmet"], "sheet": "gear/stand/crossbow-shield-helmet"},
+                {"with": ["normal_armour", "normal_sword", "shield_item", "normal_helmet"], "sheet": "gear/stand/armour-sword-shield-helmet"},
+                {"with": ["normal_armour", "weapon_crossbow", "shield_item", "normal_helmet"], "sheet": "gear/stand/armour-crossbow-shield-helmet"}
+            ]
+        },
+        "ski-attack": {
+            "crown": {"row": 1, "columns": [5, 5, 5, 5, 5, 5, 5, 5]},
+            "layers": [
+                {"with": ["normal_sword"], "sheet": "gear/attack/sword"},
+                {"with": ["normal_armour"], "sheet": "gear/attack/armour"},
+                {"with": ["shield_item"], "sheet": "gear/attack/shield"},
+                {"with": ["normal_helmet"], "sheet": "gear/attack/helmet"},
+                {"with": ["normal_sword"], "sheet": "gear/attack/swoosh", "is_swoosh": true},
+                {"with": ["normal_sword", "normal_armour"], "sheet": "gear/attack/sword-armour"},
+                {"with": ["normal_sword", "shield_item"], "sheet": "gear/attack/sword-shield"},
+                {"with": ["normal_sword", "normal_helmet"], "sheet": "gear/attack/sword-helmet"},
+                {"with": ["normal_sword", "normal_armour", "shield_item"], "sheet": "gear/attack/sword-armour-shield"},
+                {"with": ["normal_sword", "normal_armour", "normal_helmet"], "sheet": "gear/attack/sword-armour-helmet"},
+                {"with": ["normal_sword", "shield_item", "normal_helmet"], "sheet": "gear/attack/sword-shield-helmet"},
+                {"with": ["normal_sword", "normal_armour", "shield_item", "normal_helmet"], "sheet": "gear/attack/sword-armour-shield-helmet"}
+            ]
         }
     },
     "poses": [
@@ -158,6 +199,9 @@
         {"kind": "attack", "mount": "centipede_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
         {"kind": "attack", "mount": "silver_spider_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
         {"kind": "attack", "mount": "dark_spider_mountable", "weapon": "any", "family": "wolf-rider", "playback": "clamp", "hides_mount": true},
+        {"kind": "ski", "mount": "none", "weapon": "any", "family": "ski", "playback": "loop", "walks": true},
+        {"kind": "ski_attack", "mount": "none", "weapon": "none", "family": "ski", "playback": "clamp"},
+        {"kind": "ski_attack", "mount": "none", "weapon": "normal_sword", "family": "ski-attack", "playback": "clamp"},
         {"kind": "death", "mount": "any", "weapon": "any", "family": "death", "playback": "reverse_clamp"}
     ]
 }

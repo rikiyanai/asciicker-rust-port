@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use asciicker_sim::catalog::{Drawing, Material, Part, STRUCTURES, Side, Structure};
+use asciicker_sim::catalog::{Drawing, ItemStyle, Material, Part, STRUCTURES, Side, Structure};
 use asciicker_viewer::sheet::{Cell, Layer, Rgb, Sheet};
 
 use crate::{Result, at, fail};
@@ -15,8 +15,6 @@ const COLUMNS: usize = 13;
 
 const KEY: Rgb = [255, 255, 85];
 const BLACK: Rgb = [0; 3];
-const DARK: Rgb = [85; 3];
-const GRAY: Rgb = [170; 3];
 const WHITE: Rgb = [255; 3];
 
 const LOWER_HALF: u32 = 220;
@@ -40,18 +38,15 @@ pub fn update(assets: &Path, is_writing: bool) -> Result<Vec<String>> {
         }
         Ok(())
     };
-    for structure in STRUCTURES.iter() {
-        if let Some(name) = &structure.proposed_sheet {
-            update_sheet(name, structure, &Drawing::default())?;
-        }
-        if let Some(drawing) = &structure.drawing {
-            update_sheet(structure.item.sprite, structure, drawing)?;
-        }
+    let all = || STRUCTURES.iter().flat_map(looks);
+    for (structure, look, drawing) in all() {
+        update_sheet(look.sprite, structure, &drawing)?;
     }
-    for structure in STRUCTURES.iter().filter(|s| s.drawing.is_some()) {
-        let name = format!("{}.akm", structure.block().mesh);
-        let path = assets.join("meshes").join(name);
-        let faces = faces(structure);
+    for (structure, look, drawing) in all() {
+        let path = assets
+            .join("meshes")
+            .join(format!("{}.akm", look.mesh.expect("blocks have a mesh")));
+        let faces = surface(structure, &drawing);
         let old = std::fs::read_to_string(&path).unwrap_or_default();
         if !shows(&old, &faces) {
             outdated.push(path.display().to_string());
@@ -61,6 +56,17 @@ pub fn update(assets: &Path, is_writing: bool) -> Result<Vec<String>> {
         }
     }
     Ok(outdated)
+}
+
+/// All that has to be drawn of a structure: its files and how, the plain look first.
+fn looks(structure: &'static Structure) -> Vec<(&'static Structure, ItemStyle, Drawing)> {
+    let plain = [structure.drawing.clone()].into_iter();
+    let others = structure.styles.iter();
+    let drawings = plain.chain(others.map(|style| style.drawing(&structure.drawing)));
+    let looks = structure.item.looks().zip(drawings);
+    looks
+        .map(|(look, drawing)| (structure, look, drawing))
+        .collect()
 }
 
 /// A rectangle on the surface of a structure.
@@ -108,13 +114,99 @@ impl Face {
     }
 }
 
+/// What the mesh of a structure shows.
+fn surface(structure: &Structure, drawing: &Drawing) -> Vec<Face> {
+    let faces = faces(structure, drawing);
+    if drawing.material != Material::Cheese {
+        return faces;
+    }
+    let block = structure.block();
+    let units = [
+        block.half_width,
+        block.half_width,
+        block.height / RAW as f32,
+    ];
+    let whole = merged(faces);
+    whole
+        .iter()
+        .flat_map(|face| with_holes(face, units))
+        .collect()
+}
+
+/// A face cut into rectangles, some of which are darker: the holes of cheese. `units` is the size of
+/// the space of the structure in world units, by axis.
+fn with_holes(face: &Face, units: [f32; 3]) -> Vec<Face> {
+    /// Width of a hole and from one to the next, in world units.
+    const HOLE: f32 = 1.0;
+    const STEP: f32 = 2.5;
+    let scale = [1, 2].map(|i| units[(face.axis + i) % 3]);
+    let size = [0, 1].map(|i| (face.high[i] - face.low[i]) * scale[i]);
+    let count = size.map(|size| ((size - HOLE) / STEP).floor().max(0.0) as usize);
+    // Where each hole begins and ends, from 0 to 1. Every second row is moved by a third of a step.
+    let start = |i: usize, index: usize, shift: f32| {
+        let step = size[i] / count[i] as f32;
+        ((index as f32 + 0.3 + shift) * step) / size[i]
+    };
+    let mut holes = Vec::new();
+    for v in 0..count[1] {
+        for u in 0..count[0] {
+            let at = [
+                start(0, u, (v % 2) as f32 / 3.0),
+                start(1, v, (u % 2) as f32 / 4.0),
+            ];
+            // The last of a row may reach over the edge.
+            let end = [0, 1].map(|i| at[i] + HOLE / size[i]);
+            if end.iter().all(|&end| end < 0.96) {
+                holes.push([at, end]);
+            }
+        }
+    }
+    let cuts = [0, 1].map(|i| {
+        let ends = holes.iter().flatten().map(|corner| corner[i]);
+        let mut cuts: Vec<f32> = ends.chain([0.0, 1.0]).collect();
+        cuts.sort_by(f32::total_cmp);
+        cuts.dedup();
+        cuts
+    });
+    let mut parts = Vec::new();
+    for v in cuts[1].windows(2) {
+        for u in cuts[0].windows(2) {
+            let middle = [(u[0] + u[1]) / 2.0, (v[0] + v[1]) / 2.0];
+            let is_in = |[low, high]: &[[f32; 2]; 2]| {
+                (0..2).all(|i| low[i] < middle[i] && middle[i] < high[i])
+            };
+            let is_hole = holes.iter().any(is_in);
+            let at = |part: [f32; 2]| {
+                [0, 1].map(|i| match part[i] {
+                    1.0 => face.high[i],
+                    part => face.low[i] + part * (face.high[i] - face.low[i]),
+                })
+            };
+            let color = match is_hole {
+                true if face.axis == 2 => [221, 153, 0],
+                true => [204, 85, 0],
+                false => face.color,
+            };
+            parts.push(Face {
+                low: at([u[0], v[0]]),
+                high: at([u[1], v[1]]),
+                color,
+                ..*face
+            });
+        }
+    }
+    parts
+}
+
 /// The surface of all boxes together, cut wherever a box begins or ends.
-fn faces(structure: &Structure) -> Vec<Face> {
+fn faces(structure: &Structure, drawing: &Drawing) -> Vec<Face> {
     let parts = structure.block().parts;
-    let drawing = structure.drawing.clone().unwrap_or_default();
-    let dark_sides: Vec<_> = drawing.dark_sides.into_iter().map(looks).collect();
-    let light = paint(drawing.material, GRAY);
+    let dark_sides: Vec<_> = drawing.dark_sides.iter().copied().map(facing).collect();
+    // The top and lit sides, and dark sides. Then those on the Moon: the top, the sides that look
+    // east or west, and the others.
+    let light = surface_color(drawing.material);
     let dark = light.map(|v| (f32::from(v) * drawing.dark_shade.unwrap_or(0.5)).round() as u8);
+    let own_sides = moon_sides(drawing.material);
     let cuts = [0, 1, 2].map(|axis| {
         let mut cuts: Vec<f32> = parts.iter().flatten().map(|corner| corner[axis]).collect();
         cuts.sort_by(f32::total_cmp);
@@ -148,13 +240,18 @@ fn faces(structure: &Structure) -> Vec<Face> {
                         continue;
                     }
                     let is_dark = dark_sides.contains(&(axis, is_solid_below));
+                    let color = match own_sides {
+                        Some(sides) if axis < 2 => sides[axis],
+                        None if is_dark => dark,
+                        _ => light,
+                    };
                     faces.push(Face {
                         axis,
                         is_up: is_solid_below,
                         level,
                         low: [u[0], v[0]],
                         high: [u[1], v[1]],
-                        color: if is_dark { dark } else { light },
+                        color,
                     });
                 }
             }
@@ -164,7 +261,7 @@ fn faces(structure: &Structure) -> Vec<Face> {
 }
 
 /// The axis along which a side looks, and whether towards higher numbers.
-fn looks(side: Side) -> (usize, bool) {
+fn facing(side: Side) -> (usize, bool) {
     match side {
         Side::East => (0, true),
         Side::West => (0, false),
@@ -304,12 +401,21 @@ type Shape = [[f64; 3]; 2];
 /// where it is, in thousandths.
 type Surface = (usize, bool, i64);
 
-/// What the upper and the lower half of a cell show.
-type Halves = [Surface; 2];
+/// What a cell shows: one surface, two halves of which one can be empty, or nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Look {
+    Whole(Surface),
+    /// Upper and lower half.
+    Stacked([Option<Surface>; 2]),
+    /// Left and right half.
+    Beside([Option<Surface>; 2]),
+    Empty,
+}
 
-/// Cells of a sheet for a world unit, the same for all structures. The largest that lets eight
-/// units turned by 45 degrees fit into the columns. In the world a unit has 1.5 cells.
-const SCALE: f64 = 1.05;
+/// Cells of a sheet for a world unit, the same for all structures: straight views then begin and end
+/// at whole or half cells, and eight units turned by 45 degrees fit into the columns. In the world a
+/// unit has 1.5 cells.
+const SCALE: f64 = 1.0;
 /// How many rows something moves up that is one cell further away. The game looks down by 30
 /// degrees.
 const DEPTH: f64 = 0.5;
@@ -327,39 +433,51 @@ fn sheet(structure: &Structure, drawing: &Drawing) -> Result<Sheet> {
     let block = structure.block();
     let half_width = f64::from(block.half_width) * SCALE;
     let height = f64::from(block.height) / RAW * SCALE * 30f64.to_radians().cos();
-    let scale = [half_width, half_width, height];
-    let shapes: Vec<Shape> = block
-        .parts
-        .iter()
-        .map(|corners| corners.map(|corner| [0, 1, 2].map(|i| f64::from(corner[i]) * scale[i])))
-        .collect();
+    let place = |corner: [f32; 3]| {
+        let [x, y, z] = corner.map(f64::from);
+        // Edges between half rows would get crumbs.
+        let row = (z * height * 2.0).round() / 2.0;
+        [x * half_width, y * half_width, row]
+    };
+    let shapes: Vec<Shape> = block.parts.iter().map(|part| part.map(place)).collect();
     let reflections: Vec<Shape> = shapes
         .iter()
         .map(|&[low, high]| [[low[0], low[1], -high[2]], [high[0], high[1], -low[2]]])
         .collect();
 
     let turn = |angle: usize| (FIRST_ANGLE + angle as f64 * 360.0 / ANGLES as f64).to_radians();
-    let mut rows = 0;
+    // Where the front of the straight view begins, so that it fills whole rows.
+    let shift = extent(&shapes, 0.0).1[0].abs().fract();
+    // Rows below and above the middle of the ground, which stays in its place when the view turns.
+    let [mut below, mut above] = [0.0_f64; 2];
     for angle in 0..ANGLES {
         let ([left, right], [low, high]) = extent(&shapes, turn(angle));
         if right - left > COLUMNS as f64 {
             fail!("{slug} is too wide for its sheet");
         }
-        // With the line around it.
-        rows = rows.max((high - low).ceil() as usize + 2);
+        below = below.max(-low);
+        above = above.max(high + shift);
     }
+    // With an empty row on both ends.
+    let [below, above] = [below, above].map(|rows| rows.ceil() as usize + 1);
+    let rows = below + above;
 
+    let ink = Ink::new(drawing.material);
     let mut picture = Layer::new(2 * COLUMNS, ANGLES * rows, EMPTY);
     for angle in 0..ANGLES {
-        for (shapes, is_reflection) in [(&shapes, false), (&reflections, true)] {
-            let cells = frame(shapes, turn(angle), rows, is_reflection);
+        // The reflection hangs from the ground.
+        for (shapes, origin, is_reflection) in
+            [(&shapes, below, false), (&reflections, above, true)]
+        {
+            let cells = frame(
+                shapes,
+                turn(angle),
+                ([origin, rows], shift),
+                &ink,
+                is_reflection,
+            );
             for (index, cell) in cells.into_iter().enumerate() {
                 let x = index % COLUMNS + usize::from(is_reflection) * COLUMNS;
-                let cell = Cell {
-                    fg: paint(drawing.material, cell.fg),
-                    bg: paint(drawing.material, cell.bg),
-                    ..cell
-                };
                 picture.set(x, angle * rows + index / COLUMNS, cell);
             }
         }
@@ -400,13 +518,23 @@ fn layout(rows: usize) -> [Layer; 2] {
     [names, heights]
 }
 
-/// The color of a material for a shade of gray.
-fn paint(material: Material, gray: Rgb) -> Rgb {
-    match (material, gray) {
-        (Material::Wood, DARK) => [102, 51, 0],
-        (Material::Wood, GRAY) => [153, 119, 51],
-        (Material::Wood, WHITE) => [255, 204, 153],
-        _ => gray,
+/// The color of the meshes, which the light of the world shades.
+fn surface_color(material: Material) -> Rgb {
+    match material {
+        Material::Stone => [170; 3],
+        Material::Wood => [153, 119, 51],
+        Material::Cheese => [255, 255, 102],
+        Material::Rind => [255, 204, 51],
+    }
+}
+
+/// The sides of meshes on the Moon that look along each axis. They are as orange as they are because
+/// yellow in the shade is the color of the sand there.
+fn moon_sides(material: Material) -> Option<[Rgb; 2]> {
+    match material {
+        Material::Cheese => Some([[255, 170, 0], [255, 136, 0]]),
+        Material::Rind => Some([[204, 102, 0], [153, 68, 0]]),
+        Material::Stone | Material::Wood => None,
     }
 }
 
@@ -430,64 +558,75 @@ fn extent(shapes: &[Shape], turn: f64) -> ([f64; 2], [f64; 2]) {
     (columns, rows)
 }
 
-/// One frame, row by row.
-fn frame(shapes: &[Shape], turn: f64, count: usize, is_reflection: bool) -> Vec<Cell> {
-    let (sin, cos) = turn.sin_cos();
-    let (_, [low, high]) = extent(shapes, turn);
-    let lowest = low - (count as f64 - (high - low)) / 2.0;
+/// Points across and down a cell where the surface is looked up. Even, so that halves are fair.
+const POINTS: usize = 6;
 
-    let mut cells = vec![[None; COLUMNS]; count];
-    for (row, line) in cells.iter_mut().enumerate() {
-        for (column, cell) in line.iter_mut().enumerate() {
-            let look = |up: f64| {
-                [0.15, 0.5, 0.85].map(|right| {
-                    let x = column as f64 + right - COLUMNS as f64 / 2.0;
-                    let y = lowest + (count - 1 - row) as f64 + up;
+/// One frame, row by row.
+fn frame(
+    shapes: &[Shape],
+    turn: f64,
+    ([origin, count], shift): ([usize; 2], f64),
+    ink: &Ink,
+    is_reflection: bool,
+) -> Vec<Cell> {
+    let (sin, cos) = turn.sin_cos();
+    let places = (0..count).flat_map(|y| (0..COLUMNS).map(move |x| (x, y)));
+    let looks: Vec<Look> = places
+        .clone()
+        .map(|(column, row)| {
+            let part = |i: usize| (i as f64 + 0.5) / POINTS as f64;
+            let seen: [[Option<Surface>; POINTS]; POINTS] = std::array::from_fn(|down| {
+                std::array::from_fn(|right| {
+                    let x = column as f64 + part(right) - COLUMNS as f64 / 2.0;
+                    let y = (count - row) as f64 - origin as f64 - shift - part(down);
                     trace(shapes, [sin, cos], x, y)
                 })
-            };
-            let upper = [look(0.875), look(0.625)].concat();
-            let lower = [look(0.375), look(0.125)].concat();
-            let seen = upper.iter().chain(&lower).flatten().count();
-            if 2 * seen > upper.len() + lower.len() {
-                let halves = [most(&upper), most(&lower)];
-                // One of them may be empty, but not both.
-                let any = halves[0].or(halves[1]);
-                *cell = any.map(|any| halves.map(|half| half.unwrap_or(any)));
-            }
-        }
-    }
-    let places = (0..count).flat_map(|y| (0..COLUMNS).map(move |x| (x, y)));
-    // Without corners that end in a single cell.
-    let whole = cells.clone();
-    let is_empty = |x: usize, y: usize| {
-        let line = whole.get(y);
-        line.is_none_or(|line| line.get(x).is_none_or(Option::is_none))
-    };
-    for (x, y) in places.clone() {
-        let is_alone = is_empty(x.wrapping_sub(1), y) && is_empty(x + 1, y);
-        if is_alone && (is_empty(x, y.wrapping_sub(1)) || is_empty(x, y + 1)) {
-            cells[y][x] = None;
-        }
-    }
-    let at = |x: usize, y: usize| cells.get(y)?.get(x).copied().flatten();
-    places
-        .map(|(x, y)| {
-            let above = at(x, y.wrapping_sub(1));
-            let left = at(x.wrapping_sub(1), y);
-            match at(x, y) {
-                Some(halves) => draw(halves, [x, y], above, left, is_reflection),
-                None => outline([above, at(x, y + 1), left, at(x + 1, y)]),
-            }
+            });
+            fit(&seen, ink)
         })
+        .collect();
+    places
+        .map(|(x, y)| ink.cell(looks[y * COLUMNS + x], [x, y], is_reflection))
         .collect()
 }
 
-/// What most points show, without those that show nothing. The first one if there are several.
-fn most(seen: &[Option<Surface>]) -> Option<Surface> {
-    let count = |surface: &Surface| seen.iter().flatten().filter(|s| *s == surface).count();
-    let surfaces = seen.iter().flatten().rev().copied();
-    surfaces.max_by_key(|surface| count(surface))
+/// The look that differs least from the points of a cell. Of equal ones the simplest.
+fn fit(seen: &[[Option<Surface>; POINTS]; POINTS], ink: &Ink) -> Look {
+    let half = |is_in: &dyn Fn(usize, usize) -> bool| -> Vec<Option<Surface>> {
+        let points = (0..POINTS).flat_map(|y| (0..POINTS).map(move |x| (x, y)));
+        points
+            .filter(|&(x, y)| is_in(x, y))
+            .map(|(x, y)| seen[y][x])
+            .collect()
+    };
+    // What most points show, and how many show another color.
+    let most = |points: &[Option<Surface>]| {
+        let color = |point: &Option<Surface>| point.map(|surface| ink.tone(surface));
+        let alike = |a: &Option<Surface>| points.iter().filter(|b| color(b) == color(a)).count();
+        let best = points.iter().rev().max_by_key(|point| alike(point));
+        best.map_or((None, 0), |best| (*best, points.len() - alike(best)))
+    };
+    let middle = POINTS / 2;
+    let (whole, whole_error) = most(&half(&|_, _| true));
+    let [upper, lower] = [
+        most(&half(&|_, y| y < middle)),
+        most(&half(&|_, y| y >= middle)),
+    ];
+    let [left, right] = [
+        most(&half(&|x, _| x < middle)),
+        most(&half(&|x, _| x >= middle)),
+    ];
+    let stacked = upper.1 + lower.1;
+    let beside = left.1 + right.1;
+    // A half has to be worth it, or edges get crumbs.
+    let least = POINTS * POINTS / 9;
+    if whole_error <= stacked.min(beside) + least {
+        whole.map_or(Look::Empty, Look::Whole)
+    } else if stacked <= beside {
+        Look::Stacked([upper.0, lower.0])
+    } else {
+        Look::Beside([left.0, right.0])
+    }
 }
 
 /// The surface at a place on the picture. The camera looks north from above.
@@ -523,79 +662,117 @@ fn trace(shapes: &[Shape], [sin, cos]: [f64; 2], x: f64, y: f64) -> Option<Surfa
     nearest.map(|(_, surface)| surface)
 }
 
-fn shade((axis, is_up, _): Surface) -> Rgb {
-    let is_light = axis == 2 || axis == 0 && is_up;
-    if is_light { GRAY } else { DARK }
+/// The colors of a sheet. All are of the 216 that the game shows, and none is the key.
+struct Ink {
+    material: Material,
+    /// The top, the sides that look east or west, and those that look north or south. Two sides that
+    /// meet at a corner always differ, so shapes need no black lines.
+    tones: [Rgb; 3],
+    /// Joints, grain and holes on each of them.
+    marks: [Rgb; 3],
+    /// What a reflection shows from below.
+    under: Rgb,
 }
 
-/// A cell of a structure from what its upper and its lower half show.
-fn draw(
-    [upper, lower]: Halves,
-    [x, y]: [usize; 2],
-    above: Option<Halves>,
-    left: Option<Halves>,
-    is_reflection: bool,
-) -> Cell {
-    let cell = |glyph: char, fg, bg| Cell {
-        glyph: glyph as u32,
-        fg,
-        bg,
-    };
-    let is_top = |(axis, ..): Surface| axis == 2;
-    let half = |fg| Cell {
-        glyph: UPPER_HALF,
-        fg,
-        bg: shade(lower),
-    };
-    if is_reflection && is_top(lower) {
-        return cell(' ', BLACK, BLACK);
-    }
-    if shade(upper) != shade(lower) {
-        return half(shade(upper));
-    }
-    if is_top(lower) {
-        return match (x + 2 * y) % 5 {
-            0 => cell('\'', DARK, GRAY),
-            _ => cell('`', WHITE, GRAY),
+impl Ink {
+    fn new(material: Material) -> Self {
+        let (tones, marks, under) = match material {
+            Material::Stone => (
+                [[204; 3], [153; 3], [102; 3]],
+                [[153; 3], [102; 3], [51; 3]],
+                [51; 3],
+            ),
+            Material::Wood => (
+                [[153, 102, 51], [102, 51, 0], [51, 0, 0]],
+                [[102, 51, 0], [153, 102, 51], [102, 51, 0]],
+                [51, 0, 0],
+            ),
+            Material::Cheese => (
+                [[255, 255, 102], [255, 204, 0], [255, 153, 0]],
+                [[204, 153, 0], [204, 102, 0], [204, 51, 0]],
+                [102, 51, 0],
+            ),
+            Material::Rind => (
+                [[255, 204, 51], [204, 102, 0], [153, 51, 0]],
+                [[204, 102, 0], [255, 204, 51], [204, 102, 0]],
+                [102, 51, 0],
+            ),
         };
+        Self {
+            material,
+            tones,
+            marks,
+            under,
+        }
     }
-    let bg = shade(lower);
-    let is_below_top = is_top(upper) || above.is_some_and(|[_, above]| is_top(above));
-    if is_below_top && bg == GRAY && !is_reflection {
-        // The edge between two light sides.
-        return half(WHITE);
-    }
-    if left.is_some_and(|[_, other]| other != lower && !is_top(other)) {
-        return Cell {
-            glyph: LEFT_HALF,
-            fg: BLACK,
-            bg,
-        };
-    }
-    let is_west = lower.0 == 0 && !lower.1;
-    if is_west {
-        cell('%', BLACK, bg)
-    } else if (x + 2 * y).is_multiple_of(6) {
-        cell(':', BLACK, bg)
-    } else {
-        cell(' ', BLACK, bg)
-    }
-}
 
-/// What is drawn beside a structure, whose surfaces are above, below, left and right of the cell.
-fn outline(beside: [Option<Halves>; 4]) -> Cell {
-    let [above, below, left, right] = beside.map(|halves| halves.is_some());
-    let glyph = match () {
-        () if below => LOWER_HALF,
-        () if above => UPPER_HALF,
-        () if right => RIGHT_HALF,
-        () if left => LEFT_HALF,
-        () => return EMPTY,
-    };
-    Cell {
-        glyph,
-        fg: BLACK,
-        bg: KEY,
+    fn side((axis, ..): Surface) -> usize {
+        [1, 2, 0][axis]
+    }
+
+    fn tone(&self, surface: Surface) -> Rgb {
+        self.tones[Self::side(surface)]
+    }
+
+    fn cell(&self, look: Look, place: [usize; 2], is_reflection: bool) -> Cell {
+        let color = |surface: Option<Surface>| match surface {
+            Some((2, ..)) if is_reflection => self.under,
+            Some(surface) => self.tone(surface),
+            None => KEY,
+        };
+        let halves = |[first, second]: [Option<Surface>; 2], glyphs: [u32; 2]| match first {
+            Some(_) => Cell {
+                glyph: glyphs[0],
+                fg: color(first),
+                bg: color(second),
+            },
+            None => Cell {
+                glyph: glyphs[1],
+                fg: color(second),
+                bg: KEY,
+            },
+        };
+        match look {
+            Look::Empty => EMPTY,
+            Look::Stacked(both) => halves(both, [UPPER_HALF, LOWER_HALF]),
+            Look::Beside(both) => halves(both, [LEFT_HALF, RIGHT_HALF]),
+            Look::Whole(surface) if is_reflection => {
+                let color = color(Some(surface));
+                Cell {
+                    glyph: ' ' as u32,
+                    fg: color,
+                    bg: color,
+                }
+            }
+            Look::Whole(surface) => {
+                let glyph = self.texture(Self::side(surface), place);
+                let bg = self.tone(surface);
+                let mark = self.marks[Self::side(surface)];
+                Cell {
+                    glyph: glyph as u32,
+                    fg: if glyph == ' ' { bg } else { mark },
+                    bg,
+                }
+            }
+        }
+    }
+
+    /// A few marks that tell materials apart, also without color.
+    fn texture(&self, side: usize, [x, y]: [usize; 2]) -> char {
+        match (self.material, side) {
+            (Material::Stone, 0) if (x + 2 * y) % 5 == 0 => '.',
+            // Courses of large stones.
+            (Material::Stone, 1 | 2) if y % 2 == 1 => '_',
+            (Material::Stone, 1 | 2) if (x + y) % 4 == 0 => '\u{b3}',
+            (Material::Wood | Material::Rind, 0) => '-',
+            (Material::Cheese, _) => match (3 * x + 5 * y) % 11 {
+                0 => 'O',
+                4 => 'o',
+                7 => '.',
+                _ => ' ',
+            },
+            _ => ' ',
+        }
     }
 }
 
@@ -614,12 +791,13 @@ mod tests {
         assert!(outdated.is_empty(), "{outdated:#?}");
     }
 
-    /// Whatever else is drawn without ink covers the game below it in the item strip.
+    /// The item strip shows the game in the empty half of a half block. Whatever else is drawn on
+    /// nothing covers a whole cell of it.
     #[test]
     fn empty_cells_are_blank_and_every_angle_is_drawn() {
-        for structure in STRUCTURES.iter() {
-            let slug = structure.item.slug;
-            let sheet = sheet(structure, &Drawing::default()).unwrap();
+        for (structure, look, drawing) in STRUCTURES.iter().flat_map(looks) {
+            let slug = look.sprite;
+            let sheet = sheet(structure, &drawing).unwrap();
             let picture = &sheet.layers[2];
             let rows = picture.height / ANGLES;
             for angle in 0..ANGLES {
@@ -627,8 +805,15 @@ mod tests {
                 let cells: Vec<Cell> = frame
                     .map(|(x, y)| picture.cell(x, angle * rows + y))
                     .collect();
-                let is_empty = |cell: &&Cell| cell.bg == KEY && cell.fg != BLACK;
-                assert!(cells.iter().filter(is_empty).all(|cell| *cell == EMPTY));
+                let is_half = |cell: &Cell| {
+                    let halves = [LOWER_HALF, LEFT_HALF, RIGHT_HALF, UPPER_HALF];
+                    halves.contains(&cell.glyph) && cell.fg != KEY
+                };
+                let mut on_nothing = cells.iter().filter(|cell| cell.bg == KEY);
+                assert!(
+                    on_nothing.all(|cell| *cell == EMPTY || is_half(cell)),
+                    "{slug} {angle}"
+                );
                 assert!(cells.iter().any(|cell| cell.bg != KEY), "{slug} {angle}");
             }
         }
@@ -636,15 +821,19 @@ mod tests {
 
     #[test]
     fn written_meshes_show_their_boxes_and_other_meshes_do_not() {
-        for structure in STRUCTURES.iter() {
-            let slug = structure.item.slug;
-            let surface = faces(structure);
+        let all: Vec<_> = STRUCTURES.iter().flat_map(looks).collect();
+        for (structure, look, drawing) in &all {
+            let slug = look.mesh.unwrap();
+            let surface = surface(structure, drawing);
             let text = mesh(&merged(surface.clone()));
             assert!(shows(&text, &surface), "{slug}");
-            for other in STRUCTURES.iter() {
+            for (other, other_look, drawing) in &all {
                 // C++ has two of the same shape.
-                let is_same = other.block().parts == structure.block().parts;
-                assert!(is_same || !shows(&text, &faces(other)), "{slug}");
+                let is_same = other_look.mesh == look.mesh;
+                assert!(
+                    is_same || !shows(&text, &super::surface(other, drawing)),
+                    "{slug}"
+                );
             }
             let last = text.trim_end().rfind('\n').unwrap();
             assert!(!shows(&text[..last], &surface), "{slug} with a hole");

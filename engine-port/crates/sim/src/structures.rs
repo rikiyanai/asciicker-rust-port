@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
-use crate::catalog::{Block, Item, ItemUse, slot};
+use crate::catalog::{Block, Item, ItemStyle, ItemUse, STYLE_CHEESE, slot};
 
 /// The lowest and the highest corner of a part of a block, which reaches from -1 to 1 across and
 /// from 0 to 1 up.
@@ -27,15 +27,50 @@ pub static STRUCTURES: LazyLock<Vec<Structure>> = LazyLock::new(|| {
 #[derive(Debug)]
 pub struct Structure {
     pub item: Item,
-    /// How to draw the sheet and the mesh. `None` if those of C++ are used.
-    pub drawing: Option<Drawing>,
-    /// A sheet that is drawn for approval. The game does not use it.
-    pub proposed_sheet: Option<String>,
+    /// How to draw the sheet and the mesh.
+    pub drawing: Drawing,
+    /// How to draw them in its other styles, in the order of [`Item::styles`].
+    pub styles: Vec<StyleDrawing>,
 }
 
 impl Structure {
     pub fn block(&self) -> &Block {
         self.item.block.as_ref().expect("structures are blocks")
+    }
+}
+
+/// A style that structures can have besides the plain one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StyleDrawing {
+    Cheese,
+}
+
+impl StyleDrawing {
+    /// Its number on the wire and in the appearance bundle.
+    fn id(self) -> u16 {
+        match self {
+            Self::Cheese => STYLE_CHEESE,
+        }
+    }
+
+    /// Its part of the names of files.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cheese => "cheese",
+        }
+    }
+
+    /// The same structure in this style. What is of another material stays different.
+    pub fn drawing(self, plain: &Drawing) -> Drawing {
+        let material = match (self, plain.material) {
+            (Self::Cheese, Material::Wood | Material::Rind) => Material::Rind,
+            (Self::Cheese, Material::Stone | Material::Cheese) => Material::Cheese,
+        };
+        Drawing {
+            material,
+            ..plain.clone()
+        }
     }
 }
 
@@ -56,6 +91,10 @@ pub enum Material {
     #[default]
     Stone,
     Wood,
+    /// Stone on the Moon.
+    Cheese,
+    /// Wood on the Moon.
+    Rind,
 }
 
 /// A side of a structure that is not turned.
@@ -78,7 +117,6 @@ struct Entry {
     looks_like: Option<String>,
     /// A sheet of its own instead of the one that belongs to the slug.
     sheet: Option<String>,
-    proposed_sheet: Option<String>,
     half_width: f64,
     height: f64,
     boxes: Vec<[[f64; 3]; 2]>,
@@ -88,7 +126,11 @@ struct Entry {
     is_deck: bool,
     reach: Option<f32>,
     durability: Option<u16>,
-    drawing: Option<Drawing>,
+    #[serde(default)]
+    drawing: Drawing,
+    /// Each has a sheet and a mesh of its own, with the name of the style in their names.
+    #[serde(default)]
+    styles: Vec<StyleDrawing>,
 }
 
 impl Entry {
@@ -100,9 +142,17 @@ impl Entry {
             .map(|corners| corners.map(|corner| [0, 1, 2].map(|i| (corner[i] / scale[i]) as f32)))
             .collect();
         let look = self.looks_like.as_ref().unwrap_or(&self.slug);
-        let sheet = format!("{}-angles", look.replace('_', "-"));
+        let own_sheet = || format!("{}-angles", look.replace('_', "-"));
+        let sheet = self.sheet.clone().unwrap_or_else(own_sheet);
         // These live as long as the program.
         let keep = |text: String| -> &'static str { text.leak() };
+        let base = sheet.trim_end_matches("-angles");
+        let styles = self.styles.iter().map(|style| ItemStyle {
+            id: style.id(),
+            sprite: keep(format!("{base}-{}-angles", style.name())),
+            mesh: Some(keep(format!("{look}_{}_mesh", style.name()))),
+        });
+        let styles: &'static [ItemStyle] = styles.collect::<Vec<_>>().leak();
         let height = self.height as f32;
         let block = Block {
             durability: self.durability.unwrap_or(3),
@@ -121,7 +171,7 @@ impl Entry {
                 slot: slot::HELD,
                 mount: 0,
                 usage: ItemUse::Block,
-                sprite: keep(self.sheet.unwrap_or(sheet)),
+                sprite: keep(sheet),
                 slug: keep(self.slug),
                 swing_kind: 0,
                 swing_ticks: 0,
@@ -129,9 +179,10 @@ impl Entry {
                 projectile_units_per_tick: 0.0,
                 break_power: 1,
                 block: Some(block),
+                styles,
             },
             drawing: self.drawing,
-            proposed_sheet: self.proposed_sheet,
+            styles: self.styles,
         }
     }
 }
@@ -185,8 +236,25 @@ mod tests {
         let originals = ["legacy_yy_block", "tall_yy_block"];
         for (structure, slug) in STRUCTURES.iter().zip(originals) {
             assert_eq!(structure.item.slug, slug);
-            assert!(structure.drawing.is_none());
+            assert_eq!(structure.block().mesh, "legacy_yy_block_mesh");
         }
-        assert!(STRUCTURES[2..].iter().all(|s| s.drawing.is_some()));
+    }
+
+    /// Nobody can tell apart what looks the same before it is placed.
+    #[test]
+    fn every_structure_has_sheets_of_its_own_in_every_style() {
+        let looks = || STRUCTURES.iter().flat_map(|s| s.item.looks());
+        for look in looks() {
+            let same = looks().filter(|other| other.sprite == look.sprite);
+            assert_eq!(same.count(), 1, "{}", look.sprite);
+        }
+        for structure in STRUCTURES.iter() {
+            let item = &structure.item;
+            let cheese = item.look(STYLE_CHEESE);
+            assert_eq!(cheese.id, STYLE_CHEESE, "{}", item.slug);
+            assert_ne!(cheese.sprite, item.sprite);
+            assert_ne!(cheese.mesh, item.look(catalog::STYLE_DEFAULT).mesh);
+            assert_eq!(item.look(501), item.look(catalog::STYLE_DEFAULT));
+        }
     }
 }

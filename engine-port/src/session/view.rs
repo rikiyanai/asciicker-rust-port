@@ -286,6 +286,7 @@ pub(super) fn show_items(
     world_items.0.extend(lying.map(|item| WorldItem {
         id: item.item_id,
         definition: item.definition,
+        style: item.style,
         pos: item.pos,
         is_placed: blocks::told(item).is_some(),
         turn: blocks::told(item).map_or(0, |block| block.turn),
@@ -303,7 +304,9 @@ fn owned_item(item: &ItemChange) -> OwnedItem {
         label: definition.map_or("UNMAPPED", |item| item.slug).to_string(),
         is_equipped: item.equip_slot != 0,
         is_mount: definition.is_some_and(|item| item.slot == slot::MOUNT),
-        sprite: definition.map_or("", |item| item.sprite).to_string(),
+        sprite: definition
+            .map_or("", |kind| kind.look(item.style).sprite)
+            .to_string(),
     }
 }
 
@@ -334,6 +337,7 @@ fn place_for_held_block(
     Some(WorldItem {
         id: item.item_id,
         definition: item.definition,
+        style: item.style,
         pos: place.pos,
         is_placed: false,
         turn: place.turn,

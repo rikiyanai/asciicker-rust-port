@@ -137,6 +137,7 @@ fn input_leaves_at_the_pace_of_the_server() {
             // Between two messages.
             jump: frame == 5,
             fly: false,
+            ski: false,
         });
         moves.extend(script.received());
     }

@@ -2,6 +2,8 @@
 //! judge. They are not compared with anything.
 //!
 //! `STRUCTURE_PICTURES=folder cargo test --test structure_pictures -- --ignored`
+//!
+//! With `STRUCTURE_MAP=featured/game_map_y8.a3d` on the Moon, as blocks look there.
 
 #[path = "common/pictures.rs"]
 mod pictures_of;
@@ -201,29 +203,22 @@ fn copy(grid: &AsciiCellGrid) -> AsciiCellGrid {
     }
 }
 
-/// The item strip and the inventory with all structures. The proposed sheets are shown beside those
-/// that the game uses.
-fn write_panels(folder: &Path, world: &World) {
+/// The item strip and the inventory with all structures.
+fn write_panels(folder: &Path, world: &World, style: u16) {
     let read = |name: &str| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/sprites/{name}.xp"));
         let sheet = parse_xp(&std::fs::read(path).expect("sheet")).expect("sheet");
         SpriteAtlas::from_xp(&sheet).expect("sheet")
     };
-    let now: Vec<_> = STRUCTURES.iter().map(|s| read(s.item.sprite)).collect();
-    let proposed = STRUCTURES.iter().map(|s| {
-        let name = s.proposed_sheet.as_deref().unwrap_or(s.item.sprite);
-        read(name)
-    });
-    let proposed: Vec<_> = proposed.collect();
+    let sheets = STRUCTURES.iter().map(|s| read(s.item.look(style).sprite));
+    let sheets: Vec<_> = sheets.collect();
     let grid = world.resource::<AsciiCellGrid>();
-    for (name, sheets) in [("strip", &now), ("strip-proposed", &proposed)] {
-        for (part, sheets) in sheets.chunks(4).enumerate() {
-            let mut cells = panels_over(grid);
-            pickup::paint(&mut cells, 0, &sheets.iter().collect::<Vec<_>>(), Some(1));
-            let mut grid = copy(grid);
-            cells.present(&mut grid);
-            save(&folder.join(format!("{name}-{part}.png")), &grid);
-        }
+    for (part, sheets) in sheets.chunks(4).enumerate() {
+        let mut cells = panels_over(grid);
+        pickup::paint(&mut cells, 0, &sheets.iter().collect::<Vec<_>>(), Some(1));
+        let mut grid = copy(grid);
+        cells.present(&mut grid);
+        save(&folder.join(format!("strip-{part}.png")), &grid);
     }
     let ui = UiState {
         scene_shift: UiState::INVENTORY_WIDTH,
@@ -235,10 +230,10 @@ fn write_panels(folder: &Path, world: &World) {
         label: structure.item.slug.to_string(),
         is_equipped: false,
         is_mount: false,
-        sprite: structure.item.sprite.to_string(),
+        sprite: structure.item.look(style).sprite.to_string(),
     });
     let items: Vec<_> = items.collect();
-    for (focus, sheet) in now.iter().enumerate() {
+    for (focus, sheet) in sheets.iter().enumerate() {
         let mut cells = panels_over(grid);
         inventory::list(&mut cells, &layout, &items, focus, Some(sheet));
         let mut grid = copy(grid);
@@ -252,7 +247,13 @@ fn write_panels(folder: &Path, world: &World) {
 #[ignore = "writes pictures to the folder STRUCTURE_PICTURES"]
 fn write_pictures() {
     let folder = PathBuf::from(std::env::var_os("STRUCTURE_PICTURES").expect("a folder"));
-    let mut world = scene::load();
+    let map = std::env::var("STRUCTURE_MAP").ok();
+    let mut world = scene::load_map(map.as_deref());
+    let is_moon = map.is_some_and(|map| map == "featured/game_map_y8.a3d");
+    let style = match is_moon {
+        true => catalog::STYLE_CHEESE,
+        false => catalog::STYLE_DEFAULT,
+    };
     scene::remove_items(&mut world);
     world.insert_resource(RenderConfig {
         ascii_width: SIZE[0],
@@ -262,7 +263,7 @@ fn write_pictures() {
     // The game knows the sheets by their names without the extension.
     let sprites = &mut world.resource_mut::<SpriteRegistry>().loaded;
     for structure in STRUCTURES.iter() {
-        let name = structure.item.sprite;
+        let name = structure.item.look(style).sprite;
         let sheet = sprites.remove(&format!("{name}.xp"));
         sprites.extend(sheet.map(|sheet| (name.to_string(), sheet)));
     }
@@ -280,6 +281,7 @@ fn write_pictures() {
     let item = |(slug, pos, turn): Piece, is_placed| WorldItem {
         id: 1,
         definition: catalog::structure(slug).expect(slug).item.id,
+        style,
         pos: at(pos),
         is_placed,
         turn,
@@ -307,5 +309,5 @@ fn write_pictures() {
         let path = folder.join(format!("{}.png", picture.name));
         save(&path, world.resource::<AsciiCellGrid>());
     }
-    write_panels(&folder, &world);
+    write_panels(&folder, &world, style);
 }

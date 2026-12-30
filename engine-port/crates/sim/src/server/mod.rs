@@ -288,6 +288,7 @@ impl Server {
         for player in self.players.iter_mut().flatten() {
             if player.phase == Phase::Alive {
                 let body = &mut player.body;
+                player.intent.ski &= self.config.skins.can_ski(&body.look);
                 let (input, mount) = (&player.intent, body.mount);
                 match creatures::mounted(body.look.mount) {
                     Some(creature) => {
@@ -298,6 +299,7 @@ impl Server {
                         body.actor.step_player(input, mount, &world);
                     }
                 }
+                body.on_skis = body.actor.is_on_skis(input, mount);
                 let [x, y, z] = body.actor.state.pos;
                 player.terrain_z = terrain_height(&*surroundings, x, y, z);
             }
@@ -446,6 +448,7 @@ impl Player {
                     yaw: input.yaw(),
                     jump: missed_jump || input.flags & move_flags::JUMP != 0,
                     fly: fly && input.flags & move_flags::FLY != 0,
+                    ski: input.flags & move_flags::SKI != 0,
                     ..Default::default()
                 };
                 self.applied_seq = input.seq;
@@ -454,6 +457,7 @@ impl Player {
                 self.latest_input = None;
                 self.intent = movement::MoveInput {
                     yaw: self.intent.yaw,
+                    ski: self.intent.ski,
                     ..Default::default()
                 };
             }

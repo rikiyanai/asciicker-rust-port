@@ -239,6 +239,7 @@ const KEYBOARD: &[(&str, &str)] = &[
     ("[ ]", "placement height"),
     ("K", "next skin"),
     ("F, then Space X", "fly on a bee"),
+    ("J", "skis on or off"),
     ("Tab", "talk, send"),
     ("Tab held", "players"),
     ("F5 to F8", "say phrase"),

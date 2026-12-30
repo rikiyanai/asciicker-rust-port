@@ -65,7 +65,7 @@ fn catalog() {
     let count = |kind| table.iter().filter(|row| row[0] == kind).count();
     assert_eq!(
         ["item", "mount", "profile", "skin"].map(count),
-        [9, 2, 6, 9]
+        [14, 2, 6, 9]
     );
     for row in &table {
         match row[0].as_str() {

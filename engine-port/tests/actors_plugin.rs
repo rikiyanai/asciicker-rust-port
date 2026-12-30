@@ -48,7 +48,8 @@ fn everything_an_actor_can_look_like_is_loaded() {
             wanted.push(file);
         }
     }
-    wanted.extend(catalog::ITEMS.iter().map(|item| item.sprite.to_string()));
+    let looks = catalog::ITEMS.iter().flat_map(|item| item.looks());
+    wanted.extend(looks.map(|look| look.sprite.to_string()));
     let started = Instant::now();
     loop {
         app.update();
@@ -98,6 +99,7 @@ fn everything_an_actor_can_look_like_is_loaded() {
     let block = WorldItem {
         id: 3,
         definition: item_id::BLOCK,
+        style: catalog::STYLE_DEFAULT,
         pos: [0.0; 3],
         is_placed: true,
         turn: 0,

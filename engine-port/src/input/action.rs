@@ -66,6 +66,7 @@ pub enum Switch {
     CleanView,
     FirstPerson,
     Fly,
+    Ski,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +127,8 @@ pub struct Intent {
     /// Stays set until somebody takes it.
     pub jump: bool,
     pub fly: bool,
+    /// Wears skis. They do nothing for those who ride.
+    pub ski: bool,
     /// What a script adds to the first two forces, and the share it takes away from them.
     pub scripted: [f32; 3],
 }

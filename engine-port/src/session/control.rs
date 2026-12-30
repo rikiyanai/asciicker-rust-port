@@ -165,6 +165,7 @@ pub(super) fn send(
         yaw: intent.yaw,
         jump,
         fly: intent.fly,
+        ski: intent.ski,
     });
 }
 
@@ -300,6 +301,7 @@ pub(super) fn describe_situation(
                 })
                 .collect(),
             strip_len: strip.len(),
+            rides: me.state.mount != mount::NONE,
             grounded_bee: me.state.mount == mount::BEE
                 && me.state.state_flags & snapshot_state::GROUNDED != 0,
         };
@@ -307,7 +309,7 @@ pub(super) fn describe_situation(
     let near = near.iter().map(|(_, item, kind)| PickupItem {
         id: item.item_id,
         is_placed: blocks::told(item).is_some(),
-        sprite: kind.sprite.to_string(),
+        sprite: kind.look(item.style).sprite.to_string(),
     });
     pickups.set_if_neq(PickupItems(near.collect()));
 }

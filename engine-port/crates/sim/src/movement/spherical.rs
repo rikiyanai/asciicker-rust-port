@@ -231,10 +231,15 @@ pub(super) fn advance(
         BlocksAt::find(world.blocks, [at[0], at[1], z], mount)
     };
 
-    accelerate(state, input);
-    limit_speed(state, input, mount, world.water, |_, _| {});
     // The buoyancy of the start counts for the depth, as in C++.
     let depth = ((world.water - prev.pos[2]) / height(mount)).clamp(0.0, 1.0);
+    let on_skis = input.uses_skis(mount, depth);
+    if on_skis {
+        state.glide(input);
+    } else {
+        accelerate(state, input);
+        limit_speed(state, input, mount, world.water, |_, _| {});
+    }
     rise_or_sink(state, input, mount, world);
 
     let [vx, vy] = [state.vel[0] as f64, state.vel[1] as f64];
@@ -289,7 +294,23 @@ pub(super) fn advance(
         state.vel[1] = 0.0;
         speed = 0.0;
     }
-    state.advance_walk(64.0 * speed);
+    state.snow = None;
+    if on_skis && contact > 0.0 {
+        let around = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]].map(|[x, y]: [f64; 2]| {
+            let north = pose.north();
+            let direction = std::array::from_fn(|i| x * pose.east[i] + y * north[i]);
+            let angle = f64::from(ski::REACH) / sphere.radius();
+            let height = ground_at(&pose.moved(direction, angle))?;
+            ski::is_slope(height - z).then_some(height)
+        });
+        state.snow = Some(match support {
+            None => ski::slope(z, around),
+            Some(_) => [0.0; 2],
+        });
+    }
+    if !on_skis {
+        state.advance_walk(64.0 * speed);
+    }
     StepResult {
         grounded,
         landed,

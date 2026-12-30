@@ -1,6 +1,6 @@
 //! The triangles around a character. Port of C++ `MpSoupCollector`.
 
-use super::{Block, Support, SupportSource};
+use super::{Block, Support, SupportSource, ski};
 
 /// How far a surface may be from level to stand on: the cosine of its slope.
 const MIN_SUPPORT_NORMAL: f32 = 0.25;
@@ -327,6 +327,31 @@ impl Soup {
     /// The highest surface above `min` and up to `max` at a point in world units.
     pub(super) fn support_between(&self, x: f32, y: f32, min: f32, max: f32) -> Option<Support> {
         self.highest_support(x, y, |z| z > min && z <= max)
+    }
+
+    /// The slope below skis at `pos`, `None` in the air. Blocks count as level ground.
+    pub(super) fn slope_below(&self, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+        let support = self.support_between(x, y, z - ski::HOVER, z + ski::HOVER)?;
+        if support.source == SupportSource::Block {
+            return Some([0.0; 2]);
+        }
+        let height = |x: f32, y: f32, near: f32| {
+            let (x, y) = (x * self.mul_xy, y * self.mul_xy);
+            let ground = self.triangles.iter().filter(|t| {
+                t.plane[2] > MIN_SUPPORT_NORMAL && !matches!(t.origin, Origin::Block(_))
+            });
+            let heights = ground.filter_map(|t| Some(t.height_at(x, y)? / self.mul_z));
+            let slopes = heights.filter(|height| ski::is_slope(height - near));
+            slopes.reduce(f32::max)
+        };
+        let feet = height(x, y, z).unwrap_or(support.z);
+        let around = [
+            height(x - ski::REACH, y, feet),
+            height(x + ski::REACH, y, feet),
+            height(x, y - ski::REACH, feet),
+            height(x, y + ski::REACH, feet),
+        ];
+        Some(ski::slope(feet, around))
     }
 
     /// Raw height of the highest surface at a point in world units, at most `max` and at

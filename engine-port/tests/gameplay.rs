@@ -711,7 +711,7 @@ fn a_block_is_placed_and_carries_the_player() {
 /// Only what has a picture is in the strip with the numbers.
 fn draw_blocks(player: &mut Player) {
     let sprites = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sprites");
-    for sprite in ["legacy-yy-block-angles", "yy-steps-angles"] {
+    for sprite in ["yy-flat-block-angles", "yy-steps-angles"] {
         let sheet = parse_xp(&std::fs::read(format!("{sprites}/{sprite}.xp")).unwrap()).unwrap();
         let mut registry = player.0.world_mut().resource_mut::<SpriteRegistry>();
         let atlas = SpriteAtlas::from_xp(&sheet).unwrap();

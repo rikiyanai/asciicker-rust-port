@@ -204,6 +204,7 @@ fn recorded_state(values: &[f64]) -> MoveState {
         material: values[11] as i32,
         held: 0,
         impulse: [12, 13].map(value),
+        snow: None,
         sphere: None,
     }
 }

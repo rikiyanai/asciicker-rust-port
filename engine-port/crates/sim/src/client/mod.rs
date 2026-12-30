@@ -114,6 +114,7 @@ pub struct Control {
     pub yaw: f32,
     pub jump: bool,
     pub fly: bool,
+    pub ski: bool,
 }
 
 pub struct ClientSession {
@@ -276,6 +277,9 @@ impl ClientSession {
         }
         if control.fly {
             flags |= move_flags::FLY;
+        }
+        if control.ski {
+            flags |= move_flags::SKI;
         }
         input.sent_at_us = Some(self.now_us);
         // 0 means "nothing yet".

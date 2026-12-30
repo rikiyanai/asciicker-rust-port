@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use asciicker_sim::catalog;
 use asciicker_sim::map_data::{EnemyGenerator, MapItem};
 use asciicker_sim::server::PICKUP_RADIUS;
 
@@ -28,9 +29,23 @@ pub(super) struct KnownMap {
     items: &'static [(u16, [f32; 2])],
     /// `[west, east, south, north]` of ground near the start that players do not get to on foot.
     pub walled_off: &'static [[f32; 4]],
+    /// How the blocks look that lie there. Players keep the look when they take, place and break
+    /// them.
+    block_style: u16,
 }
 
 impl KnownMap {
+    /// Gives blocks without a style of their own that of the map.
+    pub fn style_blocks(&self, items: &mut [MapItem]) {
+        let is_block = |id| catalog::item(id).is_some_and(|item| item.block.is_some());
+        let plain = |item: &&mut MapItem| matches!(item.style, 0 | catalog::STYLE_DEFAULT);
+        for item in items.iter_mut().filter(plain) {
+            if is_block(item.definition) {
+                item.style = self.block_style;
+            }
+        }
+    }
+
     pub fn items(&self, terrain: &RuntimeTerrain) -> impl Iterator<Item = MapItem> {
         self.items.iter().map(|&(definition, [x, y])| {
             let ground = terrain.interpolate_height(x as f64, y as f64);
@@ -52,6 +67,7 @@ const fn known(file: &'static str, title: &'static str) -> KnownMap {
         yaw: None,
         items: &[],
         walled_off: &[],
+        block_style: catalog::STYLE_DEFAULT,
     }
 }
 
@@ -80,7 +96,10 @@ const KNOWN_MAPS: &[KnownMap] = &[
         ..known("castle_island.a3d", "CASTLE ISLAND")
     },
     // The CP437 runtime's Moon demo uses this Y8 map.
-    known("featured/game_map_y8.a3d", "MOON"),
+    KnownMap {
+        block_style: catalog::STYLE_CHEESE,
+        ..known("featured/game_map_y8.a3d", "MOON")
+    },
     known("game_map_y8.a3d", "Y8 LOCAL"),
     KnownMap {
         start: CAMPUS_START,

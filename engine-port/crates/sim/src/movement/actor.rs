@@ -149,6 +149,10 @@ impl Actor {
         self.state.impulse = [0.0; 2];
     }
 
+    pub fn is_on_skis(&self, input: &MoveInput, mount: Mount) -> bool {
+        input.uses_skis(mount, self.depth)
+    }
+
     /// Whether a player who does nothing stands safely enough to be left alone.
     fn is_player_at_rest(&self, input: &MoveInput, mount: Mount) -> bool {
         let state = &self.state;
@@ -158,7 +162,11 @@ impl Actor {
             && !input.fly
             && input.force.iter().all(|f| f.abs() <= NO_FORCE)
             && state.impulse.iter().all(|i| i.abs() <= NO_FORCE)
-            && state.vel.iter().all(|v| v.abs() <= 2.0)
+            && if self.is_on_skis(input, mount) {
+                state.is_held_by_snow()
+            } else {
+                state.vel.iter().all(|v| v.abs() <= 2.0)
+            }
             // As in C++ this never holds for a yaw beyond 180 degrees. Such players only cost time.
             && (input.yaw - state.yaw).abs() <= 0.01
             && state.is_grounded()
@@ -169,7 +177,7 @@ impl Actor {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::Flat;
+    use super::super::testing::{Flat, Hill};
     use super::super::{Block, SupportSource};
     use super::*;
     use crate::catalog::{self, CUBE, item_id};
@@ -197,6 +205,132 @@ mod tests {
             force: [0.0, ahead, 0.0],
             ..Default::default()
         }
+    }
+
+    /// Level up to y = 0, then half as high as it is long.
+    const HILL: Hill = Hill(|y| 100 + 8 * y.clamp(0, 400) as u16);
+
+    fn skiing(ahead: f32) -> MoveInput {
+        MoveInput {
+            ski: true,
+            ..walking(ahead)
+        }
+    }
+
+    fn on<'a>(map: &'a Hill) -> StepWorld<'a> {
+        StepWorld { map, ..world(&[]) }
+    }
+
+    fn ski(skier: &mut Actor, steps: usize, ahead: f32, world: &StepWorld) {
+        for _ in 0..steps {
+            skier.step_player(&skiing(ahead), Mount::None, world);
+        }
+    }
+
+    #[test]
+    fn skis_glide_on_where_walkers_stop() {
+        let way_after = |input: fn(f32) -> MoveInput| {
+            let mut player = standing();
+            for _ in 0..80 {
+                player.step_player(&input(1.0), Mount::None, &world(&[]));
+            }
+            let speed = player.state.vel[1];
+            let from = player.state.pos[1];
+            for _ in 0..500 {
+                player.step_player(&input(0.0), Mount::None, &world(&[]));
+            }
+            assert_eq!(player.state.vel, [0.0; 3]);
+            assert!(
+                !player.step_player(&input(0.0), Mount::None, &world(&[])),
+                "at rest"
+            );
+            (speed, player.state.pos[1] - from)
+        };
+        let (walk, stop) = way_after(walking);
+        let (push, glide) = way_after(skiing);
+        assert!((push - walk).abs() < 1.0, "{push} {walk}");
+        assert!(stop < 3.0 && glide > 5.0 * stop, "{glide} {stop}");
+    }
+
+    #[test]
+    fn skis_stay_on_the_ground_of_a_hill_and_get_faster_downhill() {
+        let world = on(&HILL);
+        let start = [0.5, 300.5, 100.0 + 8.0 * 300.5];
+        let mut skier = Actor::standing(start);
+        // The first step finds the slope, and nobody has to push.
+        ski(&mut skier, 200, 0.0, &world);
+        assert!(skier.state.vel[1] < -10.0, "{:?}", skier.state);
+        for _ in 0..100 {
+            ski(&mut skier, 1, 0.0, &world);
+            let [x, y, z] = skier.state.pos;
+            let ground = world.map.terrain_height(x, y).unwrap();
+            assert!((-0.5..4.0).contains(&(z - ground)), "{z} over {ground}");
+            assert!(skier.state.is_grounded());
+        }
+        // The level ground ends the ride.
+        ski(&mut skier, 1500, 0.0, &world);
+        assert_eq!(skier.state.vel, [0.0; 3]);
+        assert!(skier.state.pos[1] < -10.0);
+
+        // Up again is slower than on level ground, but it works.
+        let mut skier = Actor::standing(start);
+        skier.state.facing = 180.0;
+        ski(&mut skier, 100, 1.0, &world);
+        assert!(
+            (2.5..6.0).contains(&skier.state.vel[1]),
+            "{:?}",
+            skier.state
+        );
+    }
+
+    #[test]
+    fn skis_do_not_go_through_walls_and_go_with_no_mount_and_not_in_water() {
+        let wall: Vec<_> = (-3..=3)
+            .map(|i| standing_block(id("tall_yy_block"), [i as f32 * 4.0, 30.0, GROUND], 0))
+            .collect();
+        let world = world(&wall);
+        let mut skier = standing();
+        ski(&mut skier, 400, 1.0, &world);
+        assert!(
+            (20.0..30.0).contains(&skier.state.pos[1]),
+            "{:?}",
+            skier.state
+        );
+        assert!((skier.state.pos[2] - GROUND).abs() < 1.0);
+
+        let input = skiing(1.0);
+        assert!(standing().is_on_skis(&input, Mount::None));
+        assert!(!standing().is_on_skis(&input, Mount::Wolf));
+        let mut swimmer = standing();
+        swimmer.depth = 0.5;
+        assert!(!swimmer.is_on_skis(&input, Mount::None));
+        let mut rider = standing();
+        let mut walker = standing();
+        for _ in 0..50 {
+            rider.step_player(&input, Mount::Wolf, &world);
+            walker.step_player(&walking(1.0), Mount::Wolf, &world);
+        }
+        assert_eq!(rider, walker);
+    }
+
+    #[test]
+    fn skiers_jump_and_keep_their_speed_in_the_air() {
+        let mut skier = standing();
+        ski(&mut skier, 80, 1.0, &world(&[]));
+        let speed = skier.state.vel[1];
+        let jump = MoveInput {
+            jump: true,
+            ..skiing(0.0)
+        };
+        skier.step_player(&jump, Mount::None, &world(&[]));
+        let mut highest = 0.0f32;
+        while !skier.state.is_grounded() {
+            ski(&mut skier, 1, -1.0, &world(&[]));
+            highest = highest.max(skier.state.pos[2] - GROUND);
+        }
+        assert!(highest > 20.0, "{highest}");
+        assert!(skier.state.vel[1] > 0.8 * speed, "{:?}", skier.state);
+        assert_eq!(skier.state.facing, 180.0);
     }
 
     #[test]

@@ -273,6 +273,7 @@ fn add(world: &mut World, thing: &[String]) {
                 "40" => item_id::TALL_BLOCK,
                 height => panic!("no block is {height} high"),
             },
+            style: catalog::STYLE_DEFAULT,
             pos: ground(world, &thing[1], &thing[2], &thing[3]),
             is_placed: true,
             turn: 0,

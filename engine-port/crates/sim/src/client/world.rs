@@ -316,7 +316,11 @@ fn is_known(state: &SnapshotEntity) -> bool {
         && state.combat <= combat::ATTACKING
         && matches!(
             state.presentation_kind,
-            presentation::IDLE_WALK | presentation::ATTACK | presentation::DEATH
+            presentation::IDLE_WALK
+                | presentation::ATTACK
+                | presentation::DEATH
+                | presentation::SKI
+                | presentation::SKI_ATTACK
         )
 }
 

@@ -246,8 +246,8 @@ mod writer {
         world: &RuntimeWorld,
         loaded: &HashMap<String, T>,
     ) -> BTreeSet<String> {
-        let blocks = catalog::ITEMS.iter().filter_map(|item| item.block.as_ref());
-        let blocks = blocks.map(|block| format!("{}.akm", block.mesh));
+        let looks = catalog::ITEMS.iter().flat_map(|item| item.looks());
+        let blocks = looks.filter_map(|look| Some(format!("{}.akm", look.mesh?)));
         let placed = world
             .instances
             .iter()

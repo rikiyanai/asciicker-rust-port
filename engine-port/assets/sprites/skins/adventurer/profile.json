@@ -3,8 +3,8 @@
     "profile": 200,
     "slug": "default_profile",
     "alias": "adventurer",
-    "kinds": ["idle_walk", "attack", "death"],
-    "bodies": {"stand": "player-0000", "death": "plydie-0000"},
+    "kinds": ["idle_walk", "attack", "death", "ski", "ski_attack"],
+    "bodies": {"stand": "player-0000", "death": "plydie-0000", "ski": "ski-0000", "ski-attack": "ski-attack-adventurer"},
     "gear": {"is_model": true},
     "drawn": {
         "places": [
@@ -16,6 +16,8 @@
         "families": {
             "stand": "player-",
             "attack": "attack-",
+            "ski": "ski-",
+            "ski-attack": "ski-attack-",
             "death": "plydie-",
             "wolf-rider": "wolfie-",
             "wolf-attack-rider": "wolack-",

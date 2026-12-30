@@ -27,16 +27,21 @@ const ROWS_BESIDE: [i32; 2] = [22, 10];
 
 pub(super) struct TouchPlugin;
 
+/// Buttons and pointers that stand on the world and go away while something covers it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TouchButtons;
+
 impl Plugin for TouchPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Situation>()
             .init_resource::<WorldItems>()
             .add_systems(
                 PostUpdate,
-                (
-                    draw_buttons.run_if(|ui: Res<UiState>| ui.has_touch),
-                    point_to_blocks,
-                )
+                (draw_buttons.run_if(has_touch), point_to_blocks).in_set(TouchButtons),
+            )
+            .configure_sets(
+                PostUpdate,
+                TouchButtons
                     .after(UiSet::PickupStrip)
                     .before(UiSet::InventoryList)
                     .run_if(in_state(crate::game::state::GameState::Playing))
@@ -45,6 +50,10 @@ impl Plugin for TouchPlugin {
                     }),
             );
     }
+}
+
+pub(super) fn has_touch(ui: Res<UiState>) -> bool {
+    ui.has_touch
 }
 
 /// A plain area with a line of another color below it and text in its middle.
