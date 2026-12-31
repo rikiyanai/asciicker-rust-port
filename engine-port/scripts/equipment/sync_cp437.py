@@ -57,10 +57,10 @@ for p in [R/'assets/sprites/gear/gear.json',*sorted((R/'assets/sprites/skins').g
     config[relative]=dict(sha256=hashlib.sha256(p.read_bytes()).hexdigest(),content=json.loads(p.read_text()))
 dest=C/'assets/actor_visual_profiles/source/equipment';dest.mkdir(exist_ok=True)
 doc=dict(schema='actor_visual_authored_stacks/v1',source_revision=revision,sources=sources,authoring=config,recipes=recipes)
-(dest/'profiles.json').write_text(json.dumps(doc,indent=2)+'\n')
+(dest/'profiles.json').write_text(json.dumps(doc,indent=2)+'\n',newline='\n')
 rows['rows'].extend(added);rows['row_count']=len(rows['rows']);rows['server_reachability_hash']=reach['server_reachability_hash']
 assert {canon(r['key']) for r in rows['rows']}==set(required)
-(C/'assets/actor_visual_profiles/source/profile_bindings.json').write_text(json.dumps(rows,indent=2)+'\n')
+(C/'assets/actor_visual_profiles/source/profile_bindings.json').write_text(json.dumps(rows,indent=2)+'\n',newline='\n')
 print('Bound',len(added),'new runtime keys to',len(recipes),'authored recipes and',len(sources),'native sources')
 
 

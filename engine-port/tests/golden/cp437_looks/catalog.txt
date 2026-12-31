@@ -1,5 +1,5 @@
-# item id slot mount swing-kind use swing-ticks swing-range projectile-speed placeable
-# break-power durability place-distance half-width height slug sprite mesh
+# Actual C++ server catalog and selection; regenerate with record_catalog.py
+counts 18 3 7 14
 item 402 302 0 0 4 0 0 0 0 0 0 0 0 0 shield_item assets/sprites/item-shield.xp -
 item 409 303 0 601 1 12 0 0 0 1 0 0 0 0 normal_sword assets/sprites/item-sword.xp -
 item 410 301 0 0 4 0 0 0 0 0 0 0 0 0 normal_helmet assets/sprites/item-helmet.xp -
@@ -7,6 +7,7 @@ item 411 306 0 0 4 0 0 0 0 0 0 0 0 0 normal_armour assets/sprites/item-armor.xp 
 item 412 307 950 0 5 0 0 0 0 0 0 0 0 0 wolf_mountable assets/sprites/wolfie.xp -
 item 413 307 951 0 5 0 0 0 0 0 0 0 0 0 bee_mountable assets/sprites/bigbee.xp -
 item 417 303 0 600 1 0 14 1.25 0 0 0 0 0 0 weapon_crossbow assets/sprites/item-crossbow.xp -
+item 418 0 0 0 3 0 0 0 0 0 0 0 0 0 skis assets/sprites/item-skis.xp -
 item 420 308 0 0 6 0 0 0 1 1 3 4 4 16 legacy_yy_block assets/sprites/yy-flat-block-angles.xp assets/meshes/legacy_yy_block_mesh.akm
 item 421 308 0 0 6 0 0 0 1 1 3 4 4 40 tall_yy_block assets/sprites/yy-tall-block-angles.xp assets/meshes/legacy_yy_block_mesh.akm
 item 422 308 0 0 6 0 0 0 1 1 3 4 4 40 yy_steps assets/sprites/yy-steps-angles.xp assets/meshes/yy_steps_mesh.akm
@@ -14,23 +15,30 @@ item 423 308 0 0 6 0 0 0 1 1 3 4 2 128 yy_pillar assets/sprites/yy-pillar-angles
 item 424 308 0 0 6 0 0 0 1 1 3 4 4 128 yy_wall assets/sprites/yy-wall-angles.xp assets/meshes/yy_wall_mesh.akm
 item 425 308 0 0 6 0 0 0 1 1 3 4 4 128 yy_doorway assets/sprites/yy-doorway-angles.xp assets/meshes/yy_doorway_mesh.akm
 item 426 308 0 0 6 0 0 0 1 1 3 4 4 16 yy_slab assets/sprites/yy-slab-angles.xp assets/meshes/yy_slab_mesh.akm
-# mount id state rig
+item 440 301 0 0 4 0 0 0 0 0 0 0 0 0 witch_hat assets/sprites/item-witch-hat.xp -
+item 441 303 0 601 1 12 14 1.25 0 0 0 0 0 0 witch_wand assets/sprites/item-witch-wand.xp -
+item 442 307 972 0 5 0 0 0 0 0 0 0 0 0 broom_mountable assets/sprites/witch-broom.xp -
 mount 950 1 1
 mount 951 2 1
-# profile id skin slug may-equip next-skin
+mount 972 2 1
 profile 200 101 default_profile 1 wallace
-profile 201 102 wallace_player 0 grandma
+profile 201 102 wallace_player 1 grandma
 profile 202 103 gromit_companion 0 wallace
-profile 203 104 grandma_player 0 dracula
-profile 204 105 dracula_player 0 witch
-profile 205 106 witch_player 0 wallace
-# skin name profile
+profile 203 104 grandma_player 1 dracula
+profile 204 105 dracula_player 1 witch
+profile 205 106 witch_player 1 cooker
+profile 206 107 cooker_player 1 wallace
 skin - 201
 skin default 201
-skin wallace 201
-skin WALLACE 201
-skin Grandma 203
-skin dracula 204
-skin witch 205
 skin gromit 201
 skin nobody 201
+skin wallace 201
+skin WALLACE 201
+skin grandma 203
+skin GRANDMA 203
+skin dracula 204
+skin DRACULA 204
+skin witch 205
+skin WITCH 205
+skin cooker 206
+skin COOKER 206

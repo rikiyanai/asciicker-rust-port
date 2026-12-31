@@ -3,10 +3,13 @@
 
 use std::fmt::Display;
 
-use asciicker_sim::catalog;
 use asciicker_sim::rapture::beam::{self, Cell, CellKind};
 use asciicker_sim::rapture::{standoff, timeline};
 use asciicker_sim::skins::Skins;
+use asciicker_sim::{
+    appearance::{Appearance, Entry},
+    catalog,
+};
 
 fn golden(name: &str) -> Vec<Vec<String>> {
     let dir = concat!(
@@ -63,9 +66,13 @@ fn catalog() {
     let table = golden("catalog.txt");
     let skins = Skins::built_in();
     let count = |kind| table.iter().filter(|row| row[0] == kind).count();
+    let counts = table
+        .iter()
+        .find(|row| row[0] == "counts")
+        .expect("C++ catalog counts");
     assert_eq!(
         ["item", "mount", "profile", "skin"].map(count),
-        [14, 2, 6, 9]
+        [1, 2, 3, 4].map(|i| number::<usize>(&counts[i]))
     );
     for row in &table {
         match row[0].as_str() {
@@ -109,8 +116,14 @@ fn catalog() {
                     Some("adventurer") => "wallace",
                     alias => alias.expect("a skin to choose"),
                 };
-                // In C++ only the adventurer has gear. Here all skins with bodies for it do.
-                let has_gear = skin.profile == catalog::profile_id::ADVENTURER;
+                let mut equipped = Appearance {
+                    skin: skin.id,
+                    ..Default::default()
+                };
+                equipped.wear(Entry::worn(
+                    catalog::item(catalog::item_id::HELMET).unwrap(),
+                ));
+                let has_gear = skins.is_complete(&equipped);
                 check(
                     row,
                     0.0,
@@ -134,6 +147,7 @@ fn catalog() {
                     assert_eq!(profile, catalog::profile_id::ADVENTURER);
                 }
             }
+            "counts" => {}
             other => panic!("{other}"),
         }
     }
