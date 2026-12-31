@@ -197,6 +197,7 @@ pub struct OwnTrack {
     way: RemoteTrack,
     life: u8,
     shown: Option<(Pose, u64)>,
+    recent_us: VecDeque<u64>,
 }
 
 impl Default for OwnTrack {
@@ -205,6 +206,7 @@ impl Default for OwnTrack {
             way: RemoteTrack::new(Self::DELAY_US, TELEPORT_DISTANCE),
             life: life::ALIVE,
             shown: None,
+            recent_us: VecDeque::with_capacity(9),
         }
     }
 }
@@ -222,17 +224,38 @@ impl OwnTrack {
         if life != self.life || is_jump {
             self.way.samples.clear();
             self.shown = None;
+            self.recent_us.clear();
         }
         self.life = life;
         self.way.push(pose, life, tick, arrival_us);
     }
 
     pub fn sample(&mut self, now_us: u64) -> Pose {
-        // Safari rounds frame times to milliseconds at both 60 and 30 Hz.
+        // Look over eight intervals to tell 6.94, 8.33 and 11.11 ms apart
+        // even when the browser rounds the clock to whole milliseconds.
+        if self.recent_us.len() == 9 {
+            self.recent_us.pop_front();
+        }
+        self.recent_us.push_back(now_us);
+        let fast_period = self.recent_us.front().and_then(|first| {
+            if self.recent_us.len() != 9 {
+                return None;
+            }
+            match now_us.saturating_sub(*first) / 8 {
+                6_500..=7_400 => Some(6_944),
+                7_900..=8_800 => Some(8_333),
+                10_600..=11_600 => Some(11_111),
+                _ => None,
+            }
+        });
         // Filter small phase errors against the nearest supported cadence.
         // Preserve elapsed time across a skipped frame or a longer stall.
         let now_us = self.shown.map_or(now_us, |(_, last)| {
             let period = match now_us.saturating_sub(last) {
+                delta @ 5_000..=12_999 => match fast_period {
+                    Some(period) if delta.abs_diff(period) <= 1_500 => period,
+                    _ => return now_us,
+                },
                 13_667..=19_667 => 16_667,
                 30_333..=36_333 => 33_333,
                 _ => return now_us,
@@ -369,7 +392,9 @@ mod tests {
 
     #[test]
     fn phone_timer_rounding_does_not_make_the_ground_pulse() {
-        check_phone_clock(60);
+        for hz in [120, 90, 144, 60] {
+            check_phone_clock(hz);
+        }
         check_phone_clock(30);
     }
 
@@ -391,7 +416,10 @@ mod tests {
             if frame > 90 {
                 // 1.5 cells per world unit, 24 device pixels per cell.
                 let error = ((x - previous) - 84.0 / hz as f32).abs() * 36.0;
-                assert!(error < 0.5, "{hz} Hz frame {frame} deviates by {error} pixels");
+                assert!(
+                    error < 0.5,
+                    "{hz} Hz frame {frame} deviates by {error} pixels"
+                );
             }
             previous = x;
         }

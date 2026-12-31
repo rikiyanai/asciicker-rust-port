@@ -103,8 +103,9 @@ fn draw_buttons(mut cells: ResMut<UiCells>, mut areas: ResMut<UiAreas>, situatio
     }
 }
 
-/// Who has no block and sees none is shown the way to the nearest ones.
+/// Keep guiding touch players until the nearest block can actually be taken.
 fn point_to_blocks(
+    ui: Res<UiState>,
     mut cells: ResMut<UiCells>,
     situation: Res<Situation>,
     items: Res<WorldItems>,
@@ -128,11 +129,15 @@ fn point_to_blocks(
     let is_seen = camera
         .project_to_cell(pos)
         .is_some_and(|at| (0..2).all(|i| (0..size[i]).contains(&at[i])));
-    if is_seen || distance > FAR {
+    if distance > FAR || situation.block_in_reach.is_some() || (is_seen && !ui.has_touch) {
         return;
     }
     let (gl, at) = pointer(way, camera.yaw, size);
-    let text = format!(" BLOCKS {distance:.0} ");
+    let text = if is_seen {
+        format!(" MOVE CLOSER {distance:.0} ")
+    } else {
+        format!(" BLOCKS {distance:.0} ")
+    };
     let left = (at[0] - text.len() as i32 / 2).clamp(1, (size[0] - text.len() as i32 - 2).max(1));
     cells.put(left, at[1], gl, YELLOW, BLACK);
     cells.label(left + 1, at[1], text, YELLOW, BLACK);

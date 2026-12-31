@@ -265,6 +265,12 @@ const page = {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   },
+  measureMotion() {
+    return parameters.get("motion") === "1";
+  },
+  cameraSample(x, y) {
+    recordMotion(performance.now(), x, y);
+  },
   pointerRatio() {
     return pointerRatio(element("game"), window.devicePixelRatio);
   },
@@ -472,4 +478,30 @@ function fail(message) {
   showError(message);
   element("play").textContent = "REFRESH";
   element("play").disabled = false;
+}
+
+// Optional local measurements of engine updates. Keep the last moving window
+// visible when the player stops. No samples are transmitted.
+let motion;
+function recordMotion(t, x, y) {
+  if (!motion) {
+    const label = document.createElement("pre");
+    label.style.cssText = "position:fixed;top:12%;left:1%;z-index:9999;background:#000d;color:white;font:14px monospace;pointer-events:none";
+    document.body.append(label);
+    motion = {label, x, y, t, start:t, gaps:[], steps:[]};
+  }
+  const m = motion;
+  const dt = t - m.t, d = Math.hypot(x-m.x, y-m.y);
+  m.x=x; m.y=y; m.t=t;
+  if (dt <= 0 || document.hidden) return;
+  m.gaps.push(dt);
+  if (d > 0.001) m.steps.push(d);
+  if (t-m.start < 1000) return;
+  const values = m.steps.sort((a,b)=>a-b);
+  if (values.length >= 5) {
+    const pick = q => values[Math.floor(q*values.length)].toFixed(2);
+    m.last = "moving "+values.length+"  step p10/50/90\n"+pick(.1)+" / "+pick(.5)+" / "+pick(.9)+" units";
+  }
+  m.label.textContent = Math.round(m.gaps.length*1000/(t-m.start))+" Hz  max "+Math.round(Math.max(...m.gaps))+" ms\n"+(m.last || "Move to measure");
+  m.start=t; m.gaps=[]; m.steps=[];
 }

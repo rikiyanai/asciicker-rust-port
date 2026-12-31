@@ -47,6 +47,12 @@ extern "C" {
     #[wasm_bindgen(method, js_name = pointerRatio)]
     fn pointer_ratio(this: &Page) -> f32;
 
+    #[wasm_bindgen(method, js_name = measureMotion)]
+    fn measure_motion(this: &Page) -> bool;
+
+    #[wasm_bindgen(method, js_name = cameraSample)]
+    fn camera_sample(this: &Page, x: f32, y: f32);
+
     /// Lets the player have a file.
     #[wasm_bindgen(method)]
     fn save(this: &Page, name: &str, content: &[u8]);
@@ -78,9 +84,20 @@ pub fn request(request: Request) {
 
 /// Keeps the page informed and obeys it.
 pub fn add_page(app: &mut App, page: Page) {
+    if page.measure_motion() {
+        app.add_systems(Last, sample_motion.run_if(in_state(GameState::Playing)));
+    }
     PAGE.set(Some(page));
     app.add_systems(PreUpdate, obey_page)
         .add_systems(Last, report.run_if(state_changed::<GameState>));
+}
+
+fn sample_motion(camera: Res<crate::render::camera::GameCamera>) {
+    PAGE.with_borrow(|page| {
+        if let Some(page) = page {
+            page.camera_sample(camera.pos[0], camera.pos[1]);
+        }
+    });
 }
 
 fn obey_page(
