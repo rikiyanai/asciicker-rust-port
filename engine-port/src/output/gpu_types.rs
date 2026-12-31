@@ -84,8 +84,10 @@ pub fn add_layers(data: &mut ExtractedAsciiGrid, layers: &Layers, extended: &Ext
     let (width, height) = (data.width as i32, data.height as i32);
     for (texel, back) in data
         .fg_data
-        .chunks_exact_mut(4)
-        .zip(data.bg_data.chunks_exact_mut(4))
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(data.bg_data.as_chunks_mut::<4>().0.iter_mut())
     {
         (texel[3], back[3]) = (0, 0);
     }
