@@ -330,7 +330,9 @@ impl Watcher {
 }
 
 fn other(session: &ClientSession) -> Option<&Actor> {
-    let is_other = |actor: &&Actor| Some(actor.id) != session.id();
+    // A joined player also creates companions/NPCs. Track the named walking
+    // client, never whichever unrelated actor happens to be iterated first.
+    let is_other = |actor: &&Actor| session.world().name(actor.id) == Some("Walker");
     session.world().actors().find(is_other)
 }
 

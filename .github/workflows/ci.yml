@@ -18,6 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check out the paired C++ runtime owner
+        uses: actions/checkout@v4
+        with:
+          repository: rikiyanai/AsciickerY92-CP437-runtime
+          ref: d7ec72557736b886646b323545c9c8a13157e5f0
+          path: cp437-peer
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -39,6 +46,12 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+      - name: Verify the actual peer catalog and reachable visual keys
+        run: |
+          python3 ../cp437-peer/scripts/dump_actor_visual_reachability.py --check
+          python3 scripts/cp437_reference/record_catalog.py ../cp437-peer --check
+          cargo run -p asciicker-sim --example check_published_looks -- ../cp437-peer/assets/actor_visual_profiles/current/server_reachable_keys.json
 
       - name: Build
         run: cargo build
