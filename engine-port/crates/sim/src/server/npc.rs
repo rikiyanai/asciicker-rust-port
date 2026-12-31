@@ -636,15 +636,13 @@ impl Server {
         }
         // Radial separation alone still lets the companion stand directly
         // in front of the player. Step toward the nearer flank in solo play.
-        if self.companion_spacing && distance <= FOLLOW_START {
-            if lateral.abs() < 6.0 {
-                npc.is_following = false;
-                let flank = if lateral > 0.0 { -7.0 } else { 7.0 };
-                let shift = [dx + cos * flank, dy + sin * flank];
-                let speed = 0.25 / shift[0].hypot(shift[1]).max(1.0);
-                npc.walk(shift.map(|v| v * speed));
-                return;
-            }
+        if self.companion_spacing && distance <= FOLLOW_START && lateral.abs() < 6.0 {
+            npc.is_following = false;
+            let flank = if lateral > 0.0 { -7.0 } else { 7.0 };
+            let shift = [dx + cos * flank, dy + sin * flank];
+            let speed = 0.25 / shift[0].hypot(shift[1]).max(1.0);
+            npc.walk(shift.map(|v| v * speed));
+            return;
         }
         if distance > FOLLOW_START {
             npc.is_following = true;

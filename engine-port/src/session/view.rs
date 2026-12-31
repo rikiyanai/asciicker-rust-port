@@ -371,7 +371,11 @@ pub(super) fn mark_preview(
         if let Some(([px, py], _)) = camera.place(vitals.pos) {
             if left <= px + 12 && left + width > px - 12 && (-5..=10).contains(&(y - py)) {
                 let above = strip.row_beside(x, py + 12, width);
-                y = if above + 2 <= cells.height() { above } else { py - 7 };
+                y = if above + 2 <= cells.height() {
+                    above
+                } else {
+                    py - 7
+                };
             }
         }
         cells.moved(moved, |cells| {

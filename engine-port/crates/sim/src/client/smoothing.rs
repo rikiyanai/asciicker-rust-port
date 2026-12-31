@@ -582,7 +582,10 @@ mod tests {
                 let now = 1_000_000 + elapsed;
                 let tick = (elapsed / TICK_US) as usize;
                 while next <= tick {
-                    let pose = Pose { pos: snapshots[next], dir: 0.0 };
+                    let pose = Pose {
+                        pos: snapshots[next],
+                        dir: 0.0,
+                    };
                     track.push(pose, life::ALIVE, next as u32, now);
                     next += 1;
                 }
