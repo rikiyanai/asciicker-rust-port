@@ -911,6 +911,22 @@ fn companion_steps_clear_even_when_the_owner_walks_onto_it() {
 }
 
 #[test]
+fn solo_companion_recovers_when_pinned_beside_the_player() {
+    for side in [-1.0, 1.0] {
+        let (mut server, _client) = with_npc(false, [side * 3.0, 0.0], &[]);
+        server.companion_spacing = true;
+        server.player_mut(0).unwrap().intent.yaw = 0.0;
+        let pin = server.npcs[0].body.pos();
+        for _ in 0..18 {
+            server.npcs[0].body.teleport(pin);
+            server.tick();
+        }
+        let dx = server.npcs[0].body.pos()[0] - START[0];
+        assert!(dx * side < -5.95, "side {side}, dx {dx}");
+    }
+}
+
+#[test]
 fn solo_companion_starts_clear_before_the_first_tick() {
     let (mut server, _client) = with_npc(false, [0.0; 2], &[]);
     for yaw in [-57.4_f32, 0.0, 90.0, 180.0] {

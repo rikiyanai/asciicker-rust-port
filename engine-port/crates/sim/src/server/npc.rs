@@ -57,6 +57,7 @@ pub struct Npc {
     pub force: [f32; 2],
     pub facing: f32,
     is_following: bool,
+    crowded_ticks: u8,
     spawn: [f32; 3],
     respawn_ticks: u32,
     /// For so many steps a creature has hardly moved although it walks.
@@ -82,6 +83,7 @@ impl Npc {
             force: [0.0; 2],
             facing: 0.0,
             is_following: false,
+            crowded_ticks: 0,
             spawn,
             respawn_ticks,
             stuck_steps: 0,
@@ -560,10 +562,18 @@ impl Server {
         let yaw = owner.intent.yaw;
         let goal = owner.body.pos();
         let (is_in_rapture, is_alive) = (owner.is_in_rapture(), owner.phase == Phase::Alive);
-        let beside = self.beside_owner(goal, yaw);
-        let npc = &mut self.npcs[index];
-        let pos = npc.body.pos();
+        let pos = self.npcs[index].body.pos();
         let [dx, dy] = [goal[0] - pos[0], goal[1] - pos[1]];
+        let distance = (dx * dx + dy * dy).sqrt();
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let lateral = dx * cos + dy * sin;
+        // Give crossings time to clear naturally. A companion pinned against
+        // scenery uses the lost companion recovery on the opposite flank.
+        let crowded = self.companion_spacing && is_alive && !is_in_rapture
+            && distance <= FOLLOW_START && lateral.abs() < 4.5;
+        let ticks = if crowded { self.npcs[index].crowded_ticks + 1 } else { 0 };
+        let npc = &mut self.npcs[index];
+        npc.crowded_ticks = ticks;
         if is_in_rapture {
             let radius = standoff::companion_radius();
             let [body, at] = [goal, pos].map(|p| [p[0], p[1]]);
@@ -581,8 +591,11 @@ impl Server {
             npc.stand();
             return;
         }
-        let distance = (dx * dx + dy * dy).sqrt();
-        if distance > FOLLOW_LOST {
+        if distance > FOLLOW_LOST || ticks >= 18 {
+            let side = if crowded && lateral <= 0.0 { yaw + 180.0 } else { yaw };
+            let beside = self.beside_owner(goal, side);
+            let npc = &mut self.npcs[index];
+            npc.crowded_ticks = 0;
             npc.body.teleport(beside);
             npc.is_following = false;
             npc.stand();
@@ -591,8 +604,6 @@ impl Server {
         // Radial separation alone still lets the companion stand directly
         // in front of the player. Step toward the nearer flank in solo play.
         if self.companion_spacing && distance <= FOLLOW_START {
-            let (sin, cos) = yaw.to_radians().sin_cos();
-            let lateral = dx * cos + dy * sin;
             if lateral.abs() < 6.0 {
                 npc.is_following = false;
                 let flank = if lateral > 0.0 { -7.0 } else { 7.0 };
