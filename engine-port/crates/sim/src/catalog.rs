@@ -46,6 +46,7 @@ pub mod item_id {
     pub const WOLF: u16 = 412;
     pub const BEE: u16 = 413;
     pub const CROSSBOW: u16 = 417;
+    pub const SKIS: u16 = 418;
     pub const BLOCK: u16 = 420;
     pub const TALL_BLOCK: u16 = 421;
     pub const STEPS: u16 = 422;
@@ -63,6 +64,7 @@ pub mod profile_id {
     pub const ADVENTURER: u16 = 200;
     /// The companion of every player.
     pub const GROMIT: u16 = 202;
+    pub const COOKER: u16 = 206;
 }
 
 /// Version of the ids above, sent in the join request and with every appearance.
@@ -164,7 +166,7 @@ pub static ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| {
     gear.chain(structures).chain(creatures).collect()
 });
 
-static GEAR: [Item; 7] = [
+static GEAR: [Item; 8] = [
     wearable(item_id::SHIELD, slot::SHIELD, "shield_item", "item-shield"),
     Item {
         usage: ItemUse::Weapon,
@@ -196,6 +198,10 @@ static GEAR: [Item; 7] = [
             "weapon_crossbow",
             "item-crossbow",
         )
+    },
+    Item {
+        usage: ItemUse::Loot,
+        ..wearable(item_id::SKIS, 0, "skis", "item-skis")
     },
 ];
 

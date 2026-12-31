@@ -425,7 +425,8 @@ mod tests {
     #[test]
     fn the_page_offers_all_skins() {
         let options = writer::skin_options();
-        assert_eq!(options.lines().count(), 5);
+        assert_eq!(options.lines().count(), 6);
+        assert!(options.contains(r#"value="cooker""#));
         let first = options.lines().next().unwrap().trim();
         assert_eq!(first, r#"<option value="adventurer">Adventurer</option>"#);
         let page = include_str!("../web/index.html");

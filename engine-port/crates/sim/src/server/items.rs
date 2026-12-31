@@ -77,6 +77,10 @@ impl WorldItem {
             item_state::PLACED | item_state::COLLIDABLE | item_state::EXPLICIT_PICKUP_ONLY;
         [
             (self.owner.is_none(), item_state::WORLD),
+            (
+                self.kind.id == catalog::item_id::SKIS,
+                item_state::EXPLICIT_PICKUP_ONLY,
+            ),
             (self.slot != 0, item_state::EQUIPPED),
             (self.is_from_map, item_state::MAP_AUTHORED),
             (self.is_placed, PLACED | blocks::turn_flags(self.turn)),
@@ -93,6 +97,39 @@ impl WorldItem {
 }
 
 impl Server {
+    pub(super) fn spawn_skis(&mut self, pos: [f32; 3], yaw: f32) {
+        if self.items.len() >= MAX_ITEMS
+            || self
+                .items
+                .iter()
+                .any(|i| i.kind.id == catalog::item_id::SKIS)
+        {
+            return;
+        }
+        let Some(id) = (FIRST_ITEM_ID..NOBODY).find(|id| self.items.iter().all(|i| i.id != *id))
+        else {
+            return;
+        };
+        let (s, c) = yaw.to_radians().sin_cos();
+        let x = pos[0] - 4.0 * c;
+        let y = pos[1] - 4.0 * s;
+        let z = self.ground(x, y, pos[2]);
+        self.items.push(WorldItem {
+            id,
+            kind: catalog::item(catalog::item_id::SKIS).unwrap(),
+            style: catalog::STYLE_DEFAULT,
+            pos: [x, y, z],
+            owner: None,
+            slot: 0,
+            is_from_map: true,
+            is_placed: false,
+            turn: 0,
+            durability: 0,
+            dropped: None,
+            creature: None,
+        });
+    }
+
     pub(super) fn create_items(&mut self) {
         for (index, item) in self.map.items.clone().into_iter().enumerate() {
             let Some(kind) = catalog::item(item.definition).filter(|kind| kind.slot != 0) else {
@@ -321,6 +358,10 @@ impl Server {
     }
 
     fn use_item(&mut self, slot: u16, index: usize) {
+        // J and the touch button switch modes. Never consume the pair as loot.
+        if self.items[index].kind.id == catalog::item_id::SKIS {
+            return;
+        }
         let item = &self.items[index];
         match item.kind.usage {
             ItemUse::Weapon | ItemUse::Wearable if item.slot != 0 => {

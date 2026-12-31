@@ -156,6 +156,13 @@ pub(super) fn send(
     for SayText(text) in texts.read() {
         client.say(text);
     }
+    if running.requires_skis
+        && !client
+            .owned_items()
+            .any(|i| i.definition == catalog::item_id::SKIS)
+    {
+        intent.ski = false;
+    }
     let jump = intent.take_jump();
     if jump {
         running.jumped = Some(time.elapsed());
@@ -279,6 +286,14 @@ pub(super) fn describe_situation(
                 })
         });
         *situation = Situation {
+            ski_pickup: near
+                .iter()
+                .find(|(_, _, kind)| kind.id == catalog::item_id::SKIS)
+                .map(|(_, item, _)| item.item_id),
+            has_skis: !game.0.as_ref().is_some_and(|g| g.requires_skis)
+                || client
+                    .owned_items()
+                    .any(|i| i.definition == catalog::item_id::SKIS),
             weapon: weapon.map(|item| item.item_id),
             target_in_reach,
             placeable: held_block(client).is_some(),
@@ -295,7 +310,8 @@ pub(super) fn describe_situation(
                     item: item.item_id,
                     // C++ picks up blocks that nobody has placed yet by itself. Creatures are only
                     // mounted on purpose, as riders may be unable to fight.
-                    explicit_only: kind.block.is_some()
+                    explicit_only: kind.id == catalog::item_id::SKIS
+                        || kind.block.is_some()
                         || creatures::of_item(kind.id).is_some()
                         || item.state_flags & item_state::EXPLICIT_PICKUP_ONLY != 0,
                 })

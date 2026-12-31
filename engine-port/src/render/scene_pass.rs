@@ -81,37 +81,6 @@ impl SceneTiming {
     }
 }
 
-pub(super) fn scenery(name: &str) -> bool {
-    name.contains("tree") || name.contains("canopy") || name.ends_with("toy_rocket_ship.akm")
-}
-
-// Sample coordinates relative to the camera target at the player's feet.
-pub(super) fn aperture(x: i32, y: i32) -> bool {
-    x * x * 2 + (y - 10) * (y - 10) <= 225
-}
-
-#[cfg(test)]
-#[test]
-fn opening_covers_body_but_preserves_surroundings() {
-    assert!(scenery("legacy-x1-tree.xp") && scenery("toy_rocket_ship.akm"));
-    assert!(!scenery("stone-wall.akm") && !scenery("block.xp"));
-    assert!(aperture(0, 0) && aperture(5, 20));
-    assert!(!aperture(12, 10) && !aperture(0, -6));
-}
-
-// Keep the block outline and its tap target while exposing the player.
-// Coordinates are in samples (two per cell), relative to the feet.
-pub(super) fn body_opening(x: i32, y: i32) -> bool {
-    (-2..=18).contains(&y) && x.abs() <= if y >= 13 { 4 } else { 6 }
-}
-
-#[test]
-fn block_window_exposes_feet_and_head_but_keeps_the_outline() {
-    assert!(body_opening(0, 0) && body_opening(-4, 16));
-    assert!(body_opening(6, 10) && !body_opening(7, 10));
-    assert!(!body_opening(0, -3) && !body_opening(0, 19));
-}
-
 /// Memory that the next frame uses again.
 #[derive(Default)]
 pub struct SceneMemory {
@@ -125,7 +94,6 @@ struct View<'a> {
     /// Whether the camera is mirrored by the water.
     is_reflection: bool,
     visible_patches: Vec<&'a RuntimePatch>,
-    cutaways: Vec<usize>,
     visible_meshes: Vec<MeshInstance<'a>>,
     patches: Vec<Option<ProjectedPatch<'a>>>,
     /// The first ones belong to `visible_meshes`.
@@ -146,9 +114,6 @@ impl<'a> View<'a> {
             if let RuntimeInstance::Mesh { mesh_id, tm, .. } = instance
                 && let Some(mesh) = scene.mesh_registry.loaded.get(mesh_id)
             {
-                if !self.is_reflection && scenery(mesh_id) {
-                    self.cutaways.push(self.visible_meshes.len());
-                }
                 self.visible_meshes.push((mesh, tm));
             }
         }
@@ -256,7 +221,6 @@ pub fn draw(scene: &Scene, buffer: &mut SampleBuffer, memory: &mut SceneMemory) 
             camera,
             is_reflection,
             visible_patches: Vec::new(),
-            cutaways: Vec::new(),
             visible_meshes: Vec::new(),
             patches: emptied(std::mem::take(&mut memory.patches[i])),
             meshes: std::mem::take(&mut memory.meshes[i]),
@@ -307,25 +271,7 @@ vectorized! {
         if !view.is_reflection {
             lap(&mut band.timing.terrain);
         }
-        // Save the player window only under decorations and player blocks.
-        // The appended meshes are placed blocks and the live preview.
-        let first_block = view.visible_meshes.len().saturating_sub(scene.placed.len());
-        let mut cutaways = view.cutaways.iter().copied().peekable();
-        let mut under = Vec::new();
-        for (index, mesh) in view.meshes[..view.visible_meshes.len()].iter().enumerate() {
-            let block = !view.is_reflection && index >= first_block;
-            if block || cutaways.next_if_eq(&index).is_some() {
-                let [cx, cy] = view.camera.view_ofs.map(|v| v as i32);
-                for y in rows.start.max(cy - 5)..rows.end.min(cy + 26) {
-                    for x in (cx - 11).max(0)..(cx + 12).min(buf_w) {
-                        let open = if block { body_opening } else { aperture };
-                        if open(x - cx, y - cy) {
-                            let i = ((y - rows.start) * buf_w + x) as usize;
-                            under.push((i, band.samples[i]));
-                        }
-                    }
-                }
-            }
+        for mesh in &view.meshes[..view.visible_meshes.len()] {
             mesh.draw_rows(
                 band.samples,
                 buf_w,
@@ -334,11 +280,6 @@ vectorized! {
                 view.is_reflection,
                 strips,
             );
-            for (i, behind) in under.drain(..) {
-                if band.samples[i].height > view.camera.pos[2] {
-                    band.samples[i] = behind;
-                }
-            }
         }
         if view.is_reflection {
             lap(&mut band.timing.reflection);

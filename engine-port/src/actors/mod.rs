@@ -195,7 +195,6 @@ pub fn show_actors(
             anim,
             frame: frame as usize,
             is_character: true,
-            is_block: false,
             local_body: is_local && ticks_since_death.is_none(),
             npc: !actor.is_player,
             dissolve,

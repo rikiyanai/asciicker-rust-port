@@ -28,11 +28,13 @@ fn draw_button(
     situation: Res<Situation>,
     intent: Res<Intent>,
 ) {
-    if situation.rides {
+    if situation.rides || (!situation.has_skis && situation.ski_pickup.is_none()) {
         return;
     }
     // It says what it does.
-    let (text, color) = if intent.ski {
+    let (text, color) = if !situation.has_skis {
+        ("TAKE SKIS", DK_CYAN)
+    } else if intent.ski {
         ("WALK", DK_GREY)
     } else {
         ("SKI", DK_CYAN)

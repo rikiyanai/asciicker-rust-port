@@ -532,7 +532,12 @@ pub fn render_pipeline_system(
             effects::draw_bolt(&mut canvas, ground, bolt);
         }
         let before_sprites = (!raptures.is_empty()).then(|| canvas.cells.to_vec());
-        blit_group(&mut visible[..standing], &mut canvas, water_level, |_, _, _| {});
+        blit_group(
+            &mut visible[..standing],
+            &mut canvas,
+            water_level,
+            |_, _, _| {},
+        );
         let mut drawn = Vec::new();
         if let (Some(layers), Some(glide)) = (&mut layers, &glide) {
             layers.shift = Some(glide.shift);
@@ -552,7 +557,12 @@ pub fn render_pipeline_system(
                 }
             }
         };
-        blit_group(&mut visible[standing..], &mut canvas, water_level, &mut mark);
+        blit_group(
+            &mut visible[standing..],
+            &mut canvas,
+            water_level,
+            &mut mark,
+        );
         let from = canvas.drawn.len();
         if let Some(before_sprites) = before_sprites {
             for rapture in raptures {
@@ -719,10 +729,18 @@ fn blit_group(
     water: f32,
     mut mark: impl FnMut(&Canvas, usize, Option<[f32; 2]>),
 ) {
-    if let Some(local) = group.iter().position(|v| v.local) {
-        if let Some(first) = group[..local].iter().position(|v| v.npc) {
-            group[first..=local].rotate_right(1);
-        }
+    if group.iter().any(|v| v.local) {
+        // Resolve foreground props first so an obscured actor is shaded even
+        // when the canopy sprite was nearer in the original distance order.
+        group.sort_by_key(|v| {
+            if v.npc {
+                2
+            } else if v.local {
+                1
+            } else {
+                0
+            }
+        });
     }
     let mut ink: Vec<(usize, AnsiCell)> = Vec::new();
     for sprite in group {

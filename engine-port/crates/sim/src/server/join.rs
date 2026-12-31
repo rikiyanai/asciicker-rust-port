@@ -58,6 +58,10 @@ impl Server {
         player.refresh_presentation(self.tick);
         self.players[usize::from(slot)] = Some(Box::new(player));
         self.add_companion(slot, pos, yaw);
+        if self.snow_run {
+            self.spawn_skis(pos, yaw);
+            self.spawn_skier(pos, yaw);
+        }
 
         self.welcome(slot);
         self.introduce(slot);

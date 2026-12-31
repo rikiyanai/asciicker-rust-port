@@ -248,7 +248,7 @@ mod tests {
         };
         let (walk, stop) = way_after(walking);
         let (push, glide) = way_after(skiing);
-        assert!((push - walk).abs() < 1.0, "{push} {walk}");
+        assert!(push > walk * 1.6, "{push} {walk}");
         assert!(stop < 3.0 && glide > 5.0 * stop, "{glide} {stop}");
     }
 
@@ -277,7 +277,7 @@ mod tests {
         skier.state.facing = 180.0;
         ski(&mut skier, 100, 1.0, &world);
         assert!(
-            (2.5..6.0).contains(&skier.state.vel[1]),
+            (9.0..12.0).contains(&skier.state.vel[1]),
             "{:?}",
             skier.state
         );

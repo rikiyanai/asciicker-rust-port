@@ -106,6 +106,7 @@ pub struct Server {
     pub protection: u32,
     /// Give solo players room when walking onto their companion.
     pub companion_spacing: bool,
+    pub snow_run: bool,
 }
 
 impl Server {
@@ -140,6 +141,7 @@ impl Server {
             break_blocks: false,
             protection: 0,
             companion_spacing: false,
+            snow_run: false,
         };
         server.create_npcs();
         server.create_items();
@@ -288,10 +290,16 @@ impl Server {
             water: WATER,
             time_us: tick_end - u64::from(STEPS_PER_TICK - 1 - step) * STEP_US,
         };
-        for player in self.players.iter_mut().flatten() {
+        for (slot, player) in self.players.iter_mut().enumerate() {
+            let Some(player) = player else { continue };
             if player.phase == Phase::Alive {
                 let body = &mut player.body;
-                player.intent.ski &= self.config.skins.can_ski(&body.look);
+                player.intent.ski &= self.config.skins.can_ski(&body.look)
+                    && (!self.snow_run
+                        || self.items.iter().any(|i| {
+                            i.kind.id == crate::catalog::item_id::SKIS
+                                && i.owner == Some(slot as u16)
+                        }));
                 let (input, mount) = (&player.intent, body.mount);
                 match creatures::mounted(body.look.mount) {
                     Some(creature) => {
@@ -317,8 +325,19 @@ impl Server {
                 npc.roam_step(is_anybody_there, &world);
             } else if is_anybody_there {
                 let body = &mut npc.body;
-                body.actor
-                    .step_npc(npc.force, npc.facing, false, body.mount, &world);
+                if npc.skier {
+                    let input = movement::MoveInput {
+                        force: [npc.force[0], npc.force[1], 0.0],
+                        yaw: 0.0,
+                        ski: true,
+                        ..Default::default()
+                    };
+                    body.actor.step_player(&input, body.mount, &world);
+                    body.on_skis = body.actor.is_on_skis(&input, body.mount);
+                } else {
+                    body.actor
+                        .step_npc(npc.force, npc.facing, false, body.mount, &world);
+                }
             } else {
                 npc.force = [0.0; 2];
             }

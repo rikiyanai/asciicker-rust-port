@@ -10,16 +10,16 @@ use super::{HEIGHT_SCALE, MoveInput, MoveState, STEP_FRAMES, XY_SPEED};
 /// All speeds are those of characters and all times are 60 Hz frames.
 const GRAVITY: f32 = 1.0;
 /// Pushing gets weaker with speed and does nothing from this on.
-const PUSH_SPEED: f32 = 10.5;
-const PUSH: f32 = 1.0;
-const BRAKE: f32 = 0.6;
-const MAX_SPEED: f32 = 20.0;
+const PUSH_SPEED: f32 = 16.5;
+const PUSH: f32 = 1.25;
+const BRAKE: f32 = 0.95;
+const MAX_SPEED: f32 = 27.0;
 /// What the snow leaves of the speed along the skis and to their side.
-const GLIDE: f32 = 0.985;
-const GRIP: f32 = 0.75;
+const GLIDE: f32 = 0.995;
+const GRIP: f32 = 0.84;
 /// The share of the speed lost to the side that a turn keeps.
 const CARVE: f32 = 0.5;
-const FRICTION: f32 = 0.03;
+const FRICTION: f32 = 0.012;
 /// Skis at rest stay there if the slope pulls no harder.
 const HOLD: f32 = 0.08;
 const STILL: f32 = 0.5;
@@ -234,12 +234,12 @@ mod tests {
     #[test]
     fn pushing_starts_and_letting_go_glides_on() {
         let pushed = after(still(), 60, SOUTH, FLAT);
-        assert!((8.3..=9.3).contains(&speed(pushed)), "{pushed:?}");
+        assert!((14.5..=16.5).contains(&speed(pushed)), "{pushed:?}");
         assert!(pushed.vel[1] < 0.0 && pushed.vel[0].abs() < 0.01);
         let later = after(pushed, 30, NONE, FLAT);
         assert!(!later.is_pushing);
-        assert!(speed(later) > 0.5 * speed(pushed), "momentum: {later:?}");
-        let end = after(pushed, 400, NONE, FLAT);
+        assert!(speed(later) > 0.8 * speed(pushed), "momentum: {later:?}");
+        let end = after(pushed, 600, NONE, FLAT);
         assert_eq!(end.vel, [0.0; 2], "and it ends");
     }
 
@@ -269,7 +269,7 @@ mod tests {
         assert!(speed(after(up, 20, NONE, hill)) < speed(after(up, 20, NONE, FLAT)));
         // Pushing gets up there, slowly.
         let climbing = after(up, 200, NORTH, hill);
-        assert!((4.0..7.0).contains(&climbing.vel[1]), "{climbing:?}");
+        assert!((9.0..12.0).contains(&climbing.vel[1]), "{climbing:?}");
         // Hardly any slope holds.
         assert_eq!(after(still(), 100, NONE, [0.0, 0.05]).vel, [0.0; 2]);
         // So do skis across the slope.

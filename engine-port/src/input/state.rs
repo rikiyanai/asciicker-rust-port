@@ -109,6 +109,8 @@ pub struct Situation {
     /// How many of them the pickup strip shows.
     pub strip_len: usize,
     /// Sits on something, where skis are of no use.
+    pub has_skis: bool,
+    pub ski_pickup: Option<u16>,
     pub rides: bool,
     /// Sits on a bee that is not flying, which walks at half speed.
     pub grounded_bee: bool,

@@ -54,8 +54,6 @@ pub struct SpriteRenderEntry {
     /// Local, non-dissolving actor whose visible ink survives NPC crossings.
     pub local_body: bool,
     pub npc: bool,
-    /// A loose building block, classified by the item catalog.
-    pub is_block: bool,
     /// How far the body has dissolved in the beam of a saucer.
     pub dissolve: u8,
     /// Health and its maximum, to show in a bar.
@@ -167,7 +165,7 @@ impl Canvas<'_> {
 
 /// A sprite, or its reflection, projected to the screen.
 pub struct ProjectedSprite<'a> {
-    opening: Option<([i32; 2], f32, bool)>,
+    local_body: bool,
     atlas: &'a SpriteAtlas,
     anim: usize,
     frame: usize,
@@ -211,9 +209,7 @@ impl<'a> ProjectedSprite<'a> {
         Some(Self {
             atlas,
             anim,
-            opening: (mirror.is_none() && !entry.is_character
-                && (entry.is_block || super::scene_pass::scenery(&entry.sprite_name)))
-                .then(|| (camera.view_ofs.map(|v| v as i32), camera.pos[2], entry.is_block)),
+            local_body: entry.local_body && mirror.is_none(),
             frame: entry.frame % atlas.anims[anim],
             angle: angle_index(entry.yaw - camera.yaw, atlas.angles),
             cell: place.sample.map(|v| (v - 1) >> 1),
@@ -261,18 +257,6 @@ impl<'a> ProjectedSprite<'a> {
                 }) {
                     continue;
                 }
-                if let Some(([cx, cy], ground, block)) = self.opening {
-                    let dx = 2 * x + 2 - cx;
-                    let dy = 2 * y + 2 - cy;
-                    let hidden = if block {
-                        super::scene_pass::body_opening(dx, dy)
-                    } else {
-                        height > ground && super::scene_pass::aperture(dx, dy)
-                    };
-                    if hidden {
-                        continue;
-                    }
-                }
                 let quadrants = canvas.quadrants([x, y]);
                 let cell = canvas.index([x, y]);
                 if blit_cell(
@@ -283,10 +267,34 @@ impl<'a> ProjectedSprite<'a> {
                     height,
                 ) {
                     canvas.drawn.push(cell);
+                } else if self.local_body && !is_invisible(&src) && src.fg != SPRITE_SWOOSH_INDEX {
+                    // A hidden XP cell shades the foreground, without opening
+                    // the geometry or changing a single depth sample.
+                    let dst = &mut canvas.cells[cell];
+                    let shade = silhouette(dst.bk);
+                    dst.fg = shade;
+                    dst.bk = shade;
+                    dst.gl = FULL_BLOCK;
+                    canvas.drawn.push(cell);
                 }
             }
         }
     }
+}
+
+fn silhouette(color: u8) -> u8 {
+    if !(16..232).contains(&color) {
+        return 17;
+    }
+    let c = color - 16;
+    let shade = 16 + (c / 36 / 2) * 36 + (c / 6 % 6 / 2) * 6 + c % 6 / 2;
+    if shade == color { 60 } else { shade }
+}
+
+#[test]
+fn silhouette_tints_foliage_and_contrasts_black() {
+    assert_eq!(silhouette(46), 28);
+    assert_ne!(silhouette(16), 16);
 }
 
 /// Where a sprite is on the screen.

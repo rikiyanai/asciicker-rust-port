@@ -96,6 +96,7 @@ pub struct Game(Option<Running>);
 struct Running {
     /// `None` if the server runs elsewhere.
     server: Option<SyncCell<Server>>,
+    requires_skis: bool,
     client: ClientSession,
     /// What the client itself has to know of the land.
     surroundings: Arc<MapSurroundings>,
@@ -184,6 +185,7 @@ fn start(mut game: ResMut<Game>, wishes: Wishes, map: Map, mut exit: Exit) {
         Ok((server, client)) => {
             game.0 = Some(Running {
                 may_lift: server.is_some() && wishes.options.fly,
+                requires_skis: server.as_ref().is_some_and(|s| s.snow_run),
                 server: server.map(SyncCell::new),
                 client,
                 surroundings,
@@ -223,6 +225,7 @@ impl Wishes<'_> {
                 let mut solo = serve(1, Box::new(transport));
                 if let Some(server) = &mut solo {
                     server.companion_spacing = true;
+                    server.snow_run = true;
                 }
                 Ok((solo, client))
             }

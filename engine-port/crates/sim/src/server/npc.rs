@@ -45,6 +45,7 @@ const ROOM: f32 = 20.0;
 const GEAR_CHANCES: i32 = 11;
 
 pub struct Npc {
+    pub(super) skier: bool,
     pub is_active: bool,
     /// Whom a companion belongs to. Others have nobody.
     pub owner: Option<u16>,
@@ -83,6 +84,7 @@ impl Npc {
             force: [0.0; 2],
             facing: 0.0,
             is_following: false,
+            skier: false,
             crowded_ticks: 0,
             spawn,
             respawn_ticks,
@@ -301,6 +303,26 @@ impl Server {
         };
         let [x, y] = [owner[0] + dx, owner[1] + dy];
         [x, y, self.ground(x, y, owner[2])]
+    }
+
+    pub(super) fn spawn_skier(&mut self, owner: [f32; 3], yaw: f32) {
+        if self.npcs.len() >= MAX_NPCS || self.npcs.iter().any(|n| n.skier) {
+            return;
+        }
+        let Some(skin) = self.config.skins.profile(profile_id::COOKER) else {
+            return;
+        };
+        let (s, c) = yaw.to_radians().sin_cos();
+        let x = owner[0] - 20.0 * c - 16.0 * s;
+        let y = owner[1] - 20.0 * s + 16.0 * c;
+        let pos = [x, y, self.ground(x, y, owner[2])];
+        let mut npc = Npc::new(pos, pos, None, 15 * TICKS_PER_SECOND);
+        npc.skier = true;
+        npc.body
+            .dress(skin, LookOrigin::Scene(Some("cooker_player")));
+        npc.body.on_skis = true;
+        npc.body.refresh_presentation(self.tick, false);
+        self.npcs.push(npc);
     }
 
     /// Gives a new player the companion.
@@ -569,9 +591,16 @@ impl Server {
         let lateral = dx * cos + dy * sin;
         // Give crossings time to clear naturally. A companion pinned against
         // scenery uses the lost companion recovery on the opposite flank.
-        let crowded = self.companion_spacing && is_alive && !is_in_rapture
-            && distance <= FOLLOW_START && lateral.abs() < 4.5;
-        let ticks = if crowded { self.npcs[index].crowded_ticks + 1 } else { 0 };
+        let crowded = self.companion_spacing
+            && is_alive
+            && !is_in_rapture
+            && distance <= FOLLOW_START
+            && lateral.abs() < 4.5;
+        let ticks = if crowded {
+            self.npcs[index].crowded_ticks + 1
+        } else {
+            0
+        };
         let npc = &mut self.npcs[index];
         npc.crowded_ticks = ticks;
         if is_in_rapture {
@@ -592,7 +621,11 @@ impl Server {
             return;
         }
         if distance > FOLLOW_LOST || ticks >= 18 {
-            let side = if crowded && lateral <= 0.0 { yaw + 180.0 } else { yaw };
+            let side = if crowded && lateral <= 0.0 {
+                yaw + 180.0
+            } else {
+                yaw
+            };
             let beside = self.beside_owner(goal, side);
             let npc = &mut self.npcs[index];
             npc.crowded_ticks = 0;
@@ -659,6 +692,13 @@ impl Server {
                 distance = d;
                 nearest = Some((slot as u16, goal));
             }
+        }
+        if npc.skier && distance >= SIGHT {
+            let (s, c) = (tick as f32 * 0.024).sin_cos();
+            let dx = npc.spawn[0] + 12.0 * c - pos[0];
+            let dy = npc.spawn[1] + 12.0 * s - pos[1];
+            npc.walk_towards([dx, dy], dx.hypot(dy).max(1.0), &self.blocks);
+            return;
         }
         let Some((target, goal)) = nearest else {
             npc.stand();

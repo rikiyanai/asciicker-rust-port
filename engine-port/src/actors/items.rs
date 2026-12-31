@@ -96,7 +96,6 @@ pub fn show_items(
         let seed = if is_block { item.definition } else { item.id };
         queue.push(SpriteRenderEntry {
             sprite_name: look.sprite.to_string(),
-            is_block,
             pos: item.pos,
             yaw: (u32::from(seed) * 37 % 360) as f32,
             frame: (step + usize::from(item.id & 7)) % atlas.anims[0],

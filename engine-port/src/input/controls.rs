@@ -376,6 +376,12 @@ impl Input<'_> {
     }
 
     fn toggle_skis(&mut self) {
+        if let Some(pair) = self.situation.ski_pickup
+            && !self.situation.has_skis
+        {
+            self.actions.push(Action::PickUp(pair));
+            return;
+        }
         if !self.situation.rides {
             self.intent.ski = !self.intent.ski;
             self.switched(Switch::Ski, self.intent.ski);

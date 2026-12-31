@@ -169,13 +169,13 @@ fn skins_are_found_by_name_and_step_in_a_circle() {
         assert_eq!(skins.requested(name).profile, 200, "{name:?}");
     }
     let mut seen = vec![200];
-    while seen.len() < 5 {
+    while seen.len() < 6 {
         seen.push(skins.after(*seen.last().unwrap()).profile);
     }
-    assert_eq!(seen, [200, 201, 203, 204, 205]);
+    assert_eq!(seen, [200, 201, 203, 204, 205, 206]);
     let choices = skins.choices().map(|(_, skin)| skin.profile);
     assert_eq!(choices.collect::<Vec<_>>(), seen);
-    for last in [202, 205] {
+    for last in [202, 206] {
         assert_eq!(skins.after(last).profile, 200);
     }
 }

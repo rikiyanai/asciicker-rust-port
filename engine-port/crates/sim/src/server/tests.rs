@@ -268,6 +268,57 @@ fn every_skin_wears_gear_rides_and_fights() {
 }
 
 #[test]
+fn snow_pickup_gates_speed_and_ski_patrol_attacks() {
+    let (mut server, connector) = start(config(), map());
+    server.snow_run = true;
+    let mut client = Client::join(&connector, "skier", "adventurer");
+    server.tick();
+    let id = server
+        .items
+        .iter()
+        .find(|i| i.kind.id == catalog::item_id::SKIS)
+        .unwrap()
+        .id;
+    let robot = server.npcs.iter().position(|n| n.skier).unwrap();
+    let start = server.npcs[robot].body.pos();
+    let hp = server.players[0].as_ref().unwrap().body.hp;
+    for seq in 1..=5 {
+        if seq == 3 {
+            client.act(item_action::PICKUP, id);
+        }
+        client.send(ClientMessage::Move(MoveInput::new(
+            [0.0; 3],
+            0.0,
+            move_flags::SKI,
+            seq,
+        )));
+        server.tick();
+        if seq == 2 || seq == 5 {
+            assert_eq!(server.players[0].as_ref().unwrap().body.on_skis, seq == 5);
+        }
+    }
+    assert_eq!(
+        server.items.iter().find(|i| i.id == id).unwrap().owner,
+        Some(0)
+    );
+    for _ in 0..120 {
+        server.tick();
+        if server.players[0].as_ref().unwrap().body.hp < hp {
+            break;
+        }
+    }
+    let patrol = &server.npcs[robot].body;
+    assert_ne!(patrol.pos(), start);
+    assert!(patrol.on_skis);
+    assert!(
+        server.players[0].as_ref().unwrap().body.hp < hp,
+        "patrol {:?} player {:?}",
+        patrol.pos(),
+        server.players[0].as_ref().unwrap().body.pos()
+    );
+}
+
+#[test]
 fn everybody_who_can_be_chosen_skis_fights_on_skis_and_steps_off() {
     for (name, _) in Skins::built_in().choices() {
         let (mut server, connector) = start(config(), map());
@@ -933,7 +984,13 @@ fn solo_companion_starts_clear_before_the_first_tick() {
         let (sin, cos) = yaw.to_radians().sin_cos();
         server.companion_spacing = true;
         server.add_companion(0, [0.0; 3], yaw);
-        let [x, y, _] = server.npcs.iter().find(|n| n.owner == Some(0)).unwrap().body.pos();
+        let [x, y, _] = server
+            .npcs
+            .iter()
+            .find(|n| n.owner == Some(0))
+            .unwrap()
+            .body
+            .pos();
         assert!((x * cos + y * sin - 7.0).abs() < 0.001);
     }
 }
@@ -948,8 +1005,10 @@ fn solo_companion_steps_to_the_side_even_at_the_follow_radius() {
             server.player_mut(0).unwrap().intent.yaw = yaw;
             let (end, _) = walk_of_npc(&mut server, [0.0; 2]);
             let lateral = end[0] * cos + end[1] * sin;
-            assert!(lateral.abs() >= 5.95 && end[0].hypot(end[1]) < 9.0,
-                "yaw {yaw}, depth {depth}, end {end:?}, lateral {lateral}");
+            assert!(
+                lateral.abs() >= 5.95 && end[0].hypot(end[1]) < 9.0,
+                "yaw {yaw}, depth {depth}, end {end:?}, lateral {lateral}"
+            );
         }
     }
 }
