@@ -26,6 +26,21 @@ pub const SAUCER: &str = "ufo";
 /// Rows between the anchor of a sprite and its health bar.
 const BAR_ROW: i32 = 10;
 
+// Keep the complete bar off the nameplate and body, including its end caps.
+pub(super) fn bar_covers_focus(at: [i32; 2], focus: [i32; 2]) -> bool {
+    let dx = (at[0] - focus[0]).abs();
+    let row = at[1] + BAR_ROW - focus[1];
+    ((-5..=0).contains(&row) && dx <= 14) || ((1..=9).contains(&row) && dx <= 6)
+}
+
+#[test]
+fn bar_respects_name_and_body() {
+    assert!(bar_covers_focus([32, 19], [20, 30]));
+    assert!(bar_covers_focus([21, 25], [20, 30]));
+    assert!(!bar_covers_focus([20, 30], [20, 30]));
+    assert!(!bar_covers_focus([36, 19], [20, 30]));
+}
+
 /// Effects to draw this frame. Positions are world units with raw heights.
 #[derive(Resource, Default)]
 pub struct Effects {

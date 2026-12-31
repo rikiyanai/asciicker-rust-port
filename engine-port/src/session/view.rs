@@ -366,7 +366,14 @@ pub(super) fn mark_preview(
     };
     if let Some(([x, y], moved)) = camera.place(pos) {
         let width = text.len() as i32;
-        let (left, y) = (x - width / 2, strip.row_beside(x, y, width));
+        let left = x - width / 2;
+        let mut y = strip.row_beside(x, y, width);
+        if let Some(([px, py], _)) = camera.place(vitals.pos) {
+            if left <= px + 12 && left + width > px - 12 && (-5..=10).contains(&(y - py)) {
+                let above = strip.row_beside(x, py + 12, width);
+                y = if above + 2 <= cells.height() { above } else { py - 7 };
+            }
+        }
         cells.moved(moved, |cells| {
             cells.label(left, y, text, color::YELLOW, color::BLACK);
         });

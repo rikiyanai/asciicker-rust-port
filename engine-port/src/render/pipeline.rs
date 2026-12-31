@@ -570,6 +570,10 @@ pub fn render_pipeline_system(
         for sprite in &visible {
             if let Some(projected) = &sprite.sprite {
                 let from = canvas.drawn.len();
+                let focus = ground.view_ofs.map(|v| (v as i32 - 1) >> 1);
+                if effects::bar_covers_focus(projected.cell, focus) {
+                    continue;
+                }
                 effects::draw_health_bar(&mut canvas, projected);
                 mark(&canvas, from, sprite.moved);
             }

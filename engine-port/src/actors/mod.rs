@@ -194,6 +194,7 @@ pub fn show_actors(
             anim,
             frame: frame as usize,
             is_character: true,
+            is_block: false,
             dissolve,
             health: has_bar.then_some([actor.hp, actor.max_hp]),
             creature,

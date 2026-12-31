@@ -318,6 +318,7 @@ fn add(world: &mut World, thing: &[String]) {
         anim: number(&thing[6]),
         frame: number(&thing[7]),
         is_character: kind != "item",
+        is_block: false,
         dissolve: 0,
         health,
         creature: None,

@@ -51,6 +51,8 @@ pub struct SpriteRenderEntry {
     pub frame: usize,
     /// Characters are drawn at any distance.
     pub is_character: bool,
+    /// A loose building block, classified by the item catalog.
+    pub is_block: bool,
     /// How far the body has dissolved in the beam of a saucer.
     pub dissolve: u8,
     /// Health and its maximum, to show in a bar.
@@ -162,7 +164,7 @@ impl Canvas<'_> {
 
 /// A sprite, or its reflection, projected to the screen.
 pub struct ProjectedSprite<'a> {
-    opening: Option<([i32; 2], f32)>,
+    opening: Option<([i32; 2], f32, bool)>,
     atlas: &'a SpriteAtlas,
     anim: usize,
     frame: usize,
@@ -207,8 +209,8 @@ impl<'a> ProjectedSprite<'a> {
             atlas,
             anim,
             opening: (mirror.is_none() && !entry.is_character
-                && super::scene_pass::scenery(&entry.sprite_name))
-                .then(|| (camera.view_ofs.map(|v| v as i32), camera.pos[2])),
+                && (entry.is_block || super::scene_pass::scenery(&entry.sprite_name)))
+                .then(|| (camera.view_ofs.map(|v| v as i32), camera.pos[2], entry.is_block)),
             frame: entry.frame % atlas.anims[anim],
             angle: angle_index(entry.yaw - camera.yaw, atlas.angles),
             cell: place.sample.map(|v| (v - 1) >> 1),
@@ -256,11 +258,17 @@ impl<'a> ProjectedSprite<'a> {
                 }) {
                     continue;
                 }
-                if let Some(([cx, cy], ground)) = self.opening
-                    && height > ground
-                    && super::scene_pass::aperture(2 * x + 2 - cx, 2 * y + 2 - cy)
-                {
-                    continue;
+                if let Some(([cx, cy], ground, block)) = self.opening {
+                    let dx = 2 * x + 2 - cx;
+                    let dy = 2 * y + 2 - cy;
+                    let hidden = if block {
+                        super::scene_pass::body_opening(dx, dy)
+                    } else {
+                        height > ground && super::scene_pass::aperture(dx, dy)
+                    };
+                    if hidden {
+                        continue;
+                    }
                 }
                 let quadrants = canvas.quadrants([x, y]);
                 let cell = canvas.index([x, y]);

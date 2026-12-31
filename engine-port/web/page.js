@@ -4,6 +4,7 @@ import {
   addressWith, healthOf, isBrowserKey, originOf, playerName, serverHost, skinName,
 } from "./address.js";
 import { aboutServer, featuredMaps, findMap, memoryForMap, playButton, shortName, wantedBy } from "./maps.js";
+import { transition } from "./motion.js";
 import { keepMouse, pointerRatio } from "./mouse.js";
 import { startRain, stopRain } from "./rain.js";
 import { readGameFile } from "./download.js";
@@ -495,8 +496,10 @@ function recordMotion(t, x, y) {
   }
   const m = motion;
   const dt = t - m.t, d = Math.hypot(x-m.x, y-m.y);
+  const dx = x-m.x, dy = y-m.y;
   m.x=x; m.y=y; m.t=t;
-  if (dt <= 0 || document.hidden) return;
+  if (dt <= 0 || document.hidden) { m.trace = {}; return; }
+  transition(m.trace ??= {}, dx, dy, dt);
   m.gaps.push(dt);
   if (d > 0.001) m.steps.push(d);
   if (t-m.start < 1000) return;
@@ -505,7 +508,7 @@ function recordMotion(t, x, y) {
     const pick = q => values[Math.floor(q*values.length)].toFixed(2);
     m.last = "moving "+values.length+"  step p10/50/90\n"+pick(.1)+" / "+pick(.5)+" / "+pick(.9)+" units";
   }
-  m.label.textContent = Math.round(m.gaps.length*1000/(t-m.start))+" Hz  max "+Math.round(Math.max(...m.gaps))+" ms\n"+(m.last || "Move to measure");
+  m.label.textContent = Math.round(m.gaps.length*1000/(t-m.start))+" Hz  max "+Math.round(Math.max(...m.gaps))+" ms\n"+(m.last || "Move to measure") + (m.trace.report || "");
   m.start=t; m.gaps=[]; m.steps=[];
 }
 

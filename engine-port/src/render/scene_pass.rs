@@ -99,6 +99,19 @@ fn opening_covers_body_but_preserves_surroundings() {
     assert!(!aperture(12, 10) && !aperture(0, -6));
 }
 
+// Keep the block outline and its tap target while exposing the player.
+// Coordinates are in samples (two per cell), relative to the feet.
+pub(super) fn body_opening(x: i32, y: i32) -> bool {
+    (-2..=18).contains(&y) && x.abs() <= if y >= 13 { 4 } else { 6 }
+}
+
+#[test]
+fn block_window_exposes_feet_and_head_but_keeps_the_outline() {
+    assert!(body_opening(0, 0) && body_opening(-4, 16));
+    assert!(body_opening(6, 10) && !body_opening(7, 10));
+    assert!(!body_opening(0, -3) && !body_opening(0, 19));
+}
+
 /// Memory that the next frame uses again.
 #[derive(Default)]
 pub struct SceneMemory {
@@ -294,16 +307,19 @@ vectorized! {
         if !view.is_reflection {
             lap(&mut band.timing.terrain);
         }
-        // Save only the small aperture under foreground decorations. Walls,
-        // terrain and placed blocks keep their real depth, including inside it.
+        // Save the player window only under decorations and player blocks.
+        // The appended meshes are placed blocks and the live preview.
+        let first_block = view.visible_meshes.len().saturating_sub(scene.placed.len());
         let mut cutaways = view.cutaways.iter().copied().peekable();
         let mut under = Vec::new();
         for (index, mesh) in view.meshes[..view.visible_meshes.len()].iter().enumerate() {
-            if cutaways.next_if_eq(&index).is_some() {
+            let block = !view.is_reflection && index >= first_block;
+            if block || cutaways.next_if_eq(&index).is_some() {
                 let [cx, cy] = view.camera.view_ofs.map(|v| v as i32);
                 for y in rows.start.max(cy - 5)..rows.end.min(cy + 26) {
                     for x in (cx - 11).max(0)..(cx + 12).min(buf_w) {
-                        if aperture(x - cx, y - cy) {
+                        let open = if block { body_opening } else { aperture };
+                        if open(x - cx, y - cy) {
                             let i = ((y - rows.start) * buf_w + x) as usize;
                             under.push((i, band.samples[i]));
                         }
