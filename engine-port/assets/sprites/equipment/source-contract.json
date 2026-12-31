@@ -2,12 +2,12 @@
   "schema": "actor_visual_custom_source_contract/v1",
   "authority": false,
   "source_owner": "shared_equipment_source",
-  "entry_count": 46,
+  "entry_count": 48,
   "entries": [
     {
       "source_xp": "witch-broom.xp",
       "source_xp_id": "witch-broom",
-      "source_sha256": "d650ac968a28cded02e75e5dc77a2c013469296e85239d64a72aedb4b5926bd9",
+      "source_sha256": "a1686c2e92916a456ba3855eff42d5008cca4fad9452fae8c58752f701347ed3",
       "source_commit": "authored-source-in-candidate",
       "source_kind": "authored_equipment",
       "visual_layer_index": 2,
@@ -16864,6 +16864,42 @@
         "source:equipment/casting-arc-attack:L2:7:4:5:1"
       ],
       "review_unit_id": "equipment-broom-attack-rider-equipment_casting-arc-attack-source-review"
+    },
+    {
+      "source_xp": "cooker-broom-rider.xp",
+      "source_xp_id": "cooker-broom-rider",
+      "source_sha256": "4ea1e8b1929d2c6e3e44b0f45e521a3ed1b18e1f63a5f7b9cffb15cc20c1aebe",
+      "source_commit": "authored-source-in-candidate",
+      "source_kind": "authored_equipment",
+      "visual_layer_index": 2,
+      "render_operations": [
+        "native_cp437_layer_composition"
+      ],
+      "semantic_contributions": [
+        "cooker_source:arm and glove",
+        "cooker_source:base",
+        "cooker_source:caster",
+        "cooker_source:stove and antenna"
+      ],
+      "review_unit_id": "equipment-cooker-broom-rider-source-review"
+    },
+    {
+      "source_xp": "cooker-broom-attack-rider.xp",
+      "source_xp_id": "cooker-broom-attack-rider",
+      "source_sha256": "53d09c6196ec616616667544a8cfc9e30537491a63dd65d4ec5509740bd1ac07",
+      "source_commit": "authored-source-in-candidate",
+      "source_kind": "authored_equipment",
+      "visual_layer_index": 2,
+      "render_operations": [
+        "native_cp437_layer_composition"
+      ],
+      "semantic_contributions": [
+        "cooker_source:arm and glove",
+        "cooker_source:base",
+        "cooker_source:caster",
+        "cooker_source:stove and antenna"
+      ],
+      "review_unit_id": "equipment-cooker-broom-attack-rider-source-review"
     }
   ]
 }

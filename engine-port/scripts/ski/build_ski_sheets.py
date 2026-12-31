@@ -103,8 +103,10 @@ def cell_of(colours):
     return None
 
 
-def ski_cells(angle, state):
-    """Colours by column and half row, seen from the front of the frame down to its ground."""
+def ski_cells(angle, state, columns=(4, 6)):
+    """Colours by column and half row, seen from the front of the frame down to its ground.
+
+    `columns` are the middles of the skis where they lie side by side."""
     # Along the skis in columns and half rows; the second one is the other ski.
     ahead = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)][angle]
     slide = {"G": (0, 0), "A": (1, -1), "B": (-1, 1)}[state]
@@ -113,7 +115,7 @@ def ski_cells(angle, state):
     if dy == 0:
         skis = [((5, 15), FAR_SKI, 4), ((5, 17), SKI, 4)]
     else:
-        skis = [((4, 15), SKI, 2), ((6, 15), SKI, 2)]
+        skis = [((column, 15), SKI, 2) for column in columns]
     for ((x, y), colour, reach), moved in zip(skis, slide):
         for i in range(-reach, reach + 1):
             is_tip = i == reach
@@ -122,8 +124,10 @@ def ski_cells(angle, state):
     return cells
 
 
-def pole_cells(angle, state):
-    """Cells with a half that a pole fills: (column, row) to side and colour."""
+def pole_cells(angle, state, hands=None):
+    """Cells with a half that a pole fills: (column, row) to side and colour.
+
+    `hands` gives the column and side of both poles where they are not seen from the side."""
     if angle in (2, 6):
         back = [(3, 5, RIGHT), (3, 6, LEFT), (2, 7, RIGHT)]
         front = [(7, y, RIGHT) for y in (4, 5, 6, 7)]
@@ -134,6 +138,8 @@ def pole_cells(angle, state):
     else:
         left = {0: (3, LEFT), 4: (3, LEFT), 1: (3, LEFT), 3: (3, LEFT)}.get(angle, (3, RIGHT))
         right = {1: (7, LEFT), 3: (7, LEFT)}.get(angle, (7, RIGHT))
+        if hands:
+            left, right = hands
         rows = {"G": (4, 4), "A": (3, 4), "B": (4, 3)}[state]
         poles = [[(*(hand[0], y), hand[1]) for y in range(top, top + 4)]
                  for hand, top in zip((left, right), rows)]
@@ -147,8 +153,8 @@ def animations(layers):
     return tuple(int(digit) for digit in itertools.takewhile(lambda d: d in "123456789", digits))
 
 
-def gear(anims):
-    """Layer 2 has the skis, layer 3 the poles."""
+def gear(anims, skis_at=ski_cells, poles_at=pole_cells):
+    """Layer 2 has the skis, layer 3 the poles. Figures of another shape hold them elsewhere."""
     states, frames = STATES[anims], sum(anims)
     shape = (WIDTH * frames * 2, HEIGHT * ANGLES)
     empty = np.array((32, BLACK, MAGENTA), CELL)
@@ -163,8 +169,8 @@ def gear(anims):
         is_reflection = column >= frames
         for angle in range(ANGLES):
             state = states[column % frames]
-            skis = ski_cells(angle, state)
-            poles = pole_cells(angle, state)
+            skis = skis_at(angle, state)
+            poles = poles_at(angle, state)
             for x in range(WIDTH):
                 for y in range(HEIGHT):
                     upper, lower = (skis.get((x, 2 * y + half)) for half in (0, 1))

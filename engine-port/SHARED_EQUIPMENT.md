@@ -1,10 +1,15 @@
 # Shared equipment and source verification
 
 Hat 440, wand 441 and broom item 442 (mount 972) are wearable by Adventurer,
-Wallace, Grandma, Dracula and Witch. The hat replaces the head slot, the wand
+Wallace, Grandma, Dracula, Witch and Cooker. The hat replaces the head slot, the wand
 replaces the weapon slot, and the broom uses the existing flying-mount physics.
 Ordinary armor and shields remain composable. The Moon and the other demo maps
 lay the same pickups at the same coordinates in both ports.
+
+Cooker's complete stove, antenna, gloves and locked casters come from its own
+figure generator in scripts/figures. Its broom poses never use a humanoid body.
+Normal figure XP stays unchanged; the new rider sources and equipment contacts
+are authored content. A wand attack on skis retains the native ski/pole layers.
 
 The authority is the C++ server's actual catalog/runtime enumeration, not the
 list of authored profiles. `check_published_looks` resolves that independently

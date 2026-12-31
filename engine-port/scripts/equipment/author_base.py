@@ -116,7 +116,10 @@ for a in range(8):
                     q.append(max(hit,key=lambda h:h[1]=='stick') if len(hit)>=2 else None)
             on=[i for i,v in enumerate(q) if v]
             if not on: continue
-            names=[v[1] for v in q if v]; o=max(set(names),key=names.count); u=sum(v[2] for v in q if v)/len(on)
+            names=[v[1] for v in q if v]
+            # Ties must not depend on Python's randomized set iteration.
+            o=max(set(names),key=lambda n:(names.count(n),{'straw':0,'stick':1,'binding':2}[n]))
+            u=sum(v[2] for v in q if v)/len(on)
             if len(on)==4 or(len(on)==3 and o=='straw'): g,fg,bg=(('▒',STRAW,STRAW2) if o=='straw' else (FULL,COL[o],COL[o]))
             else:
                 T=[(UP,{0,1}),(LOW,{2,3}),(LEFT,{0,2}),(RIGHT,{1,3})]; g=max(T,key=lambda t:len(t[1]&set(on))-.1*len(t[1]-set(on)))[0]

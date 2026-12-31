@@ -1,7 +1,7 @@
 //! Exercise the production source-layer viewer over every cell projection.
 //! The resulting screens document the viewed content and do not confer frozen status.
 use asciicker_viewer::{
-    cli::{CONTRACT_DATA, ContractArgs},
+    cli::CONTRACT_DATA,
     contract::Contract,
     contract_view::{Options, Viewer},
     data_file, root,

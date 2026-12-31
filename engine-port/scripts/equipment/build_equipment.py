@@ -80,18 +80,19 @@ for family in gear['families'].values():
 gear['poses']=[p for p in gear['poses'] if p['weapon']!='witch_wand' and p['mount']!='broom_mountable']
 original_families=copy.deepcopy(gear['families'])
 models={}
-for name in ('adventurer','wallace','grandma','dracula','witch'):
+for name in ('adventurer','wallace','grandma','dracula','witch','cooker'):
     path=SPR/f'skins/{name}/profile.json'
     profile=json.loads(path.read_text())
     profile['bodies']={k:v for k,v in profile['bodies'].items() if not k.startswith('broom-')}
     if 'adjust' in profile.get('gear',{}):
-        profile['gear']['adjust']=[a for a in profile['gear']['adjust'] if a['item'] not in ('witch_hat','witch_wand')]
+        profile['gear']['adjust']=[a for a in profile['gear']['adjust'] if a['item'] not in ('witch_hat','witch_wand') and not set(a['families']) <= {'broom-rider','broom-attack-rider'}]
     models[name]=(path,profile)
 
 # A broom needs its own seated silhouette. Upper body cells retain their XP
 # identity. The authored hips, bent legs and boot contacts replace the holes
 # in animal riders instead of borrowing an animal-dependent silhouette.
 for name,(path,profile) in models.items():
+    if name=='cooker':continue  # its source-owned stove/casters are drawn below
     for attack in (False,True):
         family='broom-attack-rider' if attack else 'broom-rider'
         source=f'skins/{name}/attack' if attack else profile['bodies']['stand']
@@ -206,6 +207,33 @@ new.extend([
 gear['poses']=new+gear['poses']
 gearpath.write_text(json.dumps(gear,indent=2)+'\n')
 
+# Cooker is not a humanoid recolour. Reuse its real figure authoring functions
+# for the complete stove, antenna, hatches, gloves and locked casters. Nothing
+# is hidden behind an animal or replaced with the other riders' legs.
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'figures'))
+from cooker import Cooker
+from common import Gear
+cooker=Cooker()
+contacts=Gear(SPR).sword('attack',cooker.hand)[1]
+path,profile=models['cooker']
+for attack in (False,True):
+    family='broom-attack-rider' if attack else 'broom-rider'
+    sh=Sheet('cooker-'+family,15,14,[8] if attack else [1,8])
+    for a in range(8):
+        for f in range(sh.n):
+            cells=cooker.strike(a,f,contacts,is_locked=True) if attack else cooker.ride(a,True)
+            for (x,y),(g,fg,bg) in cells.items():
+                sh.put(a,f,y+3,x+7,g,fg,bg,'cooker_source:'+cooker.parts[cells.owners[x,y]])
+    save(sh,'equipment/witch-broom',role='body')
+    profile['bodies'][family]='equipment/'+sh.name
+# Preserve the figure author's measured gear contacts in the new pose family.
+adjust=profile['gear']['adjust']
+for rule in list(adjust):
+    families=[]
+    if 'stand' in rule['families']:families.append('broom-rider')
+    if 'attack' in rule['families']:families.append('broom-attack-rider')
+    if families:adjust.append(dict(rule,families=families))
+
 for name,(path,profile) in models.items():
     adjust=profile['gear']['adjust'] if 'adjust' in profile['gear'] else []
     # Original helmet masks are anatomy facts, so the independent hat inherits
@@ -253,4 +281,4 @@ for stem in ('item-witch-hat','item-witch-wand'):
 version,rear=xp.read(OUT/'witch-broom.xp')
 _,front=xp.read(OUT/'witch-broom-front.xp')
 xp.write(SPR/'witch-broom.xp',version,[*rear,front[2]])
-print('AUTHORED',len(owned),'equipment sources and five independent rider profiles')
+print('AUTHORED',len(owned),'equipment sources and',len(models),'independent rider profiles')
