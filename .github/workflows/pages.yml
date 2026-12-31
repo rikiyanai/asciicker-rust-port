@@ -22,6 +22,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check out the paired C++ runtime owner
+        uses: actions/checkout@v4
+        with:
+          repository: rikiyanai/AsciickerY92-CP437-runtime
+          ref: d7ec72557736b886646b323545c9c8a13157e5f0
+          path: cp437-peer
+
       - name: Test the page
         run: node --test web/*.test.mjs
 
@@ -42,6 +49,12 @@ jobs:
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y g++ pkg-config libx11-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+
+      - name: Require every key from the actual paired server before publishing
+        run: |
+          python3 ../cp437-peer/scripts/dump_actor_visual_reachability.py --check
+          python3 scripts/cp437_reference/record_catalog.py ../cp437-peer --check
+          cargo run -p asciicker-sim --example check_published_looks -- ../cp437-peer/assets/actor_visual_profiles/current/server_reachable_keys.json
 
       - name: Install wasm-bindgen and wasm-opt
         run: |
