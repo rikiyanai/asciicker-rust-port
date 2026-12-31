@@ -551,6 +551,7 @@ impl Server {
         let Some(owner) = self.player(owner) else {
             return;
         };
+        let yaw = owner.intent.yaw;
         let goal = owner.body.pos();
         let (is_in_rapture, is_alive) = (owner.is_in_rapture(), owner.phase == Phase::Alive);
         let beside = self.beside_owner(goal);
@@ -581,17 +582,19 @@ impl Server {
             npc.stand();
             return;
         }
-        // Entering the follow dead zone used to leave the companion standing
-        // on top of its owner. Move apart under normal collision rules.
-        if self.companion_spacing && distance < 6.0 {
-            npc.is_following = false;
-            let away = if distance < 0.01 {
-                [-1.0, 0.0]
-            } else {
-                [-dx / distance, -dy / distance]
-            };
-            npc.walk(away.map(|v| v * 0.25));
-            return;
+        // Radial separation alone still lets the companion stand directly
+        // in front of the player. Step toward the nearer flank in solo play.
+        if self.companion_spacing && distance <= FOLLOW_START {
+            let (sin, cos) = yaw.to_radians().sin_cos();
+            let lateral = dx * cos + dy * sin;
+            if lateral.abs() < 6.0 {
+                npc.is_following = false;
+                let flank = if lateral > 0.0 { -7.0 } else { 7.0 };
+                let shift = [dx + cos * flank, dy + sin * flank];
+                let speed = 0.25 / shift[0].hypot(shift[1]).max(1.0);
+                npc.walk(shift.map(|v| v * speed));
+                return;
+            }
         }
         if distance > FOLLOW_START {
             npc.is_following = true;

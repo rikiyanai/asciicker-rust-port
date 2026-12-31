@@ -911,6 +911,22 @@ fn companion_steps_clear_even_when_the_owner_walks_onto_it() {
 }
 
 #[test]
+fn solo_companion_steps_to_the_side_even_at_the_follow_radius() {
+    for yaw in [-57.4_f32, 0.0, 45.0, 90.0, 180.0] {
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        for depth in [-8.0, -6.1, 0.0, 6.1, 8.0] {
+            let (mut server, _client) = with_npc(false, [-depth * sin, depth * cos], &[]);
+            server.companion_spacing = true;
+            server.player_mut(0).unwrap().intent.yaw = yaw;
+            let (end, _) = walk_of_npc(&mut server, [0.0; 2]);
+            let lateral = end[0] * cos + end[1] * sin;
+            assert!(lateral.abs() >= 5.95 && end[0].hypot(end[1]) < 9.0,
+                "yaw {yaw}, depth {depth}, end {end:?}, lateral {lateral}");
+        }
+    }
+}
+
+#[test]
 fn the_companion_follows_over_steps() {
     // It stops 7 away from the player, so the hill has to be further off.
     let hill = HILL.map(|(id, [x, y, z], turn)| (id, [x + 8.0, y, z], turn));

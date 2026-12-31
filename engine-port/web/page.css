@@ -8,6 +8,16 @@ html, body {
   background: #000;
   color: #c6c6c6;
   font: 14px Consolas, Menlo, "DejaVu Sans Mono", monospace;
+  /* A held or repeated tap in the game must not open the menu of iOS with Copy and Translate. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* The menu, the help and what one types there can be selected as usual. */
+.overlay {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 #screen, #rain, .overlay { position: fixed; inset: 0; }

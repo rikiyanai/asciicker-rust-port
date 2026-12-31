@@ -122,11 +122,18 @@ impl WorldView {
     }
 
     pub(super) fn smooth(&mut self, now_us: u64) {
+        // The own character first: the view moves with it, and all others keep its time.
+        let mut shown_us = now_us;
         for actor in self.actors.values_mut() {
-            actor.shown = match &mut actor.track {
-                Track::Own(track) => track.sample(now_us),
-                Track::Other(track) => track.sample(now_us),
-            };
+            if let Track::Own(track) = &mut actor.track {
+                actor.shown = track.sample(now_us);
+                shown_us = track.shown_us().unwrap_or(now_us);
+            }
+        }
+        for actor in self.actors.values_mut() {
+            if let Track::Other(track) = &actor.track {
+                actor.shown = track.sample(shown_us);
+            }
         }
     }
 
@@ -336,4 +343,56 @@ fn is_stale_origin(current: [f32; 3], next: [f32; 3]) -> bool {
     distance_squared(current, next) > STALE_DISTANCE * STALE_DISTANCE
         && (x < 64.0 && y < 64.0 && z < 1024.0)
         && current[2].abs() > STALE_DISTANCE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{TICK_US, WireLayout};
+
+    /// The view moves with the own character. Who walks beside it must not tremble in the view when
+    /// pictures come late.
+    #[test]
+    fn who_walks_beside_the_own_character_keeps_its_place_in_the_view() {
+        let mut world = WorldView::new(1, 8);
+        let start = 1_000_000;
+        let mut tick = 0;
+        let mut least_most = [f32::MAX, f32::MIN];
+        for frame in 1..720_u64 {
+            let late = if frame % 7 == 0 { 8_000 } else { 0 };
+            let now = start + frame * 1_000_000 / 60 + late;
+            while start + u64::from(tick) * TICK_US <= now {
+                let entities = [1, 2].map(|id| SnapshotEntity {
+                    id,
+                    entity_type: snapshot_type::PLAYER,
+                    life: life::ALIVE,
+                    presentation_kind: presentation::IDLE_WALK,
+                    pos: [tick as f32, 0.0, 0.0],
+                    ..SnapshotEntity::default()
+                });
+                world.apply_snapshot(
+                    Snapshot {
+                        full: true,
+                        wire: WireLayout::default(),
+                        seq: tick as u16,
+                        tick,
+                        entities: entities.to_vec(),
+                    },
+                    now,
+                );
+                tick += 1;
+            }
+            world.smooth(now);
+            if frame > 120 {
+                let [own, other] = [1, 2].map(|id| world.actor(id).unwrap().shown.pos[0]);
+                least_most = [
+                    least_most[0].min(own - other),
+                    least_most[1].max(own - other),
+                ];
+            }
+        }
+        // As a part of the way of one tick. By the clock of the page it would be a fifth.
+        let [least, most] = least_most;
+        assert!(most - least < 0.05, "{least} to {most}");
+    }
 }

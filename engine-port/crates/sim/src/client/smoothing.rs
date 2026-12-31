@@ -188,6 +188,69 @@ impl RemoteTrack {
     }
 }
 
+/// Tells which refresh of the display a picture is for.
+///
+/// A page starts some pictures late and the next one on time again, and Safari rounds its clock to
+/// milliseconds. The display shows them evenly all the same, so motion by the clock of the page
+/// would jerk.
+#[derive(Debug, Clone, Default)]
+struct FrameClock {
+    last_us: Option<u64>,
+    /// The latest times between two pictures.
+    gaps_us: VecDeque<u64>,
+}
+
+impl FrameClock {
+    const WATCHED_GAPS: usize = 8;
+    /// After a longer stall nothing is known about the display.
+    const LONGEST_GAP_US: u64 = 100_000;
+
+    /// `shown_us` is what this returned for the picture before, if motion goes on from there.
+    fn time_of_picture(&mut self, now_us: u64, shown_us: Option<u64>) -> u64 {
+        if let Some(last_us) = self.last_us.replace(now_us) {
+            if self.gaps_us.len() == Self::WATCHED_GAPS {
+                self.gaps_us.pop_front();
+            }
+            self.gaps_us.push_back(now_us.saturating_sub(last_us));
+        }
+        let (Some(shown_us), Some(period)) = (shown_us, self.refresh_period_us()) else {
+            return now_us;
+        };
+        let passed = now_us.saturating_sub(shown_us);
+        if passed > Self::LONGEST_GAP_US {
+            return now_us;
+        }
+        // A picture can start late but not early, so only a gap of nearly two periods is two.
+        let refreshes = ((passed + period / 4) / period).max(1);
+        let expected = shown_us + refreshes * period;
+        // The rest is given back slowly. So the time also follows a display that is a bit slower.
+        let time = expected + now_us / 8 - expected / 8;
+        time.clamp(now_us.saturating_sub(period), now_us + period / 2)
+            .max(shown_us)
+    }
+
+    /// By the middle one of the gaps, which a few late pictures do not change. None if it fits no
+    /// usual display.
+    fn refresh_period_us(&self) -> Option<u64> {
+        if self.gaps_us.len() < Self::WATCHED_GAPS {
+            return None;
+        }
+        let mut gaps = [0; Self::WATCHED_GAPS];
+        for (sorted, gap) in gaps.iter_mut().zip(&self.gaps_us) {
+            *sorted = *gap;
+        }
+        gaps.sort_unstable();
+        match gaps[Self::WATCHED_GAPS / 2] {
+            6_000..=7_499 => Some(6_944),
+            7_500..=9_499 => Some(8_333),
+            10_000..=12_499 => Some(11_111),
+            // 30 pictures a second are every second refresh.
+            14_500..=19_000 | 30_000..=36_500 => Some(16_667),
+            _ => None,
+        }
+    }
+}
+
 /// The own character: the way between the snapshots, a little late, and then rounded off.
 ///
 /// To follow the latest snapshot, as [`LocalTrack`] and C++ do, is not even: at 30 pictures a second
@@ -196,8 +259,16 @@ impl RemoteTrack {
 pub struct OwnTrack {
     way: RemoteTrack,
     life: u8,
-    shown: Option<(Pose, u64)>,
-    recent_us: VecDeque<u64>,
+    shown: Option<ShownOwn>,
+    clock: FrameClock,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ShownOwn {
+    pose: Pose,
+    /// Where the way was, before it was rounded off.
+    target: Pose,
+    time_us: u64,
 }
 
 impl Default for OwnTrack {
@@ -206,7 +277,7 @@ impl Default for OwnTrack {
             way: RemoteTrack::new(Self::DELAY_US, TELEPORT_DISTANCE),
             life: life::ALIVE,
             shown: None,
-            recent_us: VecDeque::with_capacity(9),
+            clock: FrameClock::default(),
         }
     }
 }
@@ -214,8 +285,9 @@ impl Default for OwnTrack {
 impl OwnTrack {
     /// Two ticks: one until the next snapshot, and one more because a picture can just miss it.
     const DELAY_US: u64 = 2 * TICK_US;
-    /// Rounds off what comes even later. Both together are as late as `LocalTrack` was.
-    const ROUND_OFF_US: f32 = 40_000.0;
+    /// Rounds off what comes even later, and is this much later itself. Both together are as late as
+    /// `LocalTrack` was.
+    const ROUND_OFF_US: f32 = 32_000.0;
 
     pub fn push(&mut self, pose: Pose, life: u8, tick: u32, arrival_us: u64) {
         let is_jump = self.way.samples.back().is_some_and(|sample| {
@@ -224,62 +296,52 @@ impl OwnTrack {
         if life != self.life || is_jump {
             self.way.samples.clear();
             self.shown = None;
-            self.recent_us.clear();
         }
         self.life = life;
         self.way.push(pose, life, tick, arrival_us);
     }
 
     pub fn sample(&mut self, now_us: u64) -> Pose {
-        // Look over eight intervals to tell 6.94, 8.33 and 11.11 ms apart
-        // even when the browser rounds the clock to whole milliseconds.
-        if self.recent_us.len() == 9 {
-            self.recent_us.pop_front();
-        }
-        self.recent_us.push_back(now_us);
-        let fast_period = self.recent_us.front().and_then(|first| {
-            if self.recent_us.len() != 9 {
-                return None;
-            }
-            match now_us.saturating_sub(*first) / 8 {
-                6_500..=7_400 => Some(6_944),
-                7_900..=8_800 => Some(8_333),
-                10_600..=11_600 => Some(11_111),
-                _ => None,
-            }
-        });
-        // Filter small phase errors against the nearest supported cadence.
-        // Preserve elapsed time across a skipped frame or a longer stall.
-        let now_us = self.shown.map_or(now_us, |(_, last)| {
-            let period = match now_us.saturating_sub(last) {
-                delta @ 5_000..=12_999 => match fast_period {
-                    Some(period) if delta.abs_diff(period) <= 1_500 => period,
-                    _ => return now_us,
-                },
-                13_667..=19_667 => 16_667,
-                30_333..=36_333 => 33_333,
-                _ => return now_us,
-            };
-            let expected = last + period;
-            expected + now_us / 8 - expected / 8
-        });
+        let last_us = self.shown.map(|shown| shown.time_us);
+        let now_us = self.clock.time_of_picture(now_us, last_us);
         let target = self.way.sample(now_us);
         let pose = match self.shown {
             None => target,
-            Some((from, time_us)) => {
-                let passed_us = now_us.saturating_sub(time_us) as f32;
-                let part = 1.0 - (-passed_us / Self::ROUND_OFF_US).exp();
-                let turn = wrap_degrees(target.dir - from.dir);
+            Some(shown) => {
+                // The target went evenly from the last one to this one. Then a long picture moves
+                // the view as far as two short ones.
+                let passed = now_us.saturating_sub(shown.time_us) as f32 / Self::ROUND_OFF_US;
+                let kept = (-passed).exp();
+                let ramp = if passed > 0.0 {
+                    (1.0 - kept) / passed
+                } else {
+                    1.0
+                };
+                let follow = |behind: f32, moved: f32| behind * kept + moved * ramp;
+                let behind = wrap_degrees(shown.target.dir - shown.pose.dir);
+                let turned = wrap_degrees(target.dir - shown.target.dir);
                 Pose {
                     pos: std::array::from_fn(|axis| {
-                        from.pos[axis] + (target.pos[axis] - from.pos[axis]) * part
+                        let before = shown.target.pos[axis];
+                        let behind = before - shown.pose.pos[axis];
+                        target.pos[axis] - follow(behind, target.pos[axis] - before)
                     }),
-                    dir: wrap_degrees(from.dir + turn * part),
+                    dir: wrap_degrees(target.dir - follow(behind, turned)),
                 }
             }
         };
-        self.shown = Some((pose, now_us));
+        self.shown = Some(ShownOwn {
+            pose,
+            target,
+            time_us: now_us,
+        });
         pose
+    }
+
+    /// The time that the last picture shows. Others have to be shown at the same one, or they
+    /// tremble beside the own character.
+    pub fn shown_us(&self) -> Option<u64> {
+        self.shown.map(|shown| shown.time_us)
     }
 }
 
@@ -425,7 +487,57 @@ mod tests {
         }
         let after_gap = 7_200_000;
         track.sample(after_gap);
-        assert_eq!(track.shown.unwrap().1, after_gap);
+        assert_eq!(track.shown_us(), Some(after_gap));
+    }
+
+    /// A phone shows 60 pictures a second, but a busy page starts some of them late, and the one
+    /// after it is on time again: gaps of 25 and 8 ms. Now and then one is left out, with a gap of
+    /// up to 44 ms. The ground has to move by what the display shows, not by when the page began.
+    #[test]
+    fn late_and_left_out_frames_do_not_make_the_ground_jerk() {
+        let start = 1_000_000;
+        for (hz, late_every, late_us, skip_every, rounding) in [
+            (60, 7, 8_000, 0, 1000),
+            (60, 5, 11_000, 0, 1),
+            (60, 0, 0, 40, 1000),
+            (60, 9, 6_000, 47, 1000),
+            (60, 13, 10_000, 31, 1),
+            (120, 11, 4_000, 53, 1000),
+        ] {
+            let mut track = OwnTrack::default();
+            let (mut next, mut previous, mut refresh, mut shown_at) = (0_u32, 0.0, 0_u64, 0);
+            let mut worst = 0.0_f32;
+            for frame in 1..hz * 12 {
+                let is_left_out = skip_every != 0 && frame % skip_every == 0;
+                refresh += if is_left_out { 2 } else { 1 };
+                let is_late = is_left_out || (late_every != 0 && frame % late_every == 0);
+                let late = match (is_late, is_left_out) {
+                    (false, _) => 0,
+                    (true, true) => 10_000 * 60 / hz,
+                    (true, false) => late_us,
+                };
+                let now = (start + refresh * 1_000_000 / hz + late) / rounding * rounding;
+                while start + u64::from(next) * TICK_US <= now {
+                    let pose = Pose {
+                        pos: [next as f32, 0.0, 0.0],
+                        dir: 0.0,
+                    };
+                    track.push(pose, life::ALIVE, next, now);
+                    next += 1;
+                }
+                let x = track.sample(now).pos[0];
+                let even = (refresh - shown_at) as f32 * 30.0 / hz as f32;
+                if frame > hz * 2 {
+                    // As a part of the step of one picture.
+                    worst = worst.max((x - previous - even).abs() * hz as f32 / 30.0);
+                }
+                (previous, shown_at) = (x, refresh);
+            }
+            assert!(
+                worst < 0.15,
+                "{hz} Hz, {late_every}, {late_us}, {skip_every}: {worst}"
+            );
+        }
     }
 
     #[test]

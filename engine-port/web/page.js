@@ -448,6 +448,8 @@ function showCard(isShown) {
     (buttonOf(choice) ?? element("play")).focus();
   } else {
     stopRain();
+    // What was selected in the menu would keep its Copy menu over the game.
+    getSelection()?.removeAllRanges();
     element("game").focus();
   }
 }
