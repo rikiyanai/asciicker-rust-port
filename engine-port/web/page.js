@@ -349,6 +349,7 @@ function play(server, map) {
       reservedMemory = memory;
     }
     if (isStarted) return game.play_again(player, server, file, skin);
+    installFrameRecovery();
     isStarted = true;
     game.play(page, files, maps, player, server, file, skin);
   } catch (error) {
@@ -504,4 +505,75 @@ function recordMotion(t, x, y) {
   }
   m.label.textContent = Math.round(m.gaps.length*1000/(t-m.start))+" Hz  max "+Math.round(Math.max(...m.gaps))+" ms\n"+(m.last || "Move to measure");
   m.start=t; m.gaps=[]; m.steps=[];
+}
+
+function installFrameRecovery() {
+  // A visible Chrome window can receive just one animation callback a second.
+  // Only step in when the display clock stalls on the focused game page.
+  // Use the browser's handles so cancelling a frame also cancels its fallback.
+  if (window.requestAnimationFrame && window.cancelAnimationFrame) {
+    const request = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const pending = new Map();
+    const active = () => document.visibilityState === 'visible' && document.hasFocus();
+    let recovering = false;
+    let lastRecovery = -Infinity;
+    let lastDisplay = -Infinity;
+    const arm = (id, task) => {
+      if (!active() || task.timer !== null) return;
+      // Time spent in the previous update is part of the frame budget.
+      // Always yield to input, even when a large terrain update overruns.
+      const elapsed = performance.now() - lastRecovery;
+      const delay = recovering ? Math.max(4, 1000 / 60 - elapsed) : 80;
+      task.timer = setTimeout(() => {
+        task.timer = null;
+        if (!active() || pending.get(id) !== task) return;
+        pending.delete(id);
+        cancel(id);
+        recovering = true;
+        lastRecovery = performance.now();
+        task.run(lastRecovery);
+      }, delay);
+    };
+    window.requestAnimationFrame = callback => {
+      if (typeof callback !== 'function') return request(callback);
+      const task = { timer: null, run: stamp => callback.call(window, stamp) };
+      const id = request(stamp => {
+        if (pending.get(id) !== task) return;
+        pending.delete(id);
+        clearTimeout(task.timer);
+        // One sporadic native callback each second is not recovery. Wait
+        // for two different recent display frames before retiring the timer.
+        const now = performance.now();
+        if (recovering && stamp > lastDisplay && stamp - lastDisplay < 50) recovering = false;
+        lastDisplay = stamp;
+        if (recovering) lastRecovery = now;
+        // Chrome can resume with a display timestamp older than our timer.
+        task.run(Math.max(lastRecovery, stamp));
+      });
+      pending.set(id, task);
+      arm(id, task);
+      return id;
+    };
+    window.cancelAnimationFrame = id => {
+      const task = pending.get(id);
+      if (task) {
+        clearTimeout(task.timer);
+        pending.delete(id);
+      }
+      cancel(id);
+    };
+    function resync() {
+      recovering = false;
+      lastDisplay = -Infinity;
+      for (const [id, task] of pending) {
+        clearTimeout(task.timer);
+        task.timer = null;
+        arm(id, task);
+      }
+    }
+    window.addEventListener('focus', resync);
+    window.addEventListener('blur', resync);
+    document.addEventListener('visibilitychange', resync);
+  }
 }
