@@ -319,6 +319,8 @@ fn add(world: &mut World, thing: &[String]) {
         frame: number(&thing[7]),
         is_character: kind != "item",
         is_block: false,
+        local_body: false,
+        npc: false,
         dissolve: 0,
         health,
         creature: None,

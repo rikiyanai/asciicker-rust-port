@@ -172,6 +172,7 @@ pub fn show_actors(
                 pos: actor.pos,
                 yaw: actor.yaw,
                 is_character: true,
+                npc: true,
                 creature,
                 ..default()
             });
@@ -195,6 +196,8 @@ pub fn show_actors(
             frame: frame as usize,
             is_character: true,
             is_block: false,
+            local_body: is_local && ticks_since_death.is_none(),
+            npc: !actor.is_player,
             dissolve,
             health: has_bar.then_some([actor.hp, actor.max_hp]),
             creature,

@@ -502,7 +502,11 @@ pub fn render_pipeline_system(
                 let creature =
                     creature.and_then(|pose| ProjectedFigure::new(pose, camera, size, mirror));
                 let moved = locked.map(|(_, moved)| moved);
-                visible.extend(Visible::new(creature, sprite, moved));
+                if let Some(mut body) = Visible::new(creature, sprite, moved) {
+                    body.local = entry.local_body && mirror.is_none();
+                    body.npc = entry.npc && mirror.is_none();
+                    visible.push(body);
+                }
             }
         }
         // Of two at the same distance, such as a sprite and its reflection, the one found first is
@@ -528,9 +532,7 @@ pub fn render_pipeline_system(
             effects::draw_bolt(&mut canvas, ground, bolt);
         }
         let before_sprites = (!raptures.is_empty()).then(|| canvas.cells.to_vec());
-        for sprite in &visible[..standing] {
-            sprite.blit(&mut canvas, water_level);
-        }
+        blit_group(&mut visible[..standing], &mut canvas, water_level, |_, _, _| {});
         let mut drawn = Vec::new();
         if let (Some(layers), Some(glide)) = (&mut layers, &glide) {
             layers.shift = Some(glide.shift);
@@ -550,11 +552,7 @@ pub fn render_pipeline_system(
                 }
             }
         };
-        for sprite in &visible[standing..] {
-            let from = canvas.drawn.len();
-            sprite.blit(&mut canvas, water_level);
-            mark(&canvas, from, sprite.moved);
-        }
+        blit_group(&mut visible[standing..], &mut canvas, water_level, &mut mark);
         let from = canvas.drawn.len();
         if let Some(before_sprites) = before_sprites {
             for rapture in raptures {
@@ -702,6 +700,8 @@ fn queue_world_sprites<'a>(
 
 /// What is drawn for a [`SpriteRenderEntry`], or its reflection.
 struct Visible<'a> {
+    local: bool,
+    npc: bool,
     creature: Option<ProjectedFigure<'a>>,
     /// Sits on the creature, if there is one.
     sprite: Option<ProjectedSprite<'a>>,
@@ -709,6 +709,43 @@ struct Visible<'a> {
     /// By how many cells the output has to move its picture, if that is another way than the
     /// ground.
     moved: Option<[f32; 2]>,
+}
+
+// Reserve only cells the ordinary depth-tested local blit actually wrote.
+// A crossing NPC must not replace those cells or their sub-cell movement.
+fn blit_group(
+    group: &mut [Visible<'_>],
+    canvas: &mut Canvas,
+    water: f32,
+    mut mark: impl FnMut(&Canvas, usize, Option<[f32; 2]>),
+) {
+    if let Some(local) = group.iter().position(|v| v.local) {
+        if let Some(first) = group[..local].iter().position(|v| v.npc) {
+            group[first..=local].rotate_right(1);
+        }
+    }
+    let mut ink: Vec<(usize, AnsiCell)> = Vec::new();
+    for sprite in group {
+        let from = canvas.drawn.len();
+        sprite.blit(canvas, water);
+        if sprite.local {
+            ink.extend(canvas.drawn[from..].iter().map(|&i| (i, canvas.cells[i])));
+            ink.sort_unstable_by_key(|&(i, _)| i);
+        } else if sprite.npc && !ink.is_empty() {
+            let mut end = from;
+            for j in from..canvas.drawn.len() {
+                let i = canvas.drawn[j];
+                if let Ok(k) = ink.binary_search_by_key(&i, |&(at, _)| at) {
+                    canvas.cells[i] = ink[k].1;
+                } else {
+                    canvas.drawn[end] = i;
+                    end += 1;
+                }
+            }
+            canvas.drawn.truncate(end);
+        }
+        mark(canvas, from, sprite.moved);
+    }
 }
 
 impl<'a> Visible<'a> {
@@ -720,6 +757,8 @@ impl<'a> Visible<'a> {
         let own = creature.as_ref().map(|creature| creature.dist);
         let dist = own.or(sprite.as_ref().map(|sprite| sprite.dist))?;
         Some(Self {
+            local: false,
+            npc: false,
             creature,
             sprite,
             dist,

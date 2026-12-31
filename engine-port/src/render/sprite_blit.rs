@@ -51,6 +51,9 @@ pub struct SpriteRenderEntry {
     pub frame: usize,
     /// Characters are drawn at any distance.
     pub is_character: bool,
+    /// Local, non-dissolving actor whose visible ink survives NPC crossings.
+    pub local_body: bool,
+    pub npc: bool,
     /// A loose building block, classified by the item catalog.
     pub is_block: bool,
     /// How far the body has dissolved in the beam of a saucer.
