@@ -898,6 +898,19 @@ const HILL: [(u16, [f32; 3], u8); 3] = [
 ];
 
 #[test]
+fn companion_steps_clear_even_when_the_owner_walks_onto_it() {
+    for offset in [[0.0, 0.0], [-2.0, 0.0], [0.0, 1.0], [4.0, 3.0]] {
+        let (mut server, _client) = with_npc(false, offset, &[]);
+        server.companion_spacing = true;
+        let (end, _) = walk_of_npc(&mut server, [0.0; 2]);
+        assert!(
+            (5.95..9.0).contains(&end[0].hypot(end[1])),
+            "{offset:?} -> {end:?}"
+        );
+    }
+}
+
+#[test]
 fn the_companion_follows_over_steps() {
     // It stops 7 away from the player, so the hill has to be further off.
     let hill = HILL.map(|(id, [x, y, z], turn)| (id, [x + 8.0, y, z], turn));

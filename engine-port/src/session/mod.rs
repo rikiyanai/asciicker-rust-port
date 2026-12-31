@@ -220,7 +220,11 @@ impl Wishes<'_> {
                 let connector = transport.connector();
                 let connect = Box::new(move || Box::new(connector.connect()) as _);
                 let client = self.client(connect, Contract::numabe());
-                Ok((serve(1, Box::new(transport)), client))
+                let mut solo = serve(1, Box::new(transport));
+                if let Some(server) = &mut solo {
+                    server.companion_spacing = true;
+                }
+                Ok((solo, client))
             }
             #[cfg(not(target_arch = "wasm32"))]
             Session::Host {

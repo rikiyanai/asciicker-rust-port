@@ -104,6 +104,8 @@ pub struct Server {
     /// For so many ticks after joining and after each return nobody can hurt a player, and enemies
     /// do not come. It ends when the player attacks. 0 as in C++.
     pub protection: u32,
+    /// Give solo players room when walking onto their companion.
+    pub companion_spacing: bool,
 }
 
 impl Server {
@@ -137,6 +139,7 @@ impl Server {
             snapshot_seq: 0,
             break_blocks: false,
             protection: 0,
+            companion_spacing: false,
         };
         server.create_npcs();
         server.create_items();
