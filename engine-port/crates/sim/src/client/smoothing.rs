@@ -541,6 +541,69 @@ mod tests {
     }
 
     #[test]
+    fn camera_follows_starts_stops_and_reversals_without_bouncing() {
+        use crate::movement::{self, Mount, MoveInput, MoveState, StepWorld, testing::Flat};
+
+        let flat = Flat(0);
+        let mut state = MoveState::standing([0.0; 3]);
+        let mut snapshots = vec![state.pos];
+        // One start from rest, direct reversal, stop, second start, second stop.
+        for tick in 1..=400_u64 {
+            let force = match tick {
+                31..=100 | 251..=320 => 1.0,
+                101..=170 => -1.0,
+                _ => 0.0,
+            };
+            let input = MoveInput {
+                force: [0.0, force, 0.0],
+                ..Default::default()
+            };
+            for sub in 0..2 {
+                let world = StepWorld {
+                    map: &flat,
+                    blocks: &[],
+                    sphere: None,
+                    water: f32::NEG_INFINITY,
+                    time_us: (tick * 2 + sub) * 15_000,
+                };
+                state = movement::step(&state, &input, Mount::None, &world).0;
+            }
+            snapshots.push(state.pos);
+        }
+        for fps in [20_u64, 30, 60, 90, 120] {
+            let mut track = OwnTrack::default();
+            let mut next = 0;
+            let mut previous = 0.0;
+            let mut signs = Vec::new();
+            let mut peak = 0.0_f32;
+            for frame in 0..fps * 12 {
+                // Periodically deliver a picture late. Feed actual server poses.
+                let elapsed = frame * 1_000_000 / fps + if frame % 9 == 0 { 5000 } else { 0 };
+                let now = 1_000_000 + elapsed;
+                let tick = (elapsed / TICK_US) as usize;
+                while next <= tick {
+                    let pose = Pose { pos: snapshots[next], dir: 0.0 };
+                    track.push(pose, life::ALIVE, next as u32, now);
+                    next += 1;
+                }
+                let y = track.sample(now).pos[1];
+                let dy = y - previous;
+                peak = peak.max(dy.abs());
+                if dy.abs() > 0.001 && signs.last() != Some(&dy.signum()) {
+                    signs.push(dy.signum());
+                }
+                if matches!(tick, 225..=250 | 375..=399) {
+                    assert!(dy.abs() < 0.001, "{fps} fps tick {tick}: drift {dy}");
+                }
+                previous = y;
+            }
+            eprintln!("{fps} fps: peak {peak:.3}, directions {signs:?}");
+            assert_eq!(signs, [1.0, -1.0, 1.0], "{fps} fps");
+            assert!(peak * (fps as f32) < 80.0, "{fps} fps: peak {peak}");
+        }
+    }
+
+    #[test]
     fn own_full_speed_walk_does_not_jump_when_frames_are_slow() {
         use crate::movement::{self, Mount, MoveInput, MoveState, StepWorld, testing::Flat};
 
