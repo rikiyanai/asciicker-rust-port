@@ -301,7 +301,8 @@ fn snow_pickup_gates_speed_and_ski_patrol_attacks() {
         server.items.iter().find(|i| i.id == id).unwrap().owner,
         Some(0)
     );
-    for _ in 0..120 {
+    assert_eq!(server.players[0].as_ref().unwrap().body.hp, hp);
+    for _ in 0..300 {
         server.tick();
         if server.players[0].as_ref().unwrap().body.hp < hp {
             break;
@@ -310,6 +311,7 @@ fn snow_pickup_gates_speed_and_ski_patrol_attacks() {
     let patrol = &server.npcs[robot].body;
     assert_ne!(patrol.pos(), start);
     assert!(patrol.on_skis);
+    assert_eq!(patrol.presentation.kind, kind::SKI_ATTACK);
     assert!(
         server.players[0].as_ref().unwrap().body.hp < hp,
         "patrol {:?} player {:?}",

@@ -46,6 +46,7 @@ const GEAR_CHANCES: i32 = 11;
 
 pub struct Npc {
     pub(super) skier: bool,
+    patrol_start: u32,
     pub is_active: bool,
     /// Whom a companion belongs to. Others have nobody.
     pub owner: Option<u16>,
@@ -85,6 +86,7 @@ impl Npc {
             facing: 0.0,
             is_following: false,
             skier: false,
+            patrol_start: 0,
             crowded_ticks: 0,
             spawn,
             respawn_ticks,
@@ -107,6 +109,13 @@ impl Npc {
     /// Shows the attack of a wild creature, which has no weapon that would.
     pub fn refresh_presentation(&mut self, tick: u32) {
         self.body.refresh_presentation(tick, false);
+        if self.skier
+            && self.body.on_skis
+            && self.body.combat == crate::appearance::Combat::Attacking
+        {
+            self.body.presentation.kind = kind::SKI_ATTACK;
+            self.body.presentation.started_tick = self.body.last_swing_tick;
+        }
         if let Some(ticks) = self.hunting.as_ref().and_then(|hunting| hunting.strike) {
             let presentation = &mut self.body.presentation;
             presentation.kind = kind::ATTACK;
@@ -305,19 +314,19 @@ impl Server {
         [x, y, self.ground(x, y, owner[2])]
     }
 
-    pub(super) fn spawn_skier(&mut self, owner: [f32; 3], yaw: f32) {
+    pub(super) fn spawn_skier(&mut self, owner: [f32; 3]) {
         if self.npcs.len() >= MAX_NPCS || self.npcs.iter().any(|n| n.skier) {
             return;
         }
         let Some(skin) = self.config.skins.profile(profile_id::COOKER) else {
             return;
         };
-        let (s, c) = yaw.to_radians().sin_cos();
-        let x = owner[0] - 20.0 * c - 16.0 * s;
-        let y = owner[1] - 20.0 * s + 16.0 * c;
+        let x = owner[0] - 14.0;
+        let y = owner[1] + 12.0;
         let pos = [x, y, self.ground(x, y, owner[2])];
         let mut npc = Npc::new(pos, pos, None, 15 * TICKS_PER_SECOND);
         npc.skier = true;
+        npc.patrol_start = self.tick + 5 * TICKS_PER_SECOND;
         npc.body
             .dress(skin, LookOrigin::Scene(Some("cooker_player")));
         npc.body.on_skis = true;
@@ -657,6 +666,10 @@ impl Server {
     }
 
     fn hunt(&mut self, index: usize) {
+        if self.npcs[index].skier && self.tick < self.npcs[index].patrol_start {
+            self.npcs[index].stand();
+            return;
+        }
         let tick = self.tick;
         let npc = &mut self.npcs[index];
         let pos = npc.body.pos();
@@ -681,7 +694,9 @@ impl Server {
             };
             let goal = player.body.pos();
             let d = distance_squared(goal, pos).sqrt();
-            let up = if is_on_block(&self.blocks, pos) || is_on_block(&self.blocks, goal) {
+            let up = if npc.skier {
+                192.0
+            } else if is_on_block(&self.blocks, pos) || is_on_block(&self.blocks, goal) {
                 SIGHT_UP_ON_BLOCKS
             } else {
                 SIGHT_UP
@@ -724,8 +739,22 @@ impl Server {
             return;
         }
         npc.stand();
-        if distance <= range && self.tick - npc.body.last_swing_tick >= SWING_COOLDOWN {
-            npc.body.start_swing(self.tick);
+        let cooldown = if npc.skier {
+            2 * TICKS_PER_SECOND
+        } else {
+            SWING_COOLDOWN
+        };
+        if distance <= range && self.tick - npc.body.last_swing_tick >= cooldown {
+            if npc.skier {
+                // The patrol has an intrinsic strike with no weapon equipped.
+                npc.body.last_swing_tick = self.tick;
+                npc.body.last_swing_kind = kind::ATTACK;
+                npc.body
+                    .presentation
+                    .restart_attack(kind::ATTACK, self.tick);
+            } else {
+                npc.body.start_swing(self.tick);
+            }
             self.swings.push(SwingOrder {
                 attacker: NPC_ID_BASE + index as u16,
                 target: Some(target),

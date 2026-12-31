@@ -287,7 +287,8 @@ impl Server {
         body.hp = hp.max(0);
         let pos = body.pos();
         if target < NPC_ID_BASE && distance > 0.01 {
-            let push = KNOCKBACK / distance;
+            // Skis shed momentum much more slowly than feet.
+            let push = KNOCKBACK * if body.on_skis { 0.08 } else { 1.0 } / distance;
             let impulse = &mut body.actor.state.impulse;
             impulse[0] += (pos[0] - from[0]) * push;
             impulse[1] += (pos[1] - from[1]) * push;
