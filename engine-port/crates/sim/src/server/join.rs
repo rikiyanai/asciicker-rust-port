@@ -60,7 +60,7 @@ impl Server {
         self.add_companion(slot, pos, yaw);
         if self.snow_run {
             self.spawn_skis(pos, yaw);
-            self.spawn_skier(pos, yaw);
+            self.spawn_skier(pos);
         }
 
         self.welcome(slot);
