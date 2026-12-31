@@ -57,7 +57,7 @@ impl Server {
         state.facing = facing;
         player.refresh_presentation(self.tick);
         self.players[usize::from(slot)] = Some(Box::new(player));
-        self.add_companion(slot, pos);
+        self.add_companion(slot, pos, yaw);
 
         self.welcome(slot);
         self.introduce(slot);

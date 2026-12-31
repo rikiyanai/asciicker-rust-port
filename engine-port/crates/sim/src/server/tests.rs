@@ -911,6 +911,18 @@ fn companion_steps_clear_even_when_the_owner_walks_onto_it() {
 }
 
 #[test]
+fn solo_companion_starts_clear_before_the_first_tick() {
+    let (mut server, _client) = with_npc(false, [0.0; 2], &[]);
+    for yaw in [-57.4_f32, 0.0, 90.0, 180.0] {
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        server.companion_spacing = true;
+        server.add_companion(0, [0.0; 3], yaw);
+        let [x, y, _] = server.npcs.iter().find(|n| n.owner == Some(0)).unwrap().body.pos();
+        assert!((x * cos + y * sin - 7.0).abs() < 0.001);
+    }
+}
+
+#[test]
 fn solo_companion_steps_to_the_side_even_at_the_follow_radius() {
     for yaw in [-57.4_f32, 0.0, 45.0, 90.0, 180.0] {
         let (sin, cos) = yaw.to_radians().sin_cos();

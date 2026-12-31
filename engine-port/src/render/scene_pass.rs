@@ -81,6 +81,24 @@ impl SceneTiming {
     }
 }
 
+pub(super) fn scenery(name: &str) -> bool {
+    name.contains("tree") || name.contains("canopy") || name.ends_with("toy_rocket_ship.akm")
+}
+
+// Sample coordinates relative to the camera target at the player's feet.
+pub(super) fn aperture(x: i32, y: i32) -> bool {
+    x * x * 2 + (y - 10) * (y - 10) <= 225
+}
+
+#[cfg(test)]
+#[test]
+fn opening_covers_body_but_preserves_surroundings() {
+    assert!(scenery("legacy-x1-tree.xp") && scenery("toy_rocket_ship.akm"));
+    assert!(!scenery("stone-wall.akm") && !scenery("block.xp"));
+    assert!(aperture(0, 0) && aperture(5, 20));
+    assert!(!aperture(12, 10) && !aperture(0, -6));
+}
+
 /// Memory that the next frame uses again.
 #[derive(Default)]
 pub struct SceneMemory {
@@ -94,6 +112,7 @@ struct View<'a> {
     /// Whether the camera is mirrored by the water.
     is_reflection: bool,
     visible_patches: Vec<&'a RuntimePatch>,
+    cutaways: Vec<usize>,
     visible_meshes: Vec<MeshInstance<'a>>,
     patches: Vec<Option<ProjectedPatch<'a>>>,
     /// The first ones belong to `visible_meshes`.
@@ -114,6 +133,9 @@ impl<'a> View<'a> {
             if let RuntimeInstance::Mesh { mesh_id, tm, .. } = instance
                 && let Some(mesh) = scene.mesh_registry.loaded.get(mesh_id)
             {
+                if !self.is_reflection && scenery(mesh_id) {
+                    self.cutaways.push(self.visible_meshes.len());
+                }
                 self.visible_meshes.push((mesh, tm));
             }
         }
@@ -221,6 +243,7 @@ pub fn draw(scene: &Scene, buffer: &mut SampleBuffer, memory: &mut SceneMemory) 
             camera,
             is_reflection,
             visible_patches: Vec::new(),
+            cutaways: Vec::new(),
             visible_meshes: Vec::new(),
             patches: emptied(std::mem::take(&mut memory.patches[i])),
             meshes: std::mem::take(&mut memory.meshes[i]),
@@ -271,7 +294,22 @@ vectorized! {
         if !view.is_reflection {
             lap(&mut band.timing.terrain);
         }
-        for mesh in &view.meshes[..view.visible_meshes.len()] {
+        // Save only the small aperture under foreground decorations. Walls,
+        // terrain and placed blocks keep their real depth, including inside it.
+        let mut cutaways = view.cutaways.iter().copied().peekable();
+        let mut under = Vec::new();
+        for (index, mesh) in view.meshes[..view.visible_meshes.len()].iter().enumerate() {
+            if cutaways.next_if_eq(&index).is_some() {
+                let [cx, cy] = view.camera.view_ofs.map(|v| v as i32);
+                for y in rows.start.max(cy - 5)..rows.end.min(cy + 26) {
+                    for x in (cx - 11).max(0)..(cx + 12).min(buf_w) {
+                        if aperture(x - cx, y - cy) {
+                            let i = ((y - rows.start) * buf_w + x) as usize;
+                            under.push((i, band.samples[i]));
+                        }
+                    }
+                }
+            }
             mesh.draw_rows(
                 band.samples,
                 buf_w,
@@ -280,6 +318,11 @@ vectorized! {
                 view.is_reflection,
                 strips,
             );
+            for (i, behind) in under.drain(..) {
+                if band.samples[i].height > view.camera.pos[2] {
+                    band.samples[i] = behind;
+                }
+            }
         }
         if view.is_reflection {
             lap(&mut band.timing.reflection);

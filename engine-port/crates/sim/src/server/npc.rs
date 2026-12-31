@@ -290,17 +290,23 @@ impl Server {
         [x, y, self.ground(x, y, spawn[2])]
     }
 
-    fn beside_owner(&self, owner: [f32; 3]) -> [f32; 3] {
-        let [x, y] = [owner[0] + BESIDE[0], owner[1] + BESIDE[1]];
+    fn beside_owner(&self, owner: [f32; 3], yaw: f32) -> [f32; 3] {
+        let [dx, dy] = if self.companion_spacing {
+            let (sin, cos) = yaw.to_radians().sin_cos();
+            [7.0 * cos, 7.0 * sin]
+        } else {
+            BESIDE
+        };
+        let [x, y] = [owner[0] + dx, owner[1] + dy];
         [x, y, self.ground(x, y, owner[2])]
     }
 
     /// Gives a new player the companion.
-    pub(super) fn add_companion(&mut self, slot: u16, owner: [f32; 3]) {
+    pub(super) fn add_companion(&mut self, slot: u16, owner: [f32; 3], yaw: f32) {
         let Some(skin) = self.config.skins.profile(profile_id::GROMIT) else {
             return;
         };
-        let pos = self.beside_owner(owner);
+        let pos = self.beside_owner(owner, yaw);
         let mut npc = Npc::new(pos, pos, Some(slot), 0);
         let origin = LookOrigin::Scene(Some("gromit_companion"));
         npc.body.dress(skin, origin);
@@ -554,7 +560,7 @@ impl Server {
         let yaw = owner.intent.yaw;
         let goal = owner.body.pos();
         let (is_in_rapture, is_alive) = (owner.is_in_rapture(), owner.phase == Phase::Alive);
-        let beside = self.beside_owner(goal);
+        let beside = self.beside_owner(goal, yaw);
         let npc = &mut self.npcs[index];
         let pos = npc.body.pos();
         let [dx, dy] = [goal[0] - pos[0], goal[1] - pos[1]];

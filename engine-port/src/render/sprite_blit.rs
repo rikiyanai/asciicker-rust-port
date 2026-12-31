@@ -162,6 +162,7 @@ impl Canvas<'_> {
 
 /// A sprite, or its reflection, projected to the screen.
 pub struct ProjectedSprite<'a> {
+    opening: Option<([i32; 2], f32)>,
     atlas: &'a SpriteAtlas,
     anim: usize,
     frame: usize,
@@ -205,6 +206,9 @@ impl<'a> ProjectedSprite<'a> {
         Some(Self {
             atlas,
             anim,
+            opening: (mirror.is_none() && !entry.is_character
+                && super::scene_pass::scenery(&entry.sprite_name))
+                .then(|| (camera.view_ofs.map(|v| v as i32), camera.pos[2])),
             frame: entry.frame % atlas.anims[anim],
             angle: angle_index(entry.yaw - camera.yaw, atlas.angles),
             cell: place.sample.map(|v| (v - 1) >> 1),
@@ -250,6 +254,12 @@ impl<'a> ProjectedSprite<'a> {
                 } else {
                     is_above
                 }) {
+                    continue;
+                }
+                if let Some(([cx, cy], ground)) = self.opening
+                    && height > ground
+                    && super::scene_pass::aperture(2 * x + 2 - cx, 2 * y + 2 - cy)
+                {
                     continue;
                 }
                 let quadrants = canvas.quadrants([x, y]);
