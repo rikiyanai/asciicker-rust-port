@@ -223,6 +223,7 @@ impl Server {
         player.last_swing_at = None;
         let death_ground_z = player.death_ground_z;
         let body = &mut player.body;
+        body.on_skis = false;
         body.actor.state.pos[2] = death_ground_z;
         body.actor.state.impulse = [0.0; 2];
         body.actor.depth = 0.0;

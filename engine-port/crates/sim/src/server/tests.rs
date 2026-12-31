@@ -321,6 +321,17 @@ fn snow_pickup_gates_speed_and_ski_patrol_attacks() {
 }
 
 #[test]
+fn revive_clears_the_last_ski_pose_before_the_next_movement_step() {
+    let (mut server, connector) = start(config(), map());
+    server.snow_run = true;
+    let _client = Client::join(&connector, "skier", "adventurer");
+    server.tick();
+    server.players[0].as_mut().unwrap().body.on_skis = true;
+    server.revive(0);
+    assert!(!server.players[0].as_ref().unwrap().body.on_skis);
+}
+
+#[test]
 fn everybody_who_can_be_chosen_skis_fights_on_skis_and_steps_off() {
     for (name, _) in Skins::built_in().choices() {
         let (mut server, connector) = start(config(), map());
