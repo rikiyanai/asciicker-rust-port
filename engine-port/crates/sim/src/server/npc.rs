@@ -574,10 +574,24 @@ impl Server {
             npc.stand();
             return;
         }
-        let mut distance = (dx * dx + dy * dy).sqrt();
+        let distance = (dx * dx + dy * dy).sqrt();
         if distance > FOLLOW_LOST {
             npc.body.teleport(beside);
-            distance = 5.0;
+            npc.is_following = false;
+            npc.stand();
+            return;
+        }
+        // Entering the follow dead zone used to leave the companion standing
+        // on top of its owner. Move apart under normal collision rules.
+        if distance < 6.0 {
+            npc.is_following = false;
+            let away = if distance < 0.01 {
+                [-1.0, 0.0]
+            } else {
+                [-dx / distance, -dy / distance]
+            };
+            npc.walk(away.map(|v| v * 0.25));
+            return;
         }
         if distance > FOLLOW_START {
             npc.is_following = true;
