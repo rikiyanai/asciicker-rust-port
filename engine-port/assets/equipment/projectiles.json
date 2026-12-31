@@ -1,0 +1,4 @@
+[
+  {"item":417,"flight_us":300000,"units_per_tick":0.0,"delay_us":0,"after_us":150000,"tail_fraction":0.18,"tail_glyph":61,"head_glyph":45,"tail_color":231,"head_color":226,"dim_head_color":220,"background":16,"interpolate_glyphs":true},
+  {"item":441,"flight_us":0,"units_per_tick":1.25,"delay_us":100000,"after_us":150000,"tail_fraction":0.18,"tail_glyph":43,"head_glyph":15,"tail_color":141,"head_color":231,"dim_head_color":177,"background":255,"interpolate_glyphs":false}
+]

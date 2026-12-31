@@ -211,7 +211,12 @@ pub fn load_without_shadows(
         items.extend(known.items(&terrain));
         let kinds = catalog::STRUCTURES
             .iter()
-            .map(|structure| structure.item.id);
+            .map(|structure| structure.item.id)
+            .chain([
+                catalog::item_id::WITCH_HAT,
+                catalog::item_id::WAND,
+                catalog::item_id::BROOM,
+            ]);
         let around = known::Surroundings {
             start: start.pos,
             yaw: start.yaw,
@@ -618,6 +623,12 @@ mod tests {
             println!("{map}: start {:?}", loaded.map.start);
             let is_block = |item: &&MapItem| {
                 catalog::item(item.definition).is_some_and(|item| item.block.is_some())
+                    || matches!(
+                        item.definition,
+                        catalog::item_id::WITCH_HAT
+                            | catalog::item_id::WAND
+                            | catalog::item_id::BROOM
+                    )
             };
             let blocks: Vec<MapItem> = loaded.map.data.items.into_iter().collect();
             let blocks: Vec<&MapItem> = blocks.iter().filter(is_block).collect();

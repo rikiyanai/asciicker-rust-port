@@ -327,6 +327,13 @@ fn gear_over_the_bare_adventurer_gives_his_sheets() {
     let mut looks: Vec<_> = skins
         .all_looks()
         .filter(|(appearance, ..)| mounted(appearance.mount).is_none())
+        .filter(|(appearance, ..)| {
+            appearance.mount != asciicker_sim::catalog::mount_id::BROOM
+                && appearance
+                    .entries
+                    .iter()
+                    .all(|entry| !matches!(entry.item, 440..=442))
+        })
         .filter_map(|(appearance, _, look)| {
             let recipe = look.sheet.recipe();
             let Picture::File(file) = recipe.picture else {

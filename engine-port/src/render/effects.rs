@@ -14,12 +14,6 @@ use crate::render::sprite_blit::{
 };
 use crate::render::types::AnsiCell;
 
-/// How long a bolt flies and how long it is seen, in microseconds.
-const BOLT_FLIGHT_US: u64 = 300_000;
-pub const BOLT_LIFETIME_US: u64 = 450_000;
-/// Part of its way that a bolt covers on the screen.
-const BOLT_LENGTH: f32 = 0.18;
-
 /// Name of the saucer in the `SpriteRegistry`.
 pub const SAUCER: &str = "ufo";
 
@@ -60,6 +54,7 @@ pub struct Rapture {
 /// A bolt on its way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bolt {
+    pub look: asciicker_sim::projectiles::ProjectileLook,
     pub from: [f32; 3],
     pub to: [f32; 3],
     /// Time since it was shot.
@@ -78,11 +73,15 @@ pub fn project_to_cell(camera: &GameCamera, [x, y, z]: [f32; 3]) -> Option<[i32;
 }
 
 pub fn draw_bolt(canvas: &mut Canvas, camera: &GameCamera, bolt: &Bolt) {
-    if bolt.elapsed_us >= BOLT_LIFETIME_US {
+    let look = bolt.look;
+    let flight = look.flight(bolt.from, bolt.to);
+    let lifetime = flight + look.after_us;
+    let delay = look.delay_us.min(flight / 2);
+    if bolt.elapsed_us < delay || bolt.elapsed_us >= lifetime {
         return;
     }
-    let head = (bolt.elapsed_us as f32 / BOLT_FLIGHT_US as f32).min(1.0);
-    let tail = (head - BOLT_LENGTH).max(0.0);
+    let head = ((bolt.elapsed_us - delay) as f32 / (flight - delay).max(1) as f32).min(1.0);
+    let tail = (head - look.tail_fraction).max(0.0);
     let project = |t: f32| {
         let point = |i: usize| bolt.from[i] + (bolt.to[i] - bolt.from[i]) * t;
         project_to_cell(camera, std::array::from_fn(point))
@@ -90,11 +89,18 @@ pub fn draw_bolt(canvas: &mut Canvas, camera: &GameCamera, bolt: &Bolt) {
     let (Some(tail), Some(head)) = (project(tail), project(head)) else {
         return;
     };
-    let fade = 1.0 - bolt.elapsed_us as f32 / BOLT_LIFETIME_US as f32;
-    let head_color = if fade > 0.45 { 226.0 } else { 220.0 };
+    let fade = 1.0 - bolt.elapsed_us as f32 / lifetime as f32;
+    let head_color = f32::from(if fade > 0.45 {
+        look.head_color
+    } else {
+        look.dim_head_color
+    });
     // Color and glyph change along the bolt.
-    let tail = (tail, [231.0, f32::from(b'=')]);
-    let head = (head, [head_color, f32::from(b'-')]);
+    let tail = (
+        tail,
+        [f32::from(look.tail_color), f32::from(look.tail_glyph)],
+    );
+    let head = (head, [head_color, f32::from(look.head_glyph)]);
 
     // Steps along the longer axis, rounding the other one.
     let [dx, dy] = [0, 1].map(|i| (head.0[i] - tail.0[i]).abs());
@@ -116,15 +122,29 @@ pub fn draw_bolt(canvas: &mut Canvas, camera: &GameCamera, bolt: &Bolt) {
         cell[across] = (a * delta[across] * n + start.0[across] as f32 + 0.5).floor() as i32;
         let height = a * delta[2] * n + start.0[2] as f32;
         if canvas.contains(cell) && canvas.is_visible(cell, height) {
-            let [fg, glyph] = [0, 1]
-                .map(|v| start.1[v] + a * n * (end.1[v] - start.1[v]))
-                .map(|v| v as u8);
+            let [fg, glyph] = [0, 1].map(|v| start.1[v] + a * n * (end.1[v] - start.1[v]));
+            let glyph_progress = if look.head_glyph == look.tail_glyph {
+                1.0
+            } else {
+                (glyph - f32::from(look.tail_glyph))
+                    / (f32::from(look.head_glyph) - f32::from(look.tail_glyph))
+            };
             canvas.set(
                 cell,
                 AnsiCell {
-                    fg,
-                    bk: 16,
-                    gl: glyph,
+                    fg: fg as u8,
+                    bk: if look.background == 255 {
+                        canvas.cell(cell).bk
+                    } else {
+                        look.background
+                    },
+                    gl: if look.interpolate_glyphs {
+                        glyph as u8
+                    } else if glyph_progress > 0.7 {
+                        look.head_glyph
+                    } else {
+                        look.tail_glyph
+                    },
                     spare: 0,
                 },
             );

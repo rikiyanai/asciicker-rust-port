@@ -1,18 +1,281 @@
 {
-    "skin": 105,
-    "profile": 204,
-    "slug": "dracula_player",
-    "alias": "dracula",
-    "kinds": ["idle_walk", "attack", "death", "ski", "ski_attack"],
-    "bodies": {"stand": "2026-10-08-dracula-body", "death": "2026-10-08-dracula-plydie", "ski": "ski-dracula", "ski-attack": "ski-attack-dracula"},
-    "gear": {
-        "adjust": [
-            {"item": "normal_helmet", "families": ["stand", "ski", "wolf-rider", "bee-rider"], "angles": [2, 6], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["attack", "ski-attack"], "angles": [1, 5], "frames": [3, 4, 5, 6], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["attack", "ski-attack"], "angles": [2, 6], "frames": [2, 7], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["attack", "ski-attack", "wolf-attack-rider"], "angles": [3, 7], "frames": [0, 1], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["wolf-attack-rider"], "angles": [2, 6], "frames": [2, 3, 4, 5, 6, 7], "mask": [[1, 0]]},
-            {"item": "normal_helmet", "families": ["death"], "angles": [2, 6], "frames": [4], "mask": [[1, 0]]}
+  "skin": 105,
+  "profile": 204,
+  "slug": "dracula_player",
+  "alias": "dracula",
+  "kinds": [
+    "idle_walk",
+    "attack",
+    "death",
+    "ski",
+    "ski_attack"
+  ],
+  "bodies": {
+    "stand": "2026-10-08-dracula-body",
+    "death": "2026-10-08-dracula-plydie",
+    "ski": "ski-dracula",
+    "ski-attack": "ski-attack-dracula",
+    "broom-rider": "equipment/dracula-broom-rider",
+    "broom-attack-rider": "equipment/dracula-broom-attack-rider"
+  },
+  "gear": {
+    "adjust": [
+      {
+        "item": "normal_helmet",
+        "families": [
+          "stand",
+          "ski",
+          "wolf-rider",
+          "bee-rider"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
         ]
-    }
+      },
+      {
+        "item": "normal_helmet",
+        "families": [
+          "attack",
+          "ski-attack"
+        ],
+        "angles": [
+          1,
+          5
+        ],
+        "frames": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "normal_helmet",
+        "families": [
+          "attack",
+          "ski-attack"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "frames": [
+          2,
+          7
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "normal_helmet",
+        "families": [
+          "attack",
+          "ski-attack",
+          "wolf-attack-rider"
+        ],
+        "angles": [
+          3,
+          7
+        ],
+        "frames": [
+          0,
+          1
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "normal_helmet",
+        "families": [
+          "wolf-attack-rider"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "frames": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "normal_helmet",
+        "families": [
+          "death"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "frames": [
+          4
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "witch_hat",
+        "families": [
+          "stand",
+          "ski",
+          "wolf-rider",
+          "bee-rider"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "witch_hat",
+        "families": [
+          "attack",
+          "ski-attack"
+        ],
+        "angles": [
+          1,
+          5
+        ],
+        "frames": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "witch_hat",
+        "families": [
+          "attack",
+          "ski-attack"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "frames": [
+          2,
+          7
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "witch_hat",
+        "families": [
+          "attack",
+          "ski-attack",
+          "wolf-attack-rider"
+        ],
+        "angles": [
+          3,
+          7
+        ],
+        "frames": [
+          0,
+          1
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "witch_hat",
+        "families": [
+          "wolf-attack-rider"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "frames": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      {
+        "item": "witch_hat",
+        "families": [
+          "death"
+        ],
+        "angles": [
+          2,
+          6
+        ],
+        "frames": [
+          4
+        ],
+        "mask": [
+          [
+            1,
+            0
+          ]
+        ]
+      }
+    ]
+  }
 }

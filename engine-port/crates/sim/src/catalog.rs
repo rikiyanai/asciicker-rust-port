@@ -47,6 +47,9 @@ pub mod item_id {
     pub const BEE: u16 = 413;
     pub const CROSSBOW: u16 = 417;
     pub const SKIS: u16 = 418;
+    pub const WITCH_HAT: u16 = 440;
+    pub const WAND: u16 = 441;
+    pub const BROOM: u16 = 442;
     pub const BLOCK: u16 = 420;
     pub const TALL_BLOCK: u16 = 421;
     pub const STEPS: u16 = 422;
@@ -56,6 +59,7 @@ pub mod item_id {
 pub mod mount_id {
     pub const WOLF: u16 = 950;
     pub const BEE: u16 = 951;
+    pub const BROOM: u16 = 972;
 }
 
 /// Profiles with a part of their own in the game.
@@ -163,10 +167,12 @@ pub static ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| {
     let structures = STRUCTURES.iter().map(|structure| structure.item.clone());
     let creatures = CREATURES.iter().map(|creature| creature.item.clone());
     let gear = GEAR.iter().cloned();
-    gear.chain(structures).chain(creatures).collect()
+    let mut items: Vec<_> = gear.chain(structures).chain(creatures).collect();
+    items.sort_by_key(|item| item.id);
+    items
 });
 
-static GEAR: [Item; 8] = [
+static GEAR: [Item; 11] = [
     wearable(item_id::SHIELD, slot::SHIELD, "shield_item", "item-shield"),
     Item {
         usage: ItemUse::Weapon,
@@ -202,6 +208,30 @@ static GEAR: [Item; 8] = [
     Item {
         usage: ItemUse::Loot,
         ..wearable(item_id::SKIS, 0, "skis", "item-skis")
+    },
+    wearable(
+        item_id::WITCH_HAT,
+        slot::HEAD,
+        "witch_hat",
+        "item-witch-hat",
+    ),
+    Item {
+        usage: ItemUse::Weapon,
+        swing_kind: kind::ATTACK,
+        swing_ticks: 12,
+        swing_range: 14.0,
+        projectile_units_per_tick: 1.25,
+        ..wearable(item_id::WAND, slot::WEAPON, "witch_wand", "item-witch-wand")
+    },
+    Item {
+        usage: ItemUse::Mount,
+        mount: mount_id::BROOM,
+        ..wearable(
+            item_id::BROOM,
+            slot::MOUNT,
+            "broom_mountable",
+            "witch-broom",
+        )
     },
 ];
 
@@ -245,7 +275,11 @@ pub static MOUNTS: LazyLock<Vec<Mount>> = LazyLock::new(|| {
     let creatures = CREATURES
         .iter()
         .map(|creature| mount(creature.item.mount, 1));
-    let own = [mount(mount_id::WOLF, 1), mount(mount_id::BEE, 2)];
+    let own = [
+        mount(mount_id::WOLF, 1),
+        mount(mount_id::BEE, 2),
+        mount(mount_id::BROOM, 2),
+    ];
     own.into_iter().chain(creatures).collect()
 });
 

@@ -319,6 +319,99 @@ fn snow_pickup_gates_speed_and_ski_patrol_attacks() {
 }
 
 #[test]
+fn shared_equipment_is_picked_equipped_cast_and_replicated_for_every_player_skin() {
+    let gear = [
+        item_id::WITCH_HAT,
+        item_id::WAND,
+        item_id::BROOM,
+        item_id::ARMOUR,
+        item_id::SHIELD,
+    ];
+    for (alias, skin) in Skins::built_in().choices() {
+        let items = gear
+            .iter()
+            .enumerate()
+            .map(|(i, &definition)| MapItem {
+                definition,
+                style: 0,
+                pos: START,
+                story_id: i as i32 + 1,
+            })
+            .collect();
+        let (mut server, connector) = start(config(), MapData { items, ..map() });
+        let mut client = Client::join(&connector, "wearer", alias);
+        server.tick();
+        let mut watcher = Client::join(&connector, "observer", "adventurer");
+        server.tick();
+        watcher.messages();
+        for id in 1..=gear.len() as u16 {
+            client.act(item_action::PICKUP, id);
+            server.tick();
+        }
+        let body = &server.player(0).unwrap().body;
+        assert_eq!(body.look.skin, skin.id, "{alias}");
+        assert_eq!(body.look.mount, mount_id::BROOM, "{alias}");
+        assert_eq!(body.mount, movement::Mount::Bee, "{alias}");
+        for id in gear {
+            assert!(
+                body.look.entries.iter().any(|e| e.item == id),
+                "{alias}: missing {id}"
+            );
+        }
+        assert!(watcher.messages().iter().any(|m|matches!(m,ServerMessage::Appearance(a) if a.entity_id==0 && a.mount==mount_id::BROOM && a.skin==skin.id)),"{alias}: observer did not receive the equipped appearance");
+        // Flight is the real mount physics, with free-flight disabled in config().
+        for seq in 1..=12 {
+            client.send(ClientMessage::Move(MoveInput::new(
+                [0.0, 1.0, 0.0],
+                0.0,
+                move_flags::JUMP,
+                seq,
+            )));
+            server.tick();
+        }
+        assert!(
+            server.player(0).unwrap().body.pos()[2] > START[2] + 20.0,
+            "{alias}: broom did not lift off"
+        );
+        client.send(ClientMessage::Swing {
+            target: crate::protocol::NOBODY,
+            debug: false,
+        });
+        server.tick();
+        assert_eq!(
+            server.player(0).unwrap().body.presentation.kind,
+            kind::ATTACK,
+            "{alias}"
+        );
+        assert!(
+            watcher
+                .messages()
+                .iter()
+                .any(|m| matches!(m,ServerMessage::Swing(s) if s.weapon==item_id::WAND)),
+            "{alias}: wand identity was lost on the wire"
+        );
+        client.act(item_action::DROP, 3);
+        server.tick();
+        assert_eq!(
+            server.player(0).unwrap().body.look.mount,
+            0,
+            "{alias}: could not dismount"
+        );
+        assert!(
+            server
+                .player(0)
+                .unwrap()
+                .body
+                .look
+                .entries
+                .iter()
+                .any(|e| e.item == item_id::WITCH_HAT),
+            "{alias}: dismount removed unrelated head equipment"
+        );
+    }
+}
+
+#[test]
 fn everybody_who_can_be_chosen_skis_fights_on_skis_and_steps_off() {
     for (name, _) in Skins::built_in().choices() {
         let (mut server, connector) = start(config(), map());

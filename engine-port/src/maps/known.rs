@@ -272,7 +272,11 @@ pub(super) fn blocks_around(
                 pos,
                 story_id: -1,
             },
-            BLOCKS_OF_A_KIND,
+            if catalog::item(definition).is_some_and(|item| item.block.is_some()) {
+                BLOCKS_OF_A_KIND
+            } else {
+                1
+            },
         ));
     }
     blocks

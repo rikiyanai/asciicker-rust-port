@@ -9,6 +9,7 @@ pub mod client;
 pub mod creatures;
 pub mod map_data;
 pub mod movement;
+pub mod projectiles;
 pub mod protocol;
 pub mod rapture;
 pub mod server;

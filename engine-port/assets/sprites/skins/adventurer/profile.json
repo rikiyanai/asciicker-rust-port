@@ -1,27 +1,52 @@
 {
-    "skin": 101,
-    "profile": 200,
-    "slug": "default_profile",
-    "alias": "adventurer",
-    "kinds": ["idle_walk", "attack", "death", "ski", "ski_attack"],
-    "bodies": {"stand": "player-0000", "death": "plydie-0000", "ski": "ski-0000", "ski-attack": "ski-attack-adventurer"},
-    "gear": {"is_model": true},
-    "drawn": {
-        "places": [
-            {"normal_armour": 1},
-            {"normal_helmet": 1},
-            {"shield_item": 1},
-            {"normal_sword": 1, "weapon_crossbow": 2}
-        ],
-        "families": {
-            "stand": "player-",
-            "attack": "attack-",
-            "ski": "ski-",
-            "ski-attack": "ski-attack-",
-            "death": "plydie-",
-            "wolf-rider": "wolfie-",
-            "wolf-attack-rider": "wolack-",
-            "bee-rider": "bigbee-"
-        }
+  "skin": 101,
+  "profile": 200,
+  "slug": "default_profile",
+  "alias": "adventurer",
+  "kinds": [
+    "idle_walk",
+    "attack",
+    "death",
+    "ski",
+    "ski_attack"
+  ],
+  "bodies": {
+    "stand": "player-0000",
+    "death": "plydie-0000",
+    "ski": "ski-0000",
+    "ski-attack": "ski-attack-adventurer",
+    "broom-rider": "equipment/adventurer-broom-rider",
+    "broom-attack-rider": "equipment/adventurer-broom-attack-rider"
+  },
+  "gear": {
+    "is_model": true,
+    "adjust": []
+  },
+  "drawn": {
+    "places": [
+      {
+        "normal_armour": 1
+      },
+      {
+        "normal_helmet": 1
+      },
+      {
+        "shield_item": 1
+      },
+      {
+        "normal_sword": 1,
+        "weapon_crossbow": 2
+      }
+    ],
+    "families": {
+      "stand": "player-",
+      "attack": "attack-",
+      "ski": "ski-",
+      "ski-attack": "ski-attack-",
+      "death": "plydie-",
+      "wolf-rider": "wolfie-",
+      "wolf-attack-rider": "wolack-",
+      "bee-rider": "bigbee-"
     }
+  }
 }
