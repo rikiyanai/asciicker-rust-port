@@ -168,7 +168,7 @@ fn every_look_matches_the_runtime() {
             .collect();
         assert_eq!(frames, parts[3], "{key:?}");
     }
-    assert_eq!(keys.len(), 205);
+    assert_eq!(keys.len(), 208);
 
     // Everything else is unknown to the runtime. The port adds gear and mounts for skins that
     // have none there, creatures that every skin can ride, and nothing else.
@@ -204,7 +204,7 @@ fn every_look_matches_the_runtime() {
             }
         }
     }
-    assert_eq!(known, 205);
+    assert_eq!(known, 208);
     println!("looks that C++ does not have, by skin, kind and mount: {added:#?}");
 }
 
@@ -318,8 +318,9 @@ fn add(world: &mut World, thing: &[String]) {
         anim: number(&thing[6]),
         frame: number(&thing[7]),
         is_character: kind != "item",
-        local_body: false,
-        npc: false,
+        // The recorder makes its player the local one.
+        local_body: kind == "player",
+        npc: kind == "npc",
         dissolve: 0,
         health,
         creature: None,

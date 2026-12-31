@@ -579,7 +579,7 @@ pub fn render_pipeline_system(
             if let Some(projected) = &sprite.sprite {
                 let from = canvas.drawn.len();
                 let focus = ground.view_ofs.map(|v| (v as i32 - 1) >> 1);
-                if effects::bar_covers_focus(projected.cell, focus) {
+                if !sprite.local && effects::bar_covers_focus(projected.cell, focus) {
                     continue;
                 }
                 effects::draw_health_bar(&mut canvas, projected);
@@ -729,7 +729,18 @@ fn blit_group(
     water: f32,
     mut mark: impl FnMut(&Canvas, usize, Option<[f32; 2]>),
 ) {
-    if group.iter().any(|v| v.local) {
+    if let Some(player) = group.iter().find(|v| v.local) {
+        if let Some(origin) = player.sprite.as_ref().map(|s| s.cell) {
+            // Match CP437's close-actor pass. Distant NPCs keep their
+            // depth order relative to items, reflections and scenery.
+            for v in group.iter_mut().filter(|v| v.npc) {
+                if let Some(s) = &v.sprite {
+                    v.npc = s.health.is_some_and(|[_, max]| max > 0)
+                        && s.cell[0].abs_diff(origin[0]) <= 12
+                        && s.cell[1].abs_diff(origin[1]) <= 14;
+                }
+            }
+        }
         // Resolve foreground props first so an obscured actor is shaded even
         // when the canopy sprite was nearer in the original distance order.
         group.sort_by_key(|v| {

@@ -259,15 +259,20 @@ impl<'a> ProjectedSprite<'a> {
                 }
                 let quadrants = canvas.quadrants([x, y]);
                 let cell = canvas.index([x, y]);
+                let src = dissolved(&src, self.dissolve);
                 if blit_cell(
                     &mut canvas.cells[cell],
-                    &dissolved(&src, self.dissolve),
+                    &src,
                     &mut canvas.samples.samples,
                     quadrants,
                     height,
                 ) {
                     canvas.drawn.push(cell);
-                } else if self.local_body && !is_invisible(&src) && src.fg != SPRITE_SWOOSH_INDEX {
+                } else if self.local_body
+                    && !is_invisible(&src)
+                    && src.fg != SPRITE_SWOOSH_INDEX
+                    && src.bk != SPRITE_SWOOSH_INDEX
+                {
                     // A hidden XP cell shades the foreground, without opening
                     // the geometry or changing a single depth sample.
                     let dst = &mut canvas.cells[cell];
